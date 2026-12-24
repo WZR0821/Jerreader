@@ -1,15 +1,14 @@
 package com.jerreader.shared.learning
 
 /*
- * Reading-driven learning: the confusion map, the hint level fed back into
- * the AI reading lens, the chapter loop and the continuation recap.
+ * Reading-driven learning: the confusion map and the hint level fed back into
+ * the AI reading lens.
  *
  * Ported from the unified line (1.6.1–1.6.2) and adapted to what this app
  * records. A word here keeps one record per lemma with its latest sentence,
  * the book it came from, a lookup count and a known/not-known answer history;
  * it has no per-word Readium locator and no per-question review modes. So the
- * map has three kinds instead of four, and "back to the source" searches the
- * book for the word instead of jumping to a saved locator.
+ * map has three kinds instead of four.
  *
  * Everything here is a local, reproducible rule. Nothing calls a network
  * service, and the iOS mirror in Jerreader/Features/Learning/ReadingCompanion.swift
@@ -244,98 +243,6 @@ object AdaptiveReadingAssistPolicy {
             } else {
                 "依据近期复习与阅读困惑，采用${level.title}。"
             }
-        )
-    }
-}
-
-data class ChapterClosurePrompt(
-    val title: String,
-    val prompt: String,
-    /** A word to search the book for when the reader checks against the text. */
-    val searchTerm: String?
-)
-
-data class ChapterClosurePlan(
-    val chapterTitle: String,
-    val estimatedSeconds: Int,
-    val prompts: List<ChapterClosurePrompt>
-)
-
-/** Three 30-second steps at the end of a chapter: recall, the real mistake, the text. */
-object ChapterClosurePolicy {
-    const val CLOZE_BLANK = "＿＿"
-
-    fun build(
-        mode: ReadingCompanionMode,
-        chapterTitle: String,
-        confusionItems: List<ReadingConfusionItem>
-    ): ChapterClosurePlan {
-        val recall = when (mode) {
-            ReadingCompanionMode.FICTION ->
-                "不用看答案，用一句话回想本章人物做了什么、为什么这样做。"
-            ReadingCompanionMode.NONFICTION ->
-                "不用看答案，用一句话复述本章核心论点和最关键的证据。"
-        }
-        val weak = confusionItems.firstOrNull()
-        val term = weak?.displayTerm?.trim()?.takeIf(String::isNotEmpty)
-        // Only the first occurrence is blanked, matched literally.
-        val cloze = if (weak != null && term != null) {
-            val sentence = weak.sentenceContext
-            sentence.indexOf(term).takeIf { it >= 0 }?.let { start ->
-                sentence.substring(0, start) + CLOZE_BLANK + sentence.substring(start + term.length)
-            }
-        } else {
-            null
-        }
-        val mistake = when {
-            cloze != null -> "补全真实原句：$cloze"
-            term != null -> "回想“$term”在本章语境中的含义，并说出判断依据。"
-            else -> "选一个刚读过的关键句，复述它与本章主旨的关系。"
-        }
-        val check = if (term != null) {
-            "回到原文核对“$term”，只修正一个最影响理解的点。"
-        } else {
-            "回到本章最后一页，确认刚才的概括能被原文支持。"
-        }
-        return ChapterClosurePlan(
-            chapterTitle = chapterTitle,
-            estimatedSeconds = 90,
-            prompts = listOf(
-                ChapterClosurePrompt("30 秒 · 章节回想", recall, null),
-                ChapterClosurePrompt("30 秒 · 阅读错误", mistake, term),
-                ChapterClosurePrompt("30 秒 · 回到原文", check, term)
-            )
-        )
-    }
-}
-
-data class ContinuationRecapPlan(
-    val title: String,
-    val bullets: List<String>
-)
-
-/** What to recall before reading on: where you were, how the book is built, what tripped you. */
-object ContinuationRecapPolicy {
-    fun build(
-        mode: ReadingCompanionMode,
-        bookTitle: String,
-        chapterTitle: String,
-        confusionItems: List<ReadingConfusionItem>
-    ): ContinuationRecapPlan {
-        val focus = confusionItems.take(3).joinToString("、") { it.displayTerm }
-        val structure = when (mode) {
-            ReadingCompanionMode.FICTION -> "续读前先回想人物关系、上一段行动与尚未确认的动机。"
-            ReadingCompanionMode.NONFICTION -> "续读前先回想上一节的核心概念、论点与证据链。"
-        }
-        val weakness = if (focus.isBlank()) {
-            "目前没有明显阅读困难，先用章节标题恢复上下文。"
-        } else {
-            "你的近期薄弱点：$focus；遇到时先根据上下文判断，再决定是否查词。"
-        }
-        val position = chapterTitle.trim().ifEmpty { "上次的位置" }
-        return ContinuationRecapPlan(
-            title = "继续《$bookTitle》",
-            bullets = listOf("上次读到：$position", structure, weakness)
         )
     }
 }

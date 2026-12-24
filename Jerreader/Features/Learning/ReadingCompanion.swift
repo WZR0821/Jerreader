@@ -1,15 +1,14 @@
 import Foundation
 
-// Reading-driven learning: the confusion map, the hint level fed back into
-// the AI reading lens, the chapter loop and the continuation recap.
+// Reading-driven learning: the confusion map and the hint level fed back into
+// the AI reading lens.
 //
 // Mirrors shared/src/commonMain/kotlin/com/jerreader/shared/learning/ReadingCompanion.kt
 // and is checked against the same cases in shared/parity/reading_companion.json.
 // Ported from the unified line and adapted to what this app records: one
 // record per lemma with its latest sentence, source book, lookup count and a
 // known/not-known answer history, but no per-word locator and no per-question
-// review modes. So there are three kinds instead of four, and "back to the
-// text" searches the book for the word.
+// review modes. So there are three kinds instead of four.
 //
 // Pure Foundation, so the host parity suite can compile it without SwiftData.
 
@@ -111,8 +110,6 @@ struct ReadingConfusionMap: Equatable, Sendable {
     var topKind: ReadingConfusionKind?
     var summary: String
 
-    static let empty = ReadingConfusionMapPolicy.build([])
-}
 
 /// Maps only friction the reader actually met. A word looked up outside a
 /// book (in the lookup tool) is not a reading difficulty.
@@ -285,95 +282,6 @@ enum AdaptiveReadingAssistPolicy {
             reason: map.items.isEmpty
                 ? "尚无明显薄弱点，采用\(level.title)。"
                 : "依据近期复习与阅读困惑，采用\(level.title)。"
-        )
-    }
-}
-
-struct ChapterClosurePrompt: Equatable, Sendable, Identifiable {
-    var title: String
-    var prompt: String
-    /// A word to search the book for when the reader checks against the text.
-    var searchTerm: String?
-
-    var id: String { title }
-}
-
-struct ChapterClosurePlan: Equatable, Sendable {
-    var chapterTitle: String
-    var estimatedSeconds: Int
-    var prompts: [ChapterClosurePrompt]
-}
-
-/// Three 30-second steps at the end of a chapter: recall, the real mistake, the text.
-enum ChapterClosurePolicy {
-    static let clozeBlank = "＿＿"
-
-    static func build(
-        mode: ReadingCompanionMode,
-        chapterTitle: String,
-        confusionItems: [ReadingConfusionItem]
-    ) -> ChapterClosurePlan {
-        let recall = switch mode {
-        case .fiction: "不用看答案，用一句话回想本章人物做了什么、为什么这样做。"
-        case .nonfiction: "不用看答案，用一句话复述本章核心论点和最关键的证据。"
-        }
-        let weakest = confusionItems.first
-        let term = weakest.map { ReadingCompanionText.trimmed($0.displayTerm) }.flatMap { $0.isEmpty ? nil : $0 }
-        // Only the first occurrence is blanked, matched literally.
-        var cloze: String?
-        if let weakest, let term,
-           let range = weakest.sentenceContext.range(of: term, options: .literal)
-        {
-            cloze = weakest.sentenceContext.replacingCharacters(in: range, with: clozeBlank)
-        }
-        let mistake: String
-        if let cloze {
-            mistake = "补全真实原句：\(cloze)"
-        } else if let term {
-            mistake = "回想“\(term)”在本章语境中的含义，并说出判断依据。"
-        } else {
-            mistake = "选一个刚读过的关键句，复述它与本章主旨的关系。"
-        }
-        let check = term.map { "回到原文核对“\($0)”，只修正一个最影响理解的点。" }
-            ?? "回到本章最后一页，确认刚才的概括能被原文支持。"
-        return ChapterClosurePlan(
-            chapterTitle: chapterTitle,
-            estimatedSeconds: 90,
-            prompts: [
-                ChapterClosurePrompt(title: "30 秒 · 章节回想", prompt: recall, searchTerm: nil),
-                ChapterClosurePrompt(title: "30 秒 · 阅读错误", prompt: mistake, searchTerm: term),
-                ChapterClosurePrompt(title: "30 秒 · 回到原文", prompt: check, searchTerm: term),
-            ]
-        )
-    }
-}
-
-struct ContinuationRecapPlan: Equatable, Sendable {
-    var title: String
-    var bullets: [String]
-}
-
-/// What to recall before reading on: where you were, how the book is built, what tripped you.
-enum ContinuationRecapPolicy {
-    static func build(
-        mode: ReadingCompanionMode,
-        bookTitle: String,
-        chapterTitle: String,
-        confusionItems: [ReadingConfusionItem]
-    ) -> ContinuationRecapPlan {
-        let focus = confusionItems.prefix(3).map(\.displayTerm).joined(separator: "、")
-        let structure = switch mode {
-        case .fiction: "续读前先回想人物关系、上一段行动与尚未确认的动机。"
-        case .nonfiction: "续读前先回想上一节的核心概念、论点与证据链。"
-        }
-        let weakness = ReadingCompanionText.isBlank(focus)
-            ? "目前没有明显阅读困难，先用章节标题恢复上下文。"
-            : "你的近期薄弱点：\(focus)；遇到时先根据上下文判断，再决定是否查词。"
-        let trimmedChapter = ReadingCompanionText.trimmed(chapterTitle)
-        let position = trimmedChapter.isEmpty ? "上次的位置" : trimmedChapter
-        return ContinuationRecapPlan(
-            title: "继续《\(bookTitle)》",
-            bullets: ["上次读到：\(position)", structure, weakness]
         )
     }
 }

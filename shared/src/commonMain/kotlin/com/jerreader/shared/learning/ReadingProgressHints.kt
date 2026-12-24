@@ -83,26 +83,3 @@ object LookupHintPolicy {
 
     private fun Int.padded(width: Int): String = toString().padStart(width, '0')
 }
-
-/**
- * The red dot on the reading-companion button when a book is opened. A book
- * reopened within six hours does not light it; finishing a chapter still does,
- * elsewhere. Checked by shared/parity/companion_dot.json.
- */
-object ReaderCompanionDotPolicy {
-    const val MINIMUM_PROGRESS = 0.01
-    const val QUIET_HOURS = 6
-    private const val QUIET_MILLIS = QUIET_HOURS * 60L * 60L * 1_000L
-
-    /**
-     * [lastOpenedAtMillis] is the previous open, read before this open is
-     * recorded; null means never, which counts as long ago. A time in the
-     * future, after a clock change, counts as recent.
-     */
-    fun showsDot(progress: Double, lastOpenedAtMillis: Long?, nowMillis: Long): Boolean {
-        if (!(progress > MINIMUM_PROGRESS)) return false
-        lastOpenedAtMillis ?: return true
-        val elapsed = nowMillis - lastOpenedAtMillis
-        return elapsed >= QUIET_MILLIS
-    }
-}

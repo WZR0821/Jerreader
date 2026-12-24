@@ -119,18 +119,13 @@ import com.jerreader.shared.translation.TranslationDisplayMode
 import com.jerreader.shared.translation.TranslationRequest
 import com.jerreader.shared.translation.TranslationResult
 import com.jerreader.shared.learning.AdaptiveReadingAssistPolicy
-import com.jerreader.shared.learning.ChapterClosurePolicy
-import com.jerreader.shared.learning.ContinuationRecapPolicy
 import com.jerreader.shared.learning.ReadingCompanionMode
-import com.jerreader.shared.learning.ReadingConfusionMap
-import com.jerreader.shared.learning.ReadingConfusionMapPolicy
 import com.jerreader.shared.learning.ReadingErrorSignal
 import com.jerreader.shared.translation.AIAnswerSource
 import com.jerreader.shared.translation.AIReadingAction
 import com.jerreader.shared.translation.ReadingLensOptions
 import com.jerreader.shared.learning.ChapterTimeEstimatePolicy
 import com.jerreader.shared.learning.LookupHintPolicy
-import com.jerreader.shared.learning.ReaderCompanionDotPolicy
 import com.jerreader.shared.ui.AIFullTextSheet
 import com.jerreader.shared.ui.AIReadingLensSheet
 import com.jerreader.shared.ui.ReaderActivityPill
@@ -144,8 +139,6 @@ import com.jerreader.shared.ui.isSingleWord
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderTheme
-import com.jerreader.shared.ui.ReaderChapterClosurePanel
-import com.jerreader.shared.ui.ReaderCompanionPanel
 import com.jerreader.shared.ui.ReaderAnnotationEditor
 import com.jerreader.shared.ui.ReaderAnnotationItem
 import com.jerreader.shared.ui.ReaderChapter
@@ -554,10 +547,6 @@ class ReaderActivity : AppCompatActivity() {
     internal val visibleSearchCount get() = searchResults.size
     private var searchMessage by mutableStateOf<String?>(null)
     private var companionMode by mutableStateOf(ReadingCompanionMode.FICTION)
-    /** A recap or a finished chapter is waiting in the companion panel. */
-    private var hasCompanionUpdate by mutableStateOf(false)
-    /** The chapter the reader last finished by reading on into the next one. */
-    private var finishedChapterTitle: String? = null
     /** iOS `cardAIToast`: 已复制译文, 已存为笔记 … at the top of the reader for a moment. */
     private var cardToast by mutableStateOf<ReaderToast?>(null)
     private var cardToastJob: Job? = null
@@ -930,14 +919,6 @@ class ReaderActivity : AppCompatActivity() {
         resolvedBook?.let { opened ->
             session.recorder.begin(opened.id)
             companionMode = loadCompanionMode(opened.id)
-            // A recap only helps someone coming back to a book, and not within
-            // six hours of the last visit (2.1.0 §10). The record still holds
-            // the previous open: only a saved position rewrites it, later.
-            hasCompanionUpdate = ReaderCompanionDotPolicy.showsDot(
-                progress = opened.lastReadProgress,
-                lastOpenedAtMillis = opened.lastOpenedAtEpochMillis,
-                nowMillis = System.currentTimeMillis()
-            )
         }
 
         val snapshot = when {
@@ -1043,8 +1024,6 @@ class ReaderActivity : AppCompatActivity() {
                 pageColor = pageComposeColor(),
                 transparency = appPreferences.topBarTransparency,
                 topInset = with(LocalDensity.current) { chromeTopInsetPx.toDp() },
-                onCompanion = if (book != null) ::showReadingCompanion else null,
-                hasCompanionUpdate = hasCompanionUpdate,
                 onInteraction = ::noteChromeInteraction
             )
         }.apply { id = R.id.reader_top_chrome }
@@ -2227,7 +2206,6 @@ class ReaderActivity : AppCompatActivity() {
                     pageCount = if (pdfPublicationOpen) positions.size else 0
                 )
                 val previousChapterIndex = currentChapterIndex
-                val previousChapterName = currentChapterName
                 currentChapterIndex = readingOrder.indexOfFirst {
                     it.url().toString().substringBefore('#') == locator.href.toString().substringBefore('#')
                 }
@@ -2247,15 +2225,6 @@ class ReaderActivity : AppCompatActivity() {
                 visibleChapterTitle = if (pdfPublicationOpen) currentChapterName else {
                     val activeTitle = outlineId()?.let { tableOfContentsLinks[it]?.title }
                     EpubOutline.displayTitle(activeTitle, currentChapterName)
-                }
-                // Reading on into the next chapter offers its 90-second loop
-                // through the AI button's dot; nothing pops up over the page.
-                if (book != null && previousChapterIndex >= 0 &&
-                    currentChapterIndex == previousChapterIndex + 1 &&
-                    previousChapterName.isNotBlank() && previousChapterName != currentChapterName
-                ) {
-                    finishedChapterTitle = previousChapterName
-                    hasCompanionUpdate = true
                 }
                 if (currentChapterIndex != previousChapterIndex) applyWritingModeOverride()
                 refreshBookmarkState()
@@ -4904,6 +4873,12 @@ class ReaderActivity : AppCompatActivity() {
                     onSelectMode = readingLens::select,
                     onRetry = readingLens::retry,
                     onDismiss = dialog::dismiss,
+                    companionMode = companionMode.takeIf { book != null },
+                    onSelectCompanionMode = { mode ->
+                        persistCompanionMode(mode)
+                        // Asked again: the choice is part of the question.
+                        shown.mode?.let(readingLens::select)
+                    },
                     saveGrammarNote = { answer ->
                         com.jerreader.android.ui.SaveGrammarNoteButton(
                             draft = com.jerreader.android.data.GrammarNoteEntity(
@@ -4932,54 +4907,7 @@ class ReaderActivity : AppCompatActivity() {
         emptyList()
     }
 
-    private fun showReadingCompanion() {
-        val currentBook = book ?: return
-        hasCompanionUpdate = false
-        lifecycleScope.launch {
-            val confusion = ReadingConfusionMapPolicy.build(readingSignals(), bookId = currentBook.id)
-            val closureChapter = finishedChapterTitle ?: currentChapterName.ifBlank { "当前章节" }
-            showComposeDialog { dialog ->
-                ReaderCompanionPanel(
-                    mode = companionMode,
-                    recap = ContinuationRecapPolicy.build(
-                        mode = companionMode,
-                        bookTitle = currentBook.title,
-                        chapterTitle = currentChapterName,
-                        confusionItems = confusion.items
-                    ),
-                    confusion = confusion,
-                    closureChapterTitle = closureChapter,
-                    onModeChange = ::persistCompanionMode,
-                    onSearchTerm = { term ->
-                        dialog.dismiss()
-                        searchBookFor(term)
-                    },
-                    onStartClosure = {
-                        dialog.dismiss()
-                        showChapterClosure(closureChapter, confusion)
-                    },
-                    onDismiss = dialog::dismiss
-                )
-            }
-        }
-    }
-
-    private fun showChapterClosure(chapterTitle: String, confusion: ReadingConfusionMap) {
-        finishedChapterTitle = null
-        val plan = ChapterClosurePolicy.build(companionMode, chapterTitle, confusion.items)
-        showComposeDialog { dialog ->
-            ReaderChapterClosurePanel(
-                plan = plan,
-                onSearchTerm = { term ->
-                    dialog.dismiss()
-                    searchBookFor(term)
-                },
-                onDismiss = dialog::dismiss
-            )
-        }
-    }
-
-    /** Words keep no locator, so "back to the text" is a book search for them. */
+    /** Opens 搜索 on [term]; the real-book window test drives it. */
     internal fun searchBookFor(term: String) {
         searchQuery = term
         runSearch()

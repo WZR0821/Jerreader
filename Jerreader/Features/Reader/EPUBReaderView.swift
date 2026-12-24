@@ -351,11 +351,6 @@ struct EPUBReaderScreen: View {
             ReaderContextExplanationSheet(model: model)
                 .jerreaderPageSheet(expandable: true)
         }
-        .modifier(ReaderCompanionSheets(companion: model.companion) { term in
-            model.search(term)
-            navigationSection = .search
-            isShowingNavigation = true
-        })
         .modifier(ReaderCardAISheets(model: model, cardAI: model.cardAI))
         .alert(
             "阅读器提示",
@@ -677,17 +672,10 @@ struct EPUBReaderScreen: View {
             .sensoryFeedback(.success, trigger: bookmarkAddedCount)
             .sensoryFeedback(.impact(weight: .light), trigger: bookmarkRemovedCount)
 
-            if model.isComicBook {
-                // Only once the comic is open (as on Android): before that
-                // there is no page to read.
-                if model.comicController != nil {
-                    comicPageTranslateButton
-                }
-            } else {
-                ReaderCompanionChromeButton(companion: model.companion, ringColor: readerBackground) {
-                    model.noteChromeInteraction()
-                    model.presentReadingCompanion()
-                }
+            // Only once the comic is open (as on Android): before that
+            // there is no page to read.
+            if model.isComicBook, model.comicController != nil {
+                comicPageTranslateButton
             }
 
             chromeButton(systemImage: "textformat") {
@@ -1148,8 +1136,7 @@ struct EPUBReaderScreen: View {
 
     // MARK: 整页翻译 (2.5.0)
 
-    /// 整页翻译 on a comic's top bar, where books have the AI companion;
-    /// filled while 本次阅读一直开着, when a tap turns that off at once.
+    /// 整页翻译 on a comic's top bar, filled while 本次阅读一直开着, when a tap turns that off at once.
     private var comicPageTranslateButton: some View {
         let isOn = model.comicPageTranslation.isContinuous
         return Button {
@@ -3171,6 +3158,9 @@ private struct ReaderContextExplanationSheet: View {
             VStack(spacing: 0) {
                 if activeLensMode != nil {
                     lensSelector
+                    if !model.isComicBook {
+                        companionModePicker
+                    }
                     Divider()
                 }
                 Group {
@@ -3381,6 +3371,31 @@ extension ReaderContextExplanationSheet {
         case let .failure(request, _):
             return request?.lens?.mode
         }
+    }
+
+    /// Kept per book; choosing the other one asks the shown lens again.
+    fileprivate var companionModePicker: some View {
+        JerreaderPillPicker(
+            options: ReadingCompanionMode.allCases.map { mode in
+                JerreaderPillPicker<ReadingCompanionMode>.Option(
+                    value: mode,
+                    title: "按\(mode.title)读"
+                )
+            },
+            selection: Binding(
+                get: { model.companion.mode },
+                set: { newMode in
+                    guard newMode != model.companion.mode, let lens = activeLensMode else { return }
+                    model.companion.setMode(newMode)
+                    model.requestContextExplanation(lensMode: lens)
+                }
+            )
+        )
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("读法")
+        .accessibilityIdentifier("ai_reading_companion_mode")
     }
 
     /// Switching lens asks the same passage a different question.

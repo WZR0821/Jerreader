@@ -90,24 +90,6 @@ enum LookupHintPolicy {
     }
 }
 
-/// The red dot on the reading-companion button when a book is opened. A book
-/// reopened within six hours does not light it; finishing a chapter still
-/// does, elsewhere. Checked against shared/parity/companion_dot.json.
-enum ReaderCompanionDotPolicy {
-    static let minimumProgress = 0.01
-    static let quietHours = 6
-    private static let quietInterval = TimeInterval(quietHours * 60 * 60)
-
-    /// `lastOpenedAt` is the previous open, read before this open is recorded;
-    /// nil means never, which counts as long ago. A time in the future, after
-    /// a clock change, counts as recent.
-    static func showsDot(progress: Double, lastOpenedAt: Date?, now: Date = Date()) -> Bool {
-        guard progress > minimumProgress else { return false }
-        guard let lastOpenedAt else { return true }
-        return now.timeIntervalSince(lastOpenedAt) >= quietInterval
-    }
-}
-
 /// Whether a card's source text is one word that 加入生词本 (and a one-word
 /// card's lookup count) may take, and the term it is saved under (2.2.2 §6.5).
 ///

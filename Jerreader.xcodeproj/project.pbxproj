@@ -152,7 +152,6 @@
 		EC120000000000000000000A /* ReadingCompanionSignals.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED120000000000000000000A /* ReadingCompanionSignals.swift */; };
 		EC120000000000000000000B /* ReadingLens.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED120000000000000000000B /* ReadingLens.swift */; };
 		EC120000000000000000000C /* ReaderCompanionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED120000000000000000000C /* ReaderCompanionModel.swift */; };
-		EC120000000000000000000D /* ReaderCompanionViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED120000000000000000000D /* ReaderCompanionViews.swift */; };
 		EC120000000000000000000E /* ReaderSelectionTileScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED120000000000000000000E /* ReaderSelectionTileScript.swift */; };
 		EC2100000000000000000001 /* ReadingActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED2100000000000000000001 /* ReadingActions.swift */; };
 		EC2100000000000000000002 /* ReadingProgressHints.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED2100000000000000000002 /* ReadingProgressHints.swift */; };
@@ -472,7 +471,6 @@
 		ED120000000000000000000A /* ReadingCompanionSignals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingCompanionSignals.swift; sourceTree = "<group>"; };
 		ED120000000000000000000B /* ReadingLens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingLens.swift; sourceTree = "<group>"; };
 		ED120000000000000000000C /* ReaderCompanionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderCompanionModel.swift; sourceTree = "<group>"; };
-		ED120000000000000000000D /* ReaderCompanionViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderCompanionViews.swift; sourceTree = "<group>"; };
 		ED120000000000000000000E /* ReaderSelectionTileScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSelectionTileScript.swift; sourceTree = "<group>"; };
 		ED2100000000000000000001 /* ReadingActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingActions.swift; sourceTree = "<group>"; };
 		ED2100000000000000000002 /* ReadingProgressHints.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingProgressHints.swift; sourceTree = "<group>"; };
@@ -952,7 +950,6 @@
 				ED1200000000000000000006 /* EPUBReaderScripts.swift */,
 				ED1200000000000000000007 /* ReaderSearchModel.swift */,
 				ED120000000000000000000C /* ReaderCompanionModel.swift */,
-				ED120000000000000000000D /* ReaderCompanionViews.swift */,
 				ED120000000000000000000E /* ReaderSelectionTileScript.swift */,
 				B00000000000000000000039 /* PublicationReaderController.swift */,
 				B0000000000000000000003F /* EPUBSelectionBridge.swift */,
@@ -1455,7 +1452,6 @@
 				EC120000000000000000000A /* ReadingCompanionSignals.swift in Sources */,
 				EC120000000000000000000B /* ReadingLens.swift in Sources */,
 				EC120000000000000000000C /* ReaderCompanionModel.swift in Sources */,
-				EC120000000000000000000D /* ReaderCompanionViews.swift in Sources */,
 				EC120000000000000000000E /* ReaderSelectionTileScript.swift in Sources */,
 				EC2100000000000000000001 /* ReadingActions.swift in Sources */,
 				EC2100000000000000000002 /* ReadingProgressHints.swift in Sources */,

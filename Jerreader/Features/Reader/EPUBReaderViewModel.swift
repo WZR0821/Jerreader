@@ -383,8 +383,6 @@ final class EPUBReaderViewModel {
     /// The card's own dictionary lookup of its word, which 加入生词本 waits
     /// for so the word is counted once.
     @ObservationIgnored private var cardLookupTask: (cardID: UUID, task: Task<Void, Never>)?
-    /// The book's previous open, read before this open is recorded (2.1.0 §10).
-    private let previousOpenedAt: Date?
     /// Where each reading-order resource starts in the book (2.1.0 §9).
     @ObservationIgnored private var chapterStarts: [Double] = []
     @ObservationIgnored private var chapterEstimateTask: Task<Void, Never>?
@@ -418,8 +416,6 @@ final class EPUBReaderViewModel {
         self.initialComicPage = initialComicPage
         self.initialFlashRegion = flashRegion
         self.book = book
-        // Read before this open's first saved location overwrites it.
-        previousOpenedAt = book.lastOpenedAt
         self.modelContext = modelContext
         self.speechService = speechService
         self.lexicalLookupService = lexicalLookupService
@@ -451,7 +447,7 @@ final class EPUBReaderViewModel {
         bookmarkStore = ReadingBookmarkStore(modelContext: modelContext)
         annotationStore = ReadingAnnotationStore(modelContext: modelContext)
         chapterTitle = book.title
-        companion = ReaderCompanionModel(bookID: book.id, bookTitle: book.title)
+        companion = ReaderCompanionModel(bookID: book.id)
         fontSize = ReaderFontSizing.clampedScale(book.readerFontSize)
         theme = ReaderThemeChoice(rawValue: book.readerTheme) ?? .coolGray
         fontChoice = ReaderFontChoice(rawValue: book.readerFontFamily) ?? .serif
@@ -944,7 +940,6 @@ final class EPUBReaderViewModel {
             activePublicationService?.reassertBookFileMetadata()
             finishLoadAttempt(attemptID)
             loadState = .ready
-            companion.bookOpened(atProgress: progress, lastOpenedAt: previousOpenedAt)
             if isReadingSceneActive {
                 resumeReadingSession()
             }
@@ -2741,15 +2736,6 @@ final class EPUBReaderViewModel {
         }
     }
 
-    // MARK: - Reading companion
-
-    func presentReadingCompanion() {
-        companion.present(
-            signals: readingSignals(),
-            chapterTitle: chapterTitle == book.title ? "" : chapterTitle
-        )
-    }
-
     /// What a lens answer was based on, shown under its title.
     func readingLensBasis(for request: ReaderContextExplanationRequest) -> String? {
         guard let lens = request.lens else { return nil }
@@ -2992,8 +2978,6 @@ final class EPUBReaderViewModel {
             dismissTranslation()
         }
         pendingLocator = locator
-        let previousOutlineIndex = currentOutlineIndex
-        let previousChapterTitle = chapterTitle
         currentLocator = locator
         settleOutlineJump(at: locator)
         // The outline is checked first because its titles can be repaired from
@@ -3007,15 +2991,6 @@ final class EPUBReaderViewModel {
         )
         progress = readingProgress(at: locator, fallback: 0)
         refreshChapterTimeEstimate()
-        // Reading on into the next chapter offers its 90-second loop through
-        // the AI button's dot; nothing pops up over the page.
-        if let previousOutlineIndex,
-           currentOutlineIndex == previousOutlineIndex + 1,
-           previousChapterTitle != book.title,
-           previousChapterTitle != chapterTitle
-        {
-            companion.chapterFinished(previousChapterTitle)
-        }
         isCurrentLocationBookmarked = bookmarkStore.isBookmarked(
             bookID: book.id,
             locator: locator

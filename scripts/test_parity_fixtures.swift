@@ -174,24 +174,6 @@ private struct ReadingCompanionFixture: Decodable {
         let instruction: String
         let reason: String
     }
-    struct ClosureItem: Decodable { let lookupKey: String; let displayTerm: String; let sentenceContext: String }
-    struct ClosurePrompt: Decodable { let title: String; let prompt: String; let searchTerm: String? }
-    struct ClosureCase: Decodable {
-        let name: String
-        let mode: String
-        let chapterTitle: String
-        let items: [ClosureItem]
-        let prompts: [ClosurePrompt]
-    }
-    struct RecapCase: Decodable {
-        let name: String
-        let mode: String
-        let bookTitle: String
-        let chapterTitle: String
-        let terms: [String]
-        let title: String
-        let bullets: [String]
-    }
     struct LensPromptCase: Decodable {
         let name: String
         let mode: String
@@ -207,8 +189,6 @@ private struct ReadingCompanionFixture: Decodable {
     let reviewSummary: [ReviewSummaryCase]
     let confusionMap: [ConfusionMapCase]
     let assist: [AssistCase]
-    let closure: [ClosureCase]
-    let recap: [RecapCase]
     let lensPrompt: [LensPromptCase]
 }
 
@@ -291,19 +271,6 @@ private struct LookupHintFixture: Decodable {
     let cases: [Case]
 }
 
-private struct CompanionDotFixture: Decodable {
-    struct Case: Decodable {
-        let name: String
-        let progress: Double
-        let lastOpenedAt: String?
-        let expected: Bool
-    }
-    let minimumProgress: Double
-    let quietHours: Int
-    let now: String
-    let cases: [Case]
-}
-
 private struct WordEligibilityFixture: Decodable {
     struct Case: Decodable {
         let name: String
@@ -370,20 +337,6 @@ private func signal(_ json: ReadingCompanionFixture.Signal) -> ReadingErrorSigna
     )
 }
 
-/// The Kotlin test builds the same placeholder items for the closure and recap cases.
-private func confusionItem(_ key: String, _ term: String, _ sentence: String) -> ReadingConfusionItem {
-    ReadingConfusionItem(
-        lookupKey: key,
-        displayTerm: term,
-        kind: .wordMeaning,
-        score: 1,
-        reason: "",
-        sentenceContext: sentence,
-        sourceBookID: "b1",
-        sourceBookTitle: "书一"
-    )
-}
-
 private func checkReadingCompanion() throws {
     let root = try load("reading_companion.json", as: ReadingCompanionFixture.self)
 
@@ -429,34 +382,6 @@ private func checkReadingCompanion() throws {
         expect(assist.reason, testCase.reason, testCase.name + ": reason")
     }
 
-    for testCase in root.closure {
-        let plan = ChapterClosurePolicy.build(
-            mode: ReadingCompanionMode.from(storageID: testCase.mode),
-            chapterTitle: testCase.chapterTitle,
-            confusionItems: testCase.items.map { confusionItem($0.lookupKey, $0.displayTerm, $0.sentenceContext) }
-        )
-        expect(plan.chapterTitle, testCase.chapterTitle, testCase.name + ": chapter")
-        expect(plan.estimatedSeconds, 90, testCase.name + ": seconds")
-        expect(plan.prompts.count, testCase.prompts.count, testCase.name + ": prompt count")
-        for (index, (want, got)) in zip(testCase.prompts, plan.prompts).enumerated() {
-            let label = testCase.name + ", prompt \(index + 1)"
-            expect(got.title, want.title, label + ": title")
-            expect(got.prompt, want.prompt, label + ": text")
-            expect(got.searchTerm, want.searchTerm, label + ": search")
-        }
-    }
-
-    for testCase in root.recap {
-        let recap = ContinuationRecapPolicy.build(
-            mode: ReadingCompanionMode.from(storageID: testCase.mode),
-            bookTitle: testCase.bookTitle,
-            chapterTitle: testCase.chapterTitle,
-            confusionItems: testCase.terms.map { confusionItem("k|" + $0, $0, "") }
-        )
-        expect(recap.title, testCase.title, testCase.name + ": title")
-        expect(recap.bullets, testCase.bullets, testCase.name + ": bullets")
-    }
-
     for testCase in root.lensPrompt {
         guard let mode = AIReadingLensMode(rawValue: testCase.mode),
               let level = ReadingAssistLevel(rawValue: testCase.assistLevel),
@@ -495,7 +420,7 @@ private func checkReadingCompanion() throws {
     }
 
     let total = root.reviewSummary.count + root.confusionMap.count + root.assist.count
-        + root.closure.count + root.recap.count + root.lensPrompt.count
+        + root.lensPrompt.count
     print("checked \(total) reading-companion cases")
 }
 
@@ -635,26 +560,6 @@ private func checkLookupHint() throws {
         )
     }
     print("checked \(root.cases.count) lookup-hint cases")
-}
-
-private func checkCompanionDot() throws {
-    let root = try load("companion_dot.json", as: CompanionDotFixture.self)
-    expect(ReaderCompanionDotPolicy.minimumProgress, root.minimumProgress, "dot: minimum progress")
-    expect(ReaderCompanionDotPolicy.quietHours, root.quietHours, "dot: quiet hours")
-    guard let now = isoDate(root.now, "dot: now") else { return }
-    for testCase in root.cases {
-        var last: Date?
-        if let text = testCase.lastOpenedAt {
-            guard let parsed = isoDate(text, testCase.name) else { continue }
-            last = parsed
-        }
-        expect(
-            ReaderCompanionDotPolicy.showsDot(progress: testCase.progress, lastOpenedAt: last, now: now),
-            testCase.expected,
-            testCase.name
-        )
-    }
-    print("checked \(root.cases.count) companion-dot cases")
 }
 
 /// 2.2.2 §6.5: which card texts 加入生词本 takes. Terms are compared scalar by
@@ -1068,7 +973,6 @@ struct ParityFixtureTests {
         try checkAIActions()
         try checkChapterEstimate()
         try checkLookupHint()
-        try checkCompanionDot()
         try checkWordEligibility()
         try checkWordStatus()
         try checkWordEncounter()

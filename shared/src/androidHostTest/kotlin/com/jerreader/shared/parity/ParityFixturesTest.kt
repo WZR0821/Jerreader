@@ -8,11 +8,8 @@ import com.jerreader.shared.ai.StrictJson
 import com.jerreader.shared.ai.ValidationResult
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.learning.AdaptiveReadingAssistPolicy
-import com.jerreader.shared.learning.ChapterClosurePolicy
-import com.jerreader.shared.learning.ContinuationRecapPolicy
 import com.jerreader.shared.learning.ReadingAssistLevel
 import com.jerreader.shared.learning.ReadingCompanionMode
-import com.jerreader.shared.learning.ReadingConfusionItem
 import com.jerreader.shared.learning.ReadingConfusionKind
 import com.jerreader.shared.learning.ReadingConfusionMapPolicy
 import com.jerreader.shared.learning.ReadingErrorSignal
@@ -27,7 +24,6 @@ import com.jerreader.shared.library.LibraryBackupPruner
 import com.jerreader.shared.learning.CalendarDay
 import com.jerreader.shared.learning.ChapterTimeEstimatePolicy
 import com.jerreader.shared.learning.LookupHintPolicy
-import com.jerreader.shared.learning.ReaderCompanionDotPolicy
 import com.jerreader.shared.learning.EncounterStamp
 import com.jerreader.shared.learning.IntroducedToday
 import com.jerreader.shared.learning.ReviewCandidate
@@ -456,38 +452,6 @@ class ParityFixturesTest {
             assertEquals(case.getString("reason"), assist.reason, "$name: reason")
         }
 
-        root.getJSONArray("closure").objects().forEach { case ->
-            val name = case.getString("name")
-            val plan = ChapterClosurePolicy.build(
-                mode = ReadingCompanionMode.fromStorageId(case.getString("mode")),
-                chapterTitle = case.getString("chapterTitle"),
-                confusionItems = case.getJSONArray("items").objects().map {
-                    confusionItem(it.getString("lookupKey"), it.getString("displayTerm"), it.getString("sentenceContext"))
-                }
-            )
-            assertEquals(case.getString("chapterTitle"), plan.chapterTitle, "$name: chapter")
-            assertEquals(90, plan.estimatedSeconds, "$name: seconds")
-            val expected = case.getJSONArray("prompts").objects()
-            assertEquals(expected.size, plan.prompts.size, "$name: prompt count")
-            expected.zip(plan.prompts).forEachIndexed { index, (want, got) ->
-                assertEquals(want.getString("title"), got.title, "$name, prompt ${index + 1}: title")
-                assertEquals(want.getString("prompt"), got.prompt, "$name, prompt ${index + 1}: text")
-                assertEquals(want.nullableString("searchTerm"), got.searchTerm, "$name, prompt ${index + 1}: search")
-            }
-        }
-
-        root.getJSONArray("recap").objects().forEach { case ->
-            val name = case.getString("name")
-            val recap = ContinuationRecapPolicy.build(
-                mode = ReadingCompanionMode.fromStorageId(case.getString("mode")),
-                bookTitle = case.getString("bookTitle"),
-                chapterTitle = case.getString("chapterTitle"),
-                confusionItems = case.getJSONArray("terms").strings().map { confusionItem("k|$it", it, "") }
-            )
-            assertEquals(case.getString("title"), recap.title, "$name: title")
-            assertEquals(case.getJSONArray("bullets").strings(), recap.bullets, "$name: bullets")
-        }
-
         root.getJSONArray("lensPrompt").objects().forEach { case ->
             val name = case.getString("name")
             val options = ReadingLensOptions(
@@ -624,26 +588,6 @@ class ParityFixturesTest {
                 name
             )
             assertEquals(case.getBoolean("addToVocabularyIsPrimary"), LookupHintPolicy.addToVocabularyIsPrimary(count), name)
-        }
-    }
-
-    @Test
-    fun companionDotMatchesFixtures() {
-        val root = fixture("companion_dot.json")
-        assertEquals(root.getDouble("minimumProgress"), ReaderCompanionDotPolicy.MINIMUM_PROGRESS)
-        assertEquals(root.getInt("quietHours"), ReaderCompanionDotPolicy.QUIET_HOURS)
-        fun millis(iso: String) = java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli()
-        val now = millis(root.getString("now"))
-        root.getJSONArray("cases").objects().forEach { case ->
-            assertEquals(
-                case.getBoolean("expected"),
-                ReaderCompanionDotPolicy.showsDot(
-                    progress = case.getDouble("progress"),
-                    lastOpenedAtMillis = case.nullableString("lastOpenedAt")?.let(::millis),
-                    nowMillis = now
-                ),
-                case.getString("name")
-            )
         }
     }
 
@@ -856,17 +800,6 @@ class ParityFixturesTest {
             }
         }
     }
-
-    private fun confusionItem(key: String, term: String, sentence: String) = ReadingConfusionItem(
-        lookupKey = key,
-        displayTerm = term,
-        kind = ReadingConfusionKind.WORD_MEANING,
-        score = 1,
-        reason = "",
-        sentenceContext = sentence,
-        sourceBookId = "b1",
-        sourceBookTitle = "书一"
-    )
 
     private fun kind(id: String) = ReadingConfusionKind.entries.single { it.storageId == id }
 

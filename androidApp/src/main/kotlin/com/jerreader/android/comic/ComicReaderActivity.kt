@@ -542,8 +542,7 @@ private fun ComicReaderScreen(
                     pageColor = pageColor,
                     transparency = appPreferences.topBarTransparency,
                     topInset = chromeTopInsetDp,
-                    onCompanion = null,
-                    // 整页翻译 (2.5.0), where books have the AI companion.
+                    // 整页翻译 (2.5.0).
                     onPageTranslate = if (load is ComicLoadState.Ready) {
                         { session.pageTranslation.request() }
                     } else {

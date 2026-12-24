@@ -1,7 +1,6 @@
 package com.jerreader.shared.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
@@ -15,8 +14,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -34,7 +31,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -99,7 +95,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.jerreader.shared.library.ReaderInterfaceDefaults
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -131,7 +126,7 @@ internal fun <T> readerTransitionSpec(): FiniteAnimationSpec<T> = JerreaderMotio
 
 /**
  * The reader's top bar, matching iOS `topChromeBar`: close, the book over its
- * chapter, then the bookmark, the AI companion and 阅读设置, on the page colour
+ * chapter, then the bookmark and 阅读设置, on the page colour
  * with a hairline towards the page. [topInset] is the status-bar height the bar
  * paints behind, so the colour runs to the top edge.
  *
@@ -155,12 +150,10 @@ fun ReaderTopChrome(
     topInset: Dp = 0.dp,
     /** What TalkBack calls the title button: 目录与阅读导航 (a comic's: 书签列表). */
     tableOfContentsLabel: String = "目录与阅读导航",
-    onCompanion: (() -> Unit)? = null,
-    hasCompanionUpdate: Boolean = false,
     onInteraction: () -> Unit = {},
     /**
-     * 整页翻译 (2.5.0), on comics, in the place the AI companion takes on
-     * books; null shows nothing. [pageTranslationOn] marks 本次阅读一直开着.
+     * 整页翻译 (2.5.0), on comics; null shows nothing. [pageTranslationOn]
+     * marks 本次阅读一直开着.
      */
     onPageTranslate: (() -> Unit)? = null,
     pageTranslationOn: Boolean = false
@@ -244,16 +237,6 @@ fun ReaderTopChrome(
                     onToggleBookmark()
                 }
             )
-            if (onCompanion != null) {
-                ReaderCompanionChromeButton(
-                    hasUpdate = hasCompanionUpdate,
-                    ringColor = pageColor,
-                    onClick = {
-                        onInteraction()
-                        onCompanion()
-                    }
-                )
-            }
             if (onPageTranslate != null) {
                 ReaderBarIconButton(
                     icon = if (pageTranslationOn) JerreaderIcon.TRANSLATION_BUBBLE_FILLED else JerreaderIcon.SPEECH_BUBBLE,
@@ -810,72 +793,6 @@ private fun ReaderBarIconButton(
                     .size(BarIconSize)
                     .jerreaderBounce(bounceTrigger)
             )
-        }
-    }
-}
-
-/**
- * iOS ReaderCompanionChromeButton: SPARKLES and 「AI」 on an accent capsule;
- * a vermilion dot, ringed in the page colour, pops up while a recap or a
- * finished chapter waits. The capsule keeps its size at large text.
- */
-@Composable
-private fun ReaderCompanionChromeButton(
-    hasUpdate: Boolean,
-    ringColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = jerreaderPalette
-    val density = LocalDensity.current
-    val source = remember { MutableInteractionSource() }
-    val textSize = if (density.fontScale > 1f) with(density) { 15.dp.toSp() } else 15.sp
-    val lineHeight = if (density.fontScale > 1f) with(density) { 18.dp.toSp() } else 18.sp
-    Box(
-        modifier = modifier
-            .defaultMinSize(minWidth = BarHitSize, minHeight = BarHitSize)
-            .jerreaderPressScale(source, pressedScale = 0.90f)
-            .semantics { contentDescription = if (hasUpdate) "阅读伴读，有新的回顾" else "阅读伴读" }
-            .testTag("reader_companion_button")
-            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Box {
-            Row(
-                modifier = Modifier
-                    .height(30.dp)
-                    .background(colors.accentFill, CircleShape)
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                JerreaderGlyph(JerreaderIcon.SPARKLES, colors.accent, Modifier.size(13.dp))
-                Text(
-                    text = "AI",
-                    color = colors.accent,
-                    fontSize = textSize,
-                    lineHeight = lineHeight,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-            }
-            AnimatedVisibility(
-                visible = hasUpdate,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 3.dp, y = (-3).dp),
-                enter = scaleIn(readerTransitionSpec(), initialScale = 0.4f) + fadeIn(readerTransitionSpec()),
-                exit = scaleOut(readerTransitionSpec(), targetScale = 0.4f) + fadeOut(readerTransitionSpec()),
-                label = "readerCompanionDot"
-            ) {
-                Box(
-                    Modifier
-                        .size(11.dp)
-                        .background(ringColor, CircleShape)
-                        .padding(1.5.dp)
-                        .background(colors.vermilion, CircleShape)
-                )
-            }
         }
     }
 }
