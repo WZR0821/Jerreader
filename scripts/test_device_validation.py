@@ -219,7 +219,9 @@ class DevicePlans(unittest.TestCase):
             pass
         cmd.assert_not_called()
         for method in ("ui.U0ProbeTest#lensDockAndReveal", "ui.U0ProbeTest#shelfTouchAndMenu",
-                       "reader.U0BookProbeTest#cold"):
+                       "reader.U0BookProbeTest#cold", "reader.ReaderWindowAcceptanceTest",
+                       "reader.ReaderWindowAcceptanceTest#japanese", "reader.ReaderWindowTest#turnEnglishPaper",
+                       "reader.ReaderWindowTest#sentenceOpeningClip"):
             cmd = Mock(side_effect=["0\n", "", "1.0\n", "", "0\n"])
             with self.assertRaisesRegex(RuntimeError, "interrupted"):
                 with android.probe_animation_scale(cmd, method):

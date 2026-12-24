@@ -226,7 +226,10 @@ class FirstGroupUiTest {
         ActivityScenario.launch(Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java).putExtra("empty", true))
 
     @Test fun suggestionsWaitForReleaseInBothDirections() {
-        launchEmpty().use {
+        launchEmpty().use { scenario ->
+            lateinit var fixture: LearningUiFixtureActivity
+            scenario.onActivity { fixture = it }
+            fun state(label: String) = kotlinx.coroutines.runBlocking { fixture.suggestionState(label) }
             tap("看演示")
             waitFor("整理建议")
             tap("查看")
@@ -235,6 +238,7 @@ class FirstGroupUiTest {
             for (right in listOf(true, false)) {
                 val label = listOf("散歩", "約束", "守る", "試合", "手紙", "慣れる")
                     .first { find(it)?.isVisibleToUser == true }
+                check(state(label) == "suggested")
                 val target = android.graphics.Rect().also(waitFor(label)::getBoundsInScreen)
                 val screen = android.graphics.Rect().also(checkNotNull(automation.rootInActiveWindow)::getBoundsInScreen)
                 val down = SystemClock.uptimeMillis()
@@ -252,10 +256,17 @@ class FirstGroupUiTest {
                         send(MotionEvent.ACTION_MOVE, i * 0.048f)
                     }
                     SystemClock.sleep(650)
-                    check(find(label) != null) { "Suggestion $label was decided before release" }
+                    // A left swipe pushes the word beyond the viewport before UP.
+                    // Its accessibility node is not proof of a decision.
+                    val held = state(label)
+                    check(held == "suggested") { "$label changed to $held while held" }
                 } finally {
                     send(MotionEvent.ACTION_UP, 0.576f)
                 }
+                val expected = if (right) "accepted" else "dismissed"
+                val deadline = SystemClock.uptimeMillis() + 6_000
+                while (state(label) != expected && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(100)
+                check(state(label) == expected) { "$label expected $expected, got ${state(label)}" }
                 waitGone(label)
                 SystemClock.sleep(450)
             }

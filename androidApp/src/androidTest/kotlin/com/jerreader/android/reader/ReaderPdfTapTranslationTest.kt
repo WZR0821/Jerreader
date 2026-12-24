@@ -240,7 +240,7 @@ class ReaderPdfTapTranslationTest : PdfDeviceScenario() {
                 val paperBounds = withContext(Dispatchers.Main) {
                     RectF(checkNotNull(activity.translationCardFrameForTesting))
                 }
-                checkReaderPaper("pdf")
+                checkReaderPaper("pdf", paperBounds)
                 step("clear paper") { verifyClearPaper(paperBounds) }
                 com.jerreader.android.test.checkReaderCorners("pdf") {
                     withContext(Dispatchers.Main) { activity.translationCardFrameForTesting }

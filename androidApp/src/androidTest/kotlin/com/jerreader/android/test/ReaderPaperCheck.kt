@@ -8,7 +8,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 
 /** A real translation must already be visible. Only touch the current reader's settings. */
-internal suspend fun checkReaderPaper(kind: String, checkPlacement: suspend () -> Unit = {}) {
+internal suspend fun checkReaderPaper(kind: String, card: android.graphics.RectF, checkPlacement: suspend () -> Unit = {}) {
     require(kind == "comic" || kind == "pdf")
     val runner = InstrumentationRegistry.getInstrumentation()
     val prefs = runner.targetContext.getSharedPreferences("reader.surface", 0)
@@ -50,6 +50,9 @@ internal suspend fun checkReaderPaper(kind: String, checkPlacement: suspend () -
             }
             open()
             val bounds = Rect().also(slider()::getBoundsInScreen)
+            check(!android.graphics.RectF.intersects(card, android.graphics.RectF(bounds))) {
+                "$kind slider $bounds covers translation $card"
+            }
             value(start)
             capture("android-$kind-paper-before")
             for (percent in listOf(0, 50, 10, 75, 20, 85, 25, 100)) {

@@ -642,7 +642,8 @@ class ReaderWindowTest {
                 delay(1500)
                 assertEquals("A cancelled drag must restore progress", before, locatorProgress(activity), 0.0001)
                 suspend fun advance() {
-                    drag(start, end, 460)
+                    // Leave enough mid-turn frames for the software-rendered screen recording.
+                    drag(start, end, 850)
                     delay(1300)
                 }
                 if (!vertical) clip("u5-page-turn") { advance(); advance() } else advance()
@@ -673,7 +674,7 @@ class ReaderWindowTest {
         }
     }
 
-    @Test fun rulerDragAndReturn() = withReader(filler = 88) { activity ->
+    @Test fun rulerDragAndReturn() = withReader(filler = 640, paperLanguage = "en") { activity ->
         val bar = waitForNode("chapter ruler", activity) { it.mentions("快速调整阅读进度") || it.rangeInfo != null }
         val box = Rect().also(bar::getBoundsInScreen)
         val before = locatorProgress(activity)
@@ -722,6 +723,7 @@ class ReaderWindowTest {
         capture("android-window-opacity-55")
         val card = RectF(checkNotNull(activity.translationCardFrameForTesting))
         val panel = Rect().also(slider::getBoundsInScreen)
+        check(!RectF.intersects(card, RectF(panel))) { "Transparency slider $panel covers translation $card" }
         for (percent in listOf(0, 10, 20, 25, 50, 75, 85, 100)) {
             val control = waitForNode("novel opacity slider", activity) { it.rangeInfo != null }
             val args = Bundle().apply {

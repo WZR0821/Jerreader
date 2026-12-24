@@ -53,10 +53,13 @@ fun createSyntheticEpub(
     } else if (!tapGrid) "" else (1..160).joinToString("", "<p>", "</p>") {
         "<span data-spot='$it'>次は${it}番の駅です。</span>"
     }
+    // Readium derives its position table from the compressed chapter length.
+    // Keep the body text readable but give each paragraph a different stable fragment id.
+    val fragments = kotlin.random.Random(96)
     val filler = (1..fillerParagraphs).joinToString("") {
         when (paperLanguage) {
-            "ja" -> "<p>風が止んだ。川の向こうの小さな駅で、始発の電車を待っていた。第 $it 段。</p>"
-            "en" -> "<p>The morning train crossed the bridge. A light came on in the small station. Section $it.</p>"
+            "ja" -> "<p id='part-$it-${fragments.nextLong().toULong().toString(36)}'>風が止んだ。川の向こうの小さな駅で、始発の電車を待っていた。第 $it 段。</p>"
+            "en" -> "<p id='part-$it-${fragments.nextLong().toULong().toString(36)}'>The morning train crossed the bridge. A light came on in the small station. Section $it.</p>"
             else -> "<p>这是让第一章超过一屏的填充段落，第 $it 段。</p>"
         }
     }

@@ -43,6 +43,12 @@ internal suspend fun checkReaderCorners(kind: String, frame: suspend () -> RectF
         SystemClock.sleep(32)
         send(MotionEvent.ACTION_UP, 1f)
     }
+    suspend fun tapButton(label: String) {
+        val button = with(ui) { waitForNode(label) { it.says(label) } }
+        val bounds = android.graphics.Rect().also(button::getBoundsInScreen)
+        finger(bounds.exactCenterX(), bounds.exactCenterY())
+        delay(450)
+    }
     val initial = settled()
     fun near(a: Float, b: Float) = abs(a - b) <= 2 * density
     for (left in listOf(false, true)) {
@@ -63,14 +69,59 @@ internal suspend fun checkReaderCorners(kind: String, frame: suspend () -> RectF
             abs(changed.height() - start.height()) > 8 * density) { "$kind $left outside drag $start -> $changed" }
         check(near(changed.top, start.top) && (if (left) near(changed.right, start.right)
             else near(changed.left, start.left))) { "$kind opposite corner moved: $start -> $changed" }
+        val handle = with(ui) { waitForNode("resize handle") { it.mentions("调整窗口大小") } }
+        val hit = android.graphics.Rect().also(handle::getBoundsInScreen)
+        // Accessibility clips a hit box where it extends past the display edge.
+        val expected = 44 * density
+        val nearestX = minOf(abs(hit.exactCenterX() - changed.left), abs(hit.exactCenterX() - changed.right))
+        check((near(hit.width().toFloat(), expected) ||
+            ((hit.left <= 1 || hit.right >= screenWidth - 1) && hit.width() < expected)) &&
+            near(hit.height().toFloat(), expected) && nearestX < 20 * density &&
+            abs(hit.exactCenterY() - changed.bottom) < 20 * density) {
+            "$kind handle $hit (44 dp = $expected px) displaced from $changed"
+        }
+        if (left && kind in listOf("novel", "comic")) {
+            // A full-card transparent drag target used to intercept the inner TextView.
+            val text = ui.waitForNode("resized translation") { node ->
+                val area = android.graphics.Rect().also(node::getBoundsInScreen)
+                node.className?.toString() == "android.widget.TextView" && !node.text.isNullOrBlank() &&
+                    area.top >= changed.top + 39 * density && changed.contains(area.exactCenterX(), area.exactCenterY())
+            }
+            val bounds = android.graphics.Rect().also(text::getBoundsInScreen)
+            val xText = bounds.left + 30 * density
+            val yText = bounds.top + 12 * density
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val touch = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, xText, yText, 0)
+                touch.source = InputDevice.SOURCE_TOUCHSCREEN
+                try { check(runner.uiAutomation.injectInputEvent(touch, true)) } finally { touch.recycle() }
+                if (action == MotionEvent.ACTION_DOWN) delay(1200)
+            }
+            ui.waitForNode("selection after resizing") {
+                it.text == text.text && it.textSelectionStart in 0 until it.textSelectionEnd
+            }
+            ui.capture("u5-$kind-resized-selection")
+            finger(xText, yText)
+            delay(400)
+        }
         val endX = outside(changed)
         val endY = bottom(changed)
         finger(endX, endY)
         SystemClock.sleep(74)
         finger(endX, endY)
+        delay(350)
         val reset = settled()
         check(near(reset.width(), initial.width()) && near(reset.height(), initial.height()) &&
             near(reset.left, initial.left) && near(reset.top, initial.top)) { "$kind reset $initial -> $reset" }
+    }
+    if (kind in listOf("novel", "comic")) {
+        tapButton("收藏译文")
+        with(ui) { waitForNode("favorited") { it.says("取消收藏译文") } }
+        delay(500)
+        tapButton("取消收藏译文")
+        with(ui) { waitForNode("removed favorite") { it.says("收藏译文") } }
+        tapButton("关闭翻译")
+        with(ui) { waitForGone("card closed") { it.says("关闭翻译") } }
     }
 }
 
@@ -93,6 +144,7 @@ internal suspend fun previewReaderRuler(kind: String, mirrored: Boolean) {
             delay(40)
             send(MotionEvent.ACTION_MOVE, 0.035f + (step + 1) * 0.05f)
         }
+        delay(380)
         ui.capture("u5-$kind-ruler")
     } finally {
         send(MotionEvent.ACTION_MOVE, 0.035f)

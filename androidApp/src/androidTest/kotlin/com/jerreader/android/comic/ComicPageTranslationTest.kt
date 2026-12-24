@@ -236,7 +236,7 @@ class ComicPageTranslationTest {
                     frame.left >= 16f * density - 1f && frame.right <= context.resources.displayMetrics.widthPixels - 16f * density + 1f)
                 assertTrue("the card is at most 320 dp wide, was ${frame.width() / density}", frame.width() <= 320f * density + 1f)
                 captureReader("android-comic-page-translation-card")
-                checkReaderPaper("comic") {
+                checkReaderPaper("comic", frame) {
                     assertEquals("A free strip fits the panel without moving the card",
                         frame, onMain { session.cardFrameForTesting })
                 }
@@ -382,7 +382,17 @@ class ComicPageTranslationTest {
             val intent = Intent(context, ComicReaderActivity::class.java).putExtra(ComicReaderActivity.EXTRA_BOOK_ID, book.id)
             ActivityScenario.launch<ComicReaderActivity>(intent).use { scenario ->
                 val session = waitForSession(scenario)
-                com.jerreader.android.test.previewReaderRuler("comic", mirrored = true)
+                val originalDirection = onMain { session.direction }
+                onMain { session.chooseDirection(ComicReadingDirection.RIGHT_TO_LEFT) }
+                try {
+                    delay(700)
+                    assertEquals(ComicReadingDirection.RIGHT_TO_LEFT, onMain { session.direction })
+                    com.jerreader.android.test.previewReaderRuler("comic", mirrored = true)
+                    assertEquals(0, onMain { session.currentPage })
+                } finally {
+                    onMain { session.chooseDirection(originalDirection) }
+                }
+                delay(650)
                 val page = waitForNode("first page") { it.says("第 1 页") }
                 val bounds = android.graphics.Rect().also { page.getBoundsInScreen(it) }
                 val down = SystemClock.uptimeMillis()

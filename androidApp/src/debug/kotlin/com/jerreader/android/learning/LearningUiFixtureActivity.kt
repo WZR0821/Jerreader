@@ -36,6 +36,14 @@ class LearningUiFixtureActivity : ComponentActivity() {
     private var coverSelection: ((String) -> Unit)? = null
     private var fixtureGraph: AppGraph? = null
 
+    suspend fun suggestionState(label: String): String? {
+        val dao = checkNotNull(fixtureGraph).database.learningAiDao()
+        for (status in listOf("suggested", "accepted", "dismissed")) {
+            if (dao.itemsByStatus(status).any { it.surface == label || it.canonical == label }) return status
+        }
+        return null
+    }
+
     suspend fun managedWordState(surface: String) = checkNotNull(fixtureGraph).database.learningDao()
         .allWords().single { it.surfaceForm == surface && it.isFavorite }.let { WordReviewCodec.decode(it.reviewJson) }
 

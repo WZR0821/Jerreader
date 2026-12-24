@@ -24,6 +24,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Surface
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -386,7 +398,11 @@ fun TranslationCard(
     val shownSource = source?.takeIf { it.isExpanded || sourceEditor != null }
         ?: sourceEditor?.let { editor -> TranslationCardSource(text = "", language = editor.language, isExpanded = true) }
 
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+    val menuAnchor = if (menuHeader == null) null else remember { ReaderMenuAnchor() }
+    val placement = if (menuAnchor == null) Modifier else Modifier.onGloballyPositioned {
+        menuAnchor.coordinates = it
+    }
+    BoxWithConstraints(modifier = modifier.fillMaxWidth().then(placement)) {
         val boundedHeight = constraints.hasBoundedHeight
         val cardMaxHeight: Dp? = if (boundedHeight) maxHeight else null
         val favoriteInHeader = maxWidth >= 288.dp && favorite != null
@@ -401,6 +417,7 @@ fun TranslationCard(
             TranslationCardHeader(
                 menuGroups = menuGroups,
                 menuHeader = menuHeader,
+                menuAnchor = menuAnchor,
                 favorite = favorite.takeIf { favoriteInHeader },
                 favorited = favorited,
                 captionParts = caption,
@@ -492,10 +509,64 @@ internal fun bandColor(tone: CardBandTone, palette: JerreaderColors): Color {
  * [TranslationCardHeaderMetrics.TEXT_SCALE_CAP], so the band keeps its 44dp
  * and its grabber.
  */
+private class ReaderMenuAnchor {
+    var coordinates: LayoutCoordinates? = null
+}
+
+/** A dropdown anchored just to 更多 hides the translation while the slider changes it.
+ * Keep the actions on the roomier side of the entire card. Scroll on short screens. */
+@Composable
+private fun CardActions(
+    anchor: ReaderMenuAnchor?,
+    expanded: Boolean,
+    dismiss: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    if (anchor != null && !expanded) return
+    val coordinates = anchor?.coordinates?.takeIf { it.isAttached }
+    if (coordinates == null) {
+        DropdownMenu(expanded = expanded, onDismissRequest = dismiss) { content() }
+        return
+    }
+    val card = coordinates.boundsInWindow()
+    val root = coordinates.findRootCoordinates().boundsInWindow()
+    val density = LocalDensity.current
+    val gap = with(density) { 8.dp.roundToPx() }
+    val inset = with(density) { 48.dp.roundToPx() }
+    val above = card.top - root.top - inset - gap
+    val below = root.bottom - inset - card.bottom - gap
+    val onTop = above > below
+    val height = with(density) { maxOf(above, below).toDp().coerceAtLeast(92.dp) }
+    val position = remember(card, onTop, gap) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection,
+                popupContentSize: IntSize
+            ): IntOffset {
+                val x = card.center.x.toInt() - popupContentSize.width / 2
+                val y = if (onTop) card.top.toInt() - gap - popupContentSize.height
+                        else card.bottom.toInt() + gap
+                return IntOffset(
+                    x.coerceIn(gap, maxOf(gap, windowSize.width - popupContentSize.width - gap)),
+                    y.coerceIn(gap, maxOf(gap, windowSize.height - popupContentSize.height - gap))
+                )
+            }
+        }
+    }
+    Popup(popupPositionProvider = position, onDismissRequest = dismiss,
+        properties = PopupProperties(focusable = true)) {
+        Surface(shape = MaterialTheme.shapes.medium, shadowElevation = 6.dp,
+            modifier = Modifier.width(260.dp).heightIn(max = height)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) { content() }
+        }
+    }
+}
+
 @Composable
 private fun TranslationCardHeader(
     menuGroups: List<TranslationMenuGroup>,
     menuHeader: (@Composable () -> Unit)?,
+    menuAnchor: ReaderMenuAnchor?,
     favorite: (() -> Unit)?,
     favorited: Boolean,
     captionParts: List<CardCaptionPart>,
@@ -595,7 +666,7 @@ private fun TranslationCardHeader(
                             onClick = { menuExpanded = true },
                             tag = "translation-card-more"
                         )
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        CardActions(menuAnchor, menuExpanded, { menuExpanded = false }) {
                             var more by remember { mutableStateOf(false) }
                             if (more) {
                                 DropdownMenuItem(text = { Text("返回") }, onClick = { more = false })

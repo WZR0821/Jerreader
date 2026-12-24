@@ -340,7 +340,12 @@ def probe_back_gesture(command, test_class):
 def probe_animation_scale(command, test_class):
     """Only the motion probes in this disposable guest need real animator time."""
     if test_class not in ("ui.U0ProbeTest#lensDockAndReveal", "ui.U0ProbeTest#shelfTouchAndMenu",
-                          "reader.U0BookProbeTest#cold"):
+                          "reader.U0BookProbeTest#cold", "reader.ReaderWindowAcceptanceTest",
+                          "reader.ReaderWindowAcceptanceTest#english", "reader.ReaderWindowAcceptanceTest#japanese",
+                          "reader.ReaderWindowAcceptanceTest#sentenceClip", "reader.ReaderWindowAcceptanceTest#chapters",
+                          "reader.ReaderWindowTest#turnEnglishPaper", "reader.ReaderWindowTest#turnJapanesePaper",
+                          "reader.ReaderWindowTest#sentenceOpeningClip", "reader.ReaderWindowTest#turnAcrossChaptersAndBack",
+                          "learning.LearningUiParityTest#nativeThemeChoicesPersist"):
         yield
         return
 
