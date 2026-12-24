@@ -1,5 +1,6 @@
 package com.jerreader.android.ui
 
+import com.jerreader.shared.ai.LearningProactivity
 import com.jerreader.shared.translation.ReaderEdgeMode
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
@@ -438,7 +439,10 @@ fun SettingsScreen(
                 showsQuickSentenceToggle = true,
                 onOpenAIModels = { onRouteChanged(SettingsRoute.TRANSLATION_AI_MODELS) },
                 onOpenOffline = { onRouteChanged(SettingsRoute.OFFLINE) },
-                onOpenLearningAI = { onRouteChanged(SettingsRoute.LEARNING_AI) }
+                onOpenLearningAI = { onRouteChanged(SettingsRoute.LEARNING_AI) },
+                learningAIValue = learningProactivityTitle(
+                    graph.learningAISettings.settings.collectAsState().value.proactivity
+                )
             )
         }
 
@@ -1288,7 +1292,9 @@ internal fun TranslationSettingsContent(
     showsQuickSentenceToggle: Boolean,
     onOpenAIModels: () -> Unit,
     onOpenOffline: () -> Unit,
-    onOpenLearningAI: (() -> Unit)? = null
+    onOpenLearningAI: (() -> Unit)? = null,
+    /** The 主动度 shown at the end of 学习与 AI's row. */
+    learningAIValue: String = ""
 ) {
     // The 2.0 section titles wherever this page opens, the reader's sheet included, as on iOS.
     CompositionLocalProvider(LocalSettingsHeader provides true) {
@@ -1301,13 +1307,15 @@ internal fun TranslationSettingsContent(
             onOpenAIModels = onOpenAIModels,
             showsQuickSentenceToggle = showsQuickSentenceToggle
         )
-        SettingsGroup(title = "", footer = "基础查词无需下载；句段翻译语言包和扩展词典按需准备。") {
-            SettingsLinkRow("离线资源", "", onOpenOffline, showDivider = onOpenLearningAI != null)
-            onOpenLearningAI?.let { open ->
+        onOpenLearningAI?.let { open ->
+            SettingsGroup(title = "", footer = "主动度、每日用量、学习用的模型、复习提醒和读过的句子。") {
                 androidx.compose.foundation.layout.Box(Modifier.testTag("learningAISettingsLink")) {
-                    SettingsLinkRow("学习与 AI", "", open, showDivider = false)
+                    SettingsLinkRow("学习与 AI", learningAIValue, open, showDivider = false)
                 }
             }
+        }
+        SettingsGroup(title = "", footer = "基础查词无需下载；句段翻译语言包和扩展词典按需准备。") {
+            SettingsLinkRow("离线资源", "", onOpenOffline, showDivider = false)
         }
     }
 }
@@ -1358,6 +1366,13 @@ internal suspend fun testTranslationConnection(
     } catch (error: Exception) {
         error.message ?: "连接失败，请检查网络、模型和凭据。"
     }
+}
+
+/** iOS `LearningSettingsOptions.proactivityTitle`. */
+internal fun learningProactivityTitle(value: LearningProactivity): String = when (value) {
+    LearningProactivity.Quiet -> "安静"
+    LearningProactivity.Normal -> "适中"
+    LearningProactivity.Active -> "积极"
 }
 
 /** iOS `quickSentenceInteractionDescription`. */

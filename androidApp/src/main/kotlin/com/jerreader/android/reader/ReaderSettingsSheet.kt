@@ -124,10 +124,12 @@ import com.jerreader.android.ui.AIBarAction
 import com.jerreader.android.ui.AIModelsScreen
 import com.jerreader.android.ui.AIProviderRequests
 import com.jerreader.android.ui.AISheetBar
+import com.jerreader.android.ui.LearningAISettingsPage
 import com.jerreader.android.ui.OfflineDictionaryScreen
 import com.jerreader.android.ui.ReaderInterfaceSection
 import com.jerreader.android.ui.TranslationSettingsContent
 import com.jerreader.android.ui.aiPageMargin
+import com.jerreader.android.ui.learningProactivityTitle
 import com.jerreader.android.ui.testTranslationConnection
 import com.jerreader.android.ui.translationSettingsActions
 import com.jerreader.shared.library.ReaderAppearance
@@ -169,7 +171,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** The pages of the sheet, pushed like the iOS `NavigationStack` inside it. */
-private enum class ReaderSettingsPage { ROOT, TRANSLATION, AI_MODELS, OFFLINE }
+private enum class ReaderSettingsPage { ROOT, TRANSLATION, AI_MODELS, OFFLINE, LEARNING_AI }
 
 /** Comic-specific settings passed when [ReaderSettingsSheet] is opened from the comic reader. */
 internal data class ComicSheetSettings(
@@ -265,7 +267,8 @@ internal fun ReaderSettingsSheet(
         when (page) {
             ReaderSettingsPage.ROOT -> close()
             ReaderSettingsPage.TRANSLATION -> page = ReaderSettingsPage.ROOT
-            ReaderSettingsPage.AI_MODELS, ReaderSettingsPage.OFFLINE -> page = ReaderSettingsPage.TRANSLATION
+            ReaderSettingsPage.AI_MODELS, ReaderSettingsPage.OFFLINE, ReaderSettingsPage.LEARNING_AI ->
+                page = ReaderSettingsPage.TRANSLATION
         }
     }
     // The iOS sheet keeps its place below the status bar's area when the
@@ -364,7 +367,11 @@ internal fun ReaderSettingsSheet(
                                 onTestConnection = { testTranslationConnection(graph, preferences) },
                                 showsQuickSentenceToggle = false,
                                 onOpenAIModels = { page = ReaderSettingsPage.AI_MODELS },
-                                onOpenOffline = { page = ReaderSettingsPage.OFFLINE }
+                                onOpenOffline = { page = ReaderSettingsPage.OFFLINE },
+                                onOpenLearningAI = { page = ReaderSettingsPage.LEARNING_AI },
+                                learningAIValue = learningProactivityTitle(
+                                    graph.learningAISettings.settings.collectAsState().value.proactivity
+                                )
                             )
                         }
                     }
@@ -378,6 +385,21 @@ internal fun ReaderSettingsSheet(
                             onBack = { page = ReaderSettingsPage.TRANSLATION }
                         )
                     }
+
+                    ReaderSettingsPage.LEARNING_AI -> LearningAISettingsPage(
+                        graph = graph,
+                        backTitle = "翻译与 AI",
+                        onBack = { page = ReaderSettingsPage.TRANSLATION },
+                        bottomBar = {},
+                        aiModels = { closeModels ->
+                            AIModelsScreen(
+                                store = graph.translationSettings,
+                                requests = remember { AIProviderRequests.live(graph.configuredTranslationService) },
+                                backTitle = "学习与 AI",
+                                onBack = closeModels
+                            )
+                        }
+                    )
 
                     ReaderSettingsPage.OFFLINE -> Column(Modifier.fillMaxSize()) {
                         AISheetBar(
