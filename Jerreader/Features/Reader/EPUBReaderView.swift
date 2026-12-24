@@ -3874,7 +3874,7 @@ private struct ReaderNavigationSheet: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.search)
-                    .onSubmit { model.search(query) }
+                    .onSubmit { if !model.isSearching { model.search(query) } }
 
                 if !query.isEmpty {
                     Button {
@@ -3888,15 +3888,85 @@ private struct ReaderNavigationSheet: View {
                     .accessibilityLabel("清除搜索")
                 }
 
-                Button("搜索") { model.search(query) }
+                Button(model.isSearching ? "搜索中…" : "搜索") { model.search(query) }
                     .font(.subheadline.weight(.semibold))
-                    .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(model.isSearching || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(12)
             .background(JerreaderTheme.paper, in: RoundedRectangle(cornerRadius: 14))
             .padding(14)
 
-            if model.isSearching {
+            if !model.searchResults.isEmpty {
+                HStack {
+                    Text(searchCountText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if model.isSearching {
+                        ProgressView().controlSize(.small)
+                    } else if model.searchPhase == .more || model.searchPhase == .failed {
+                        Button(model.searchPhase == .more ? "继续加载" : "重试") { model.loadMoreSearchResults() }
+                            .font(.subheadline)
+                    }
+                }
+                .frame(minHeight: 32)
+                .padding(.horizontal, 16)
+
+                ScrollViewReader { proxy in
+                    List {
+                        ForEach(model.searchResults) { result in
+                            Button {
+                                lastSearchHit = result.id
+                                model.go(to: result)
+                                onNavigate()
+                            } label: {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    HStack {
+                                        Text(result.chapterTitle)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        if let progress = result.progress {
+                                            Text("\(Int((progress * 100).rounded()))%")
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(.tertiary)
+                                        }
+                                    }
+
+                                    let text = result.text
+                                    (
+                                        Text(text.before ?? "") +
+                                        Text(text.highlight ?? "").bold().foregroundColor(.primary) +
+                                        Text(text.after ?? "")
+                                    )
+                                    .font(.subheadline)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(3)
+                                }
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if model.searchPhase == .more {
+                            Button {
+                                model.loadMoreSearchResults()
+                            } label: {
+                                Text("继续加载")
+                                    .frame(maxWidth: .infinity, minHeight: 32)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .onAppear {
+                        if let lastSearchHit { proxy.scrollTo(lastSearchHit, anchor: .center) }
+                    }
+                }
+            } else if model.isSearching {
                 VStack(spacing: 12) {
                     ProgressView()
                     Text("正在搜索整本书…")
@@ -3904,57 +3974,18 @@ private struct ReaderNavigationSheet: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let message = model.searchErrorMessage {
+            } else if model.searchPhase == .empty {
+                ContentUnavailableView(
+                    "没有找到匹配结果",
+                    systemImage: "magnifyingglass",
+                    description: Text("试试更短的词或检查输入。")
+                )
+            } else if model.searchPhase == .unsupported || model.searchPhase == .failed {
                 ContentUnavailableView(
                     "无法搜索",
                     systemImage: "magnifyingglass",
-                    description: Text(message)
+                    description: Text(model.searchErrorMessage ?? "")
                 )
-            } else if !model.searchResults.isEmpty {
-                ScrollViewReader { proxy in
-                    List(model.searchResults) { result in
-                    Button {
-                        lastSearchHit = result.id
-                        model.go(to: result)
-                        onNavigate()
-                    } label: {
-                        VStack(alignment: .leading, spacing: 7) {
-                            HStack {
-                                Text(result.chapterTitle)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                Spacer()
-                                if let progress = result.progress {
-                                    Text("\(Int((progress * 100).rounded()))%")
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.tertiary)
-                                }
-                            }
-
-                            let text = result.text
-                            (
-                                Text(text.before ?? "") +
-                                Text(text.highlight ?? "").bold().foregroundColor(.primary) +
-                                Text(text.after ?? "")
-                            )
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
-                            .lineLimit(3)
-                        }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .onAppear {
-                        if let lastSearchHit { proxy.scrollTo(lastSearchHit, anchor: .center) }
-                    }
-                }
-            } else if !model.lastSearchQuery.isEmpty {
-                ContentUnavailableView.search(text: model.lastSearchQuery)
             } else {
                 ContentUnavailableView(
                     "搜索书中内容",
@@ -3962,6 +3993,20 @@ private struct ReaderNavigationSheet: View {
                     description: Text("输入词语或句子，可从结果直接跳转到原文位置。")
                 )
             }
+        }
+        .onChange(of: query) {
+            if query.trimmingCharacters(in: .whitespacesAndNewlines) != model.lastSearchQuery {
+                model.search("")
+            }
+        }
+    }
+
+    private var searchCountText: String {
+        let count = model.searchResults.count
+        return switch model.searchPhase {
+        case .results: "找到 \(count) 处匹配"
+        case .failed: "已显示 \(count) 条 · 读取中断"
+        default: "已显示 \(count) 条"
         }
     }
 

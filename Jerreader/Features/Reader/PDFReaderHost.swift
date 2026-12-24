@@ -446,6 +446,15 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
     }
 
     func search(_ query: String) async throws -> [Locator] {
+        let hits = ReaderSearchHits()
+        try await searchInBatches(query) { hits.locators.append(contentsOf: $0) }
+        return hits.locators
+    }
+
+    func searchInBatches(
+        _ query: String,
+        receive: @MainActor ([Locator]) async throws -> Void
+    ) async throws {
         let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else { throw ReaderSearchError.emptyQuery }
         guard let document = pdfView?.document,
@@ -454,7 +463,6 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
             throw ReaderSearchError.unavailable
         }
 
-        var results: [Locator] = []
         for pageIndex in 0 ..< document.pageCount {
             try Task.checkCancellation()
             guard let pageText = document.page(at: pageIndex)?.string,
@@ -464,6 +472,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
             }
 
             let source = pageText as NSString
+            var results: [Locator] = []
             var searchRange = NSRange(location: 0, length: source.length)
             while searchRange.length > 0 {
                 let match = source.range(
@@ -507,11 +516,13 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
                 )
             }
 
+            if !results.isEmpty {
+                try await receive(results)
+            }
             if pageIndex.isMultiple(of: 8) {
                 await Task.yield()
             }
         }
-        return results
     }
 
     func crossPageContext(for sourceText: String) async -> String? {

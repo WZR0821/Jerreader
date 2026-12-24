@@ -29,6 +29,7 @@ final class EPUBReaderViewModel {
     let companion: ReaderCompanionModel
     var searchResults: [ReaderSearchResult] { searchModel.results }
     var isSearching: Bool { searchModel.isSearching }
+    var searchPhase: ReaderSearchPhase { searchModel.phase }
     var searchErrorMessage: String? { searchModel.errorMessage }
     var lastSearchQuery: String { searchModel.lastQuery }
     /// Whether the reader asked for its bars. In the standard layout the bars
@@ -1305,6 +1306,10 @@ final class EPUBReaderViewModel {
 
     func search(_ query: String) {
         searchModel.search(query, in: controller)
+    }
+
+    func loadMoreSearchResults() {
+        searchModel.loadMore(in: controller)
     }
 
     func cancelSearch() {

@@ -488,7 +488,7 @@ enum ReaderSearchError: LocalizedError {
         case .unavailable:
             return "这份文档暂时不支持全文搜索。扫描 PDF 需要先有可搜索文字层。"
         case .failed:
-            return "搜索没有完成，请稍后重试。"
+            return "读取中断，请重新搜索。"
         }
     }
 }

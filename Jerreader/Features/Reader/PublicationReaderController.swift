@@ -39,6 +39,12 @@ protocol PublicationReaderController: AnyObject {
     func navigate(to link: ReadiumShared.Link)
     func navigate(to locator: Locator)
     func search(_ query: String) async throws -> [Locator]
+    /// The same hits handed over as they are found. The search waits while
+    /// `receive` does, and ends when it throws.
+    func searchInBatches(
+        _ query: String,
+        receive: @MainActor ([Locator]) async throws -> Void
+    ) async throws
     func crossPageContext(for sourceText: String) async -> String?
     func clearSelection()
     func updateSpeechHighlight(_ highlight: ReaderSpeechHighlight?)
@@ -73,4 +79,21 @@ extension PublicationReaderController {
 
 extension PublicationReaderController where Self: UIViewController {
     var viewController: UIViewController { self }
+}
+
+/// Gathers the batches for a caller that wants every hit at once. A class, so
+/// the `receive` closure does not write to a captured variable.
+@MainActor
+final class ReaderSearchHits {
+    var locators: [Locator] = []
+}
+
+extension PublicationReaderController {
+    func searchInBatches(
+        _ query: String,
+        receive: @MainActor ([Locator]) async throws -> Void
+    ) async throws {
+        let locators = try await search(query)
+        try await receive(locators)
+    }
 }

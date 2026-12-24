@@ -864,6 +864,15 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     }
 
     func search(_ query: String) async throws -> [Locator] {
+        let hits = ReaderSearchHits()
+        try await searchInBatches(query) { hits.locators.append(contentsOf: $0) }
+        return hits.locators
+    }
+
+    func searchInBatches(
+        _ query: String,
+        receive: @MainActor ([Locator]) async throws -> Void
+    ) async throws {
         let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else { throw ReaderSearchError.emptyQuery }
 
@@ -876,13 +885,12 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         case .failure:
             throw ReaderSearchError.failed
         }
-        var results: [Locator] = []
         while true {
             try Task.checkCancellation()
             switch await iterator.next() {
             case let .success(collection):
-                guard let collection else { return results }
-                results.append(contentsOf: collection.locators)
+                guard let collection else { return }
+                try await receive(collection.locators)
             case .failure:
                 throw ReaderSearchError.failed
             }
