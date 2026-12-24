@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -1536,71 +1537,55 @@ private val pickerGrid: List<List<Color>> = buildList {
 @Composable
 private fun ReaderColorPickerDialog(hex: String, onHexChange: (String) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(hex) }
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.fillMaxWidth()) {
-                    Text(
-                        "颜色",
-                        modifier = Modifier.align(Alignment.Center),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        "完成",
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .clickable(role = Role.Button, onClick = onDismiss)
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))) {
-                    pickerGrid.forEach { rowColors ->
-                        Row(Modifier.fillMaxWidth()) {
-                            rowColors.forEach { color ->
-                                val cellHex = hexFromColor(color)
-                                val picked = cellHex.equals(text, ignoreCase = true)
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .aspectRatio(1f)
-                                        .background(color)
-                                        .then(
-                                            if (picked) {
-                                                Modifier
-                                                    .border(3.dp, Color.White)
-                                                    .border(1.dp, Color.Black.copy(alpha = 0.5f))
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                        .semantics { contentDescription = cellHex; selected = picked }
-                                        .clickable(role = Role.Button) {
-                                            text = cellHex
-                                            onHexChange(cellHex)
+    com.jerreader.shared.ui.JerreaderSheetDialog(title = "颜色", onDismiss = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().weight(1f).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))) {
+                pickerGrid.forEach { rowColors ->
+                    Row(Modifier.fillMaxWidth()) {
+                        rowColors.forEach { color ->
+                            val cellHex = hexFromColor(color)
+                            val picked = cellHex.equals(text, ignoreCase = true)
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1f)
+                                    .background(color)
+                                    .then(
+                                        if (picked) {
+                                            Modifier
+                                                .border(3.dp, Color.White)
+                                                .border(1.dp, Color.Black.copy(alpha = 0.5f))
+                                        } else {
+                                            Modifier
                                         }
-                                )
-                            }
+                                    )
+                                    .semantics { contentDescription = cellHex; selected = picked }
+                                    .clickable(role = Role.Button) {
+                                        text = cellHex
+                                        onHexChange(cellHex)
+                                    }
+                            )
                         }
                     }
                 }
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { value ->
-                        val digits = value.trim().uppercase().removePrefix("#")
-                            .filter { it in "0123456789ABCDEF" }.take(6)
-                        text = "#$digits"
-                        if (digits.length == 6) onHexChange(text)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("十六进制颜色 #RRGGBB", style = MaterialTheme.typography.bodySmall) },
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    singleLine = true
-                )
-                Spacer(Modifier.height(2.dp))
             }
+            OutlinedTextField(
+                value = text,
+                onValueChange = { value ->
+                    val digits = value.trim().uppercase().removePrefix("#")
+                        .filter { it in "0123456789ABCDEF" }.take(6)
+                    text = "#$digits"
+                    if (digits.length == 6) onHexChange(text)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("十六进制颜色 #RRGGBB", style = MaterialTheme.typography.bodySmall) },
+                textStyle = MaterialTheme.typography.bodyMedium,
+                singleLine = true
+            )
+            Spacer(Modifier.height(2.dp))
         }
     }
 }
