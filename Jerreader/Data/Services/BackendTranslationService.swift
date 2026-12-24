@@ -42,6 +42,9 @@ struct URLSessionBackendTranslationHTTPClient: BackendTranslationHTTPClient, Cha
     static let streamingSession: URLSession = {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = DirectAITranslationService.streamingRequestTimeout
+        #if DEBUG
+        U6AI.install(configuration)
+        #endif
         return URLSession(configuration: configuration)
     }()
 

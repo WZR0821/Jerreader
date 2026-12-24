@@ -762,7 +762,13 @@ protocol ChatGPTPlanHTTPClient: Sendable {
 
 struct ChatGPTPlanURLSessionClient: ChatGPTPlanHTTPClient {
     /// No cookies or cache for sign-in requests.
-    private static let session = URLSession(configuration: .ephemeral)
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        #if DEBUG
+        U6AI.install(configuration)
+        #endif
+        return URLSession(configuration: configuration)
+    }()
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await Self.session.data(for: request)
@@ -783,6 +789,9 @@ struct ChatGPTPlanKeychain: ChatGPTPlanCredentialStoring {
     var account = ChatGPTPlan.credentialAccount
 
     func load() throws -> ChatGPTPlanCredential? {
+        #if DEBUG
+        if U6AI.isOn { return U6AI.planCredential }
+        #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -798,6 +807,9 @@ struct ChatGPTPlanKeychain: ChatGPTPlanCredentialStoring {
     }
 
     func save(_ credential: ChatGPTPlanCredential?) throws {
+        #if DEBUG
+        if U6AI.isOn { return }
+        #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

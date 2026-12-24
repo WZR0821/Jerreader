@@ -25,6 +25,9 @@ final class ChatGPTPlanSignIn: NSObject, ASWebAuthenticationPresentationContextP
     }
 
     func run(loginHint: String? = nil) async throws -> Outcome {
+        #if DEBUG
+        if U6AI.isOn { return Outcome(account: U6AI.planAccount, models: U6AI.planModels, modelsError: nil) }
+        #endif
         let server = ChatGPTPlanLoopbackServer()
         defer { server.stop() }
         let port = try await server.start()

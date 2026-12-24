@@ -93,12 +93,40 @@ enum U6ShotsSeed {
         let entry: [String: Any] = ["id": provider.id, "kind": "openAICompatible", "name": provider.name,
             "baseURL": provider.baseURL, "model": provider.models.first ?? "",
             "models": provider.models.map { ["id": $0, "style": "chatCompletions"] }]
-        let settings: [String: Any] = ["activeID": provider.id, "entries": [entry]]
+        var entries: [[String: Any]] = [entry]
+        var activeID = provider.id
+        // The AI 大模型 pages: more providers, or a ChatGPT plan, beside the seed's one.
+        let variant = U6AI.variant
+        if variant?.hasPrefix("extra") == true {
+            let flash: [[String: String]] = [["id": "deepseek-flash", "style": "chatCompletions"]]
+            let claude: [[String: String]] = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
+                .map { ["id": $0, "style": "anthropicMessages"] }
+            entries.append(["id": "deepSeek", "kind": "deepSeek", "baseURL": "https://api.deepseek.com",
+                            "model": "deepseek-flash", "models": flash])
+            entries.append(["id": "anthropic", "kind": "anthropic", "baseURL": "https://api.anthropic.com/v1",
+                            "model": "claude-haiku-5-5", "models": claude])
+            if variant == "extra-active" { activeID = "deepSeek" }
+        }
+        if variant?.hasPrefix("plan") == true {
+            let models = U6AI.planModels
+            let rows: [[String: String]] = models.map { ["id": $0.slug, "style": "responses"] }
+            entries.append(["id": "chatGPTPlan", "kind": "chatGPTPlan", "baseURL": "https://api.openai.com/v1",
+                            "model": models[0].slug, "models": rows])
+            if variant == "plan-active" { activeID = "chatGPTPlan" }
+            defaults.set(Dictionary(uniqueKeysWithValues: models.map { ($0.slug, $0.displayName) }),
+                         forKey: ChatGPTPlanRegistration.modelNamesKey)
+        }
+        let settings: [String: Any] = ["activeID": activeID, "entries": entries]
         if let data = try? JSONSerialization.data(withJSONObject: settings) {
             defaults.set(String(decoding: data, as: UTF8.self), forKey: "translation.aiProviders.v1")
         }
         let credentials = MemoryCredentials()
         credentials.values["direct-api-\(provider.id)"] = provider.fakeKey
+        if variant?.hasPrefix("extra") == true { credentials.values["direct-api-deepSeek"] = provider.fakeKey }
+        if let plan = U6AI.planCredential, let data = try? JSONEncoder().encode(plan) {
+            credentials.values[ChatGPTPlan.credentialAccount] = String(decoding: data, as: UTF8.self)
+        }
+        if U6AI.isOn { URLProtocol.registerClass(U6CannedAI.self) }
         // Learning area: the provider without its key, and a canned AI proxy at fixture.invalid.
         let environment = ProcessInfo.processInfo.environment
         if environment["JERREADER_U6_NO_KEY"] == "1" { credentials.values.removeAll() }
@@ -334,7 +362,8 @@ enum U6ShotsSeed {
             context.insert(answer)
         }
 
-        for row in seed.usageDays {
+        let noUsage = ProcessInfo.processInfo.environment["JERREADER_U6_NO_USAGE"] == "1"
+        for row in noUsage ? [] : seed.usageDays {
             let day = AIUsageDay.key(for: now.addingTimeInterval(-Double(row.daysAgo) * 86_400))
             let record = AIUsageDayRecord(day: day, providerID: row.provider, model: row.model, feature: row.feature)
             record.requests = row.requests
@@ -346,7 +375,7 @@ enum U6ShotsSeed {
             record.reasoningTokens = row.reasoning
             context.insert(record)
         }
-        for row in seed.usageEvents {
+        for row in noUsage ? [] : seed.usageEvents {
             context.insert(AIUsageDetailRecord(AIUsageRecord(
                 date: now.addingTimeInterval(-Double(row.minutesAgo) * 60),
                 feature: AIUsageFeature(rawValue: row.feature) ?? .translate, providerID: row.provider, model: row.model,
@@ -378,6 +407,72 @@ enum U6ShotsSeed {
         guard let data = image.jpegData(compressionQuality: 0.8) else { throw CocoaError(.fileWriteUnknown) }
         return try LearningMediaStore.shared.write(data)
     }
+}
+
+/// 3.0.0 U6, the AI 大模型 pages. With JERREADER_U6_AI set (the HTTP status to answer with) every request of
+/// this launch is answered by `U6CannedAI`, so none reaches a network, the ChatGPT plan's keychain item is
+/// neither read nor written, and 登录 ends at once with an account that is not real.
+enum U6AI {
+    private static func value(_ key: String) -> String? {
+        let process = ProcessInfo.processInfo
+        guard process.arguments.contains("--jerreader-learning-ui-fixture") else { return nil }
+        return process.environment[key]
+    }
+
+    static var status: Int? { value("JERREADER_U6_AI").flatMap(Int.init) }
+    static var isOn: Bool { status != nil }
+    /// "extra", "extra-active", "plan", "plan-active" or "plan-out": what stands beside the seed's provider.
+    static var variant: String? { value("JERREADER_U6_AI_SET") }
+
+    static func install(_ configuration: URLSessionConfiguration) {
+        if isOn { configuration.protocolClasses = [U6CannedAI.self] }
+    }
+
+    static let planAccount = ChatGPTPlanAccount(email: "reader@example.com", planType: "plus")
+    static let planModels = [ChatGPTPlanModel(slug: "gpt-6.1-sol", displayName: "GPT-6.1 Sol"),
+                             ChatGPTPlanModel(slug: "gpt-6-luna", displayName: "GPT-6 Luna")]
+
+    static var planCredential: ChatGPTPlanCredential? {
+        guard isOn, variant == "plan" || variant == "plan-active" else { return nil }
+        return ChatGPTPlanCredential(
+            clientID: "u6-client", accessToken: "u6-fake-access", refreshToken: "u6-fake-refresh", idToken: nil,
+            expiresAt: Date(timeIntervalSinceNow: 30 * 86_400), email: planAccount.email,
+            planType: planAccount.planType, signedInAt: Date())
+    }
+}
+
+/// The same answers as Android's U6AIModelsShotsTest gives.
+final class U6CannedAI: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool {
+        U6AI.isOn && ["http", "https"].contains(request.url?.scheme ?? "")
+    }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let status = U6AI.status else { return }
+        let refused = #"{"error":{"message":"Incorrect API key provided.","type":"invalid_request_error"}}"#
+        let answer: (Int, String)
+        if url.path.hasSuffix("/user/balance") {
+            answer = (200, #"{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"23.45","granted_balance":"0.00","topped_up_balance":"23.45"}]}"#)
+        } else if url.path.hasSuffix("/models") {
+            let ids = url.host == "api.openai.com" ? ["gpt-6.1-sol", "gpt-6-luna"] : ["demo-mini", "demo-pro", "demo-lite"]
+            let rows = ids.map { #"{"id":"\#($0)","visibility":"list"}"# }.joined(separator: ",")
+            answer = (status, status == 200 ? #"{"data":[\#(rows)]}"# : refused)
+        } else if url.path.hasSuffix("/chat/completions") {
+            answer = (status, status == 200
+                ? #"{"choices":[{"index":0,"message":{"role":"assistant","content":"你好。"},"finish_reason":"stop"}]}"#
+                : refused)
+        } else {
+            answer = (404, "{}")
+        }
+        guard let response = HTTPURLResponse(url: url, statusCode: answer.0, httpVersion: "HTTP/1.1",
+                                             headerFields: ["Content-Type": "application/json"]) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(answer.1.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 /// The AI proxy's two answers (the same strings as Android's fake service), so that the translate page shows a

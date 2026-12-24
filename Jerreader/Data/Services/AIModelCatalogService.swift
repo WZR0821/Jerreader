@@ -77,6 +77,9 @@ struct URLSessionAIModelCatalogClient: AIModelCatalogHTTPClient {
     func get(_ request: URLRequest) async throws -> (Data, Int) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForResource = 30
+        #if DEBUG
+        U6AI.install(configuration)
+        #endif
         let session = URLSession(configuration: configuration, delegate: ModelCatalogRedirectPolicy(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)

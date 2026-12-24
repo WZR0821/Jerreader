@@ -259,6 +259,7 @@
 		F36B00000000000000001EA1 /* U6LearnShotsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F36A00000000000000001EA1 /* U6LearnShotsUITests.swift */; };
 		F36B00000000000000000004 /* U6ReaderShotsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F36A00000000000000000004 /* U6ReaderShotsUITests.swift */; };
 		F36B00000000000000000041 /* U6HomeShotsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F36A00000000000000000041 /* U6HomeShotsUITests.swift */; };
+		F36B00000000000000000061 /* U6AIModelsShotsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F36A00000000000000000061 /* U6AIModelsShotsUITests.swift */; };
 		F36B00000000000000000002 /* U6ShotsSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F36A00000000000000000002 /* U6ShotsSupport.swift */; };
 		F2B100000000000000000001 /* JerreaderWindowUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2B000000000000000000001 /* JerreaderWindowUITests.swift */; };
 		F3E000000000000000000006 /* JerreaderTapWordAlignmentUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3E000000000000000000005 /* JerreaderTapWordAlignmentUITests.swift */; };
@@ -589,6 +590,7 @@
 		F36A00000000000000001EA1 /* U6LearnShotsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = U6LearnShotsUITests.swift; sourceTree = "<group>"; };
 		F36A00000000000000000004 /* U6ReaderShotsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = U6ReaderShotsUITests.swift; sourceTree = "<group>"; };
 		F36A00000000000000000041 /* U6HomeShotsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = U6HomeShotsUITests.swift; sourceTree = "<group>"; };
+		F36A00000000000000000061 /* U6AIModelsShotsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = U6AIModelsShotsUITests.swift; sourceTree = "<group>"; };
 		F36A00000000000000000002 /* U6ShotsSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = U6ShotsSupport.swift; sourceTree = "<group>"; };
 		F2B000000000000000000001 /* JerreaderWindowUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JerreaderWindowUITests.swift; sourceTree = "<group>"; };
 		F3E000000000000000000005 /* JerreaderTapWordAlignmentUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JerreaderTapWordAlignmentUITests.swift; sourceTree = "<group>"; };
@@ -1070,6 +1072,7 @@
 				F36A00000000000000001EA1 /* U6LearnShotsUITests.swift */,
 				F36A00000000000000000004 /* U6ReaderShotsUITests.swift */,
 				F36A00000000000000000041 /* U6HomeShotsUITests.swift */,
+				F36A00000000000000000061 /* U6AIModelsShotsUITests.swift */,
 				F36A00000000000000000002 /* U6ShotsSupport.swift */,
 				C4B000000000000000000001 /* quiz_replay.json */,
 				F2B000000000000000000001 /* JerreaderWindowUITests.swift */,
@@ -1592,6 +1595,7 @@
 				F36B00000000000000001EA1 /* U6LearnShotsUITests.swift in Sources */,
 				F36B00000000000000000004 /* U6ReaderShotsUITests.swift in Sources */,
 				F36B00000000000000000041 /* U6HomeShotsUITests.swift in Sources */,
+				F36B00000000000000000061 /* U6AIModelsShotsUITests.swift in Sources */,
 				F36B00000000000000000002 /* U6ShotsSupport.swift in Sources */,
 				F2B100000000000000000001 /* JerreaderWindowUITests.swift in Sources */,
 				F3E000000000000000000006 /* JerreaderTapWordAlignmentUITests.swift in Sources */,
