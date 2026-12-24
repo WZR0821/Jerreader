@@ -571,6 +571,8 @@ class ReaderActivity : AppCompatActivity() {
     private var floatingCardDragging by mutableStateOf(false)
     private var cardDragX by mutableFloatStateOf(0f)
     private var cardDragY by mutableFloatStateOf(0f)
+    /** The size the reader dragged the window to (3.0.0 SPEC 9.8); goes with the window's place. */
+    private val userWindow = ReaderWindowUserSize()
     private var anchorLeftPx by mutableIntStateOf(0)
     private var anchorRightPx by mutableIntStateOf(0)
     // Quick EPUB selections include the paired furigana rects. Keep that
@@ -3133,7 +3135,7 @@ class ReaderActivity : AppCompatActivity() {
             if (controller !== pdfTranslationController || selectionRects.isEmpty() ||
                 controller.selectionGeometry() != geometry || controller.selectionPageIndex() != pageIndex ||
                 controller.viewportSignature() != viewport) return@launch
-            if (floatingCardDragging || cardDragX != 0f || cardDragY != 0f) {
+            if (floatingCardDragging || userWindow.size != null || cardDragX != 0f || cardDragY != 0f) {
                 selectionRects = mapped
             } else {
                 applySelectionRects(mapped, paints = true, focus = null)
@@ -3409,7 +3411,8 @@ class ReaderActivity : AppCompatActivity() {
                         paragraph = translationPreferences.quickTranslationUnit ==
                             com.jerreader.shared.translation.QuickTranslationUnit.PARAGRAPH,
                         dragging = floatingCardDragging,
-                        userOriginPx = if (cardDragX != 0f || cardDragY != 0f) {
+                        userSize = userWindow.size,
+                        userOriginPx = if (userWindow.size != null || cardDragX != 0f || cardDragY != 0f) {
                             Offset(floatingCardPlacement.originX + cardDragX, floatingCardPlacement.originY + cardDragY)
                         } else null,
                         raisedLimitDp = raisedLimit?.toDouble(),
@@ -3422,7 +3425,7 @@ class ReaderActivity : AppCompatActivity() {
                     floatingCardSizePx = width to height
                     val placement = floatingCardPlacement
                     // The corner the window would have with no drag: what a drag starts from and adds to.
-                    if (cardDragX == 0f && cardDragY == 0f) {
+                    if (userWindow.size == null && cardDragX == 0f && cardDragY == 0f) {
                         placement.originX = x.toFloat()
                         placement.originY = y.toFloat()
                     }
@@ -3441,7 +3444,8 @@ class ReaderActivity : AppCompatActivity() {
                     }
                 }
             )
-            val sideWidth = with(density) { windowLayout.placedWidthPx.toDp() }
+            val ownSize = userWindow.shown
+            val sideWidth = ownSize?.width ?: with(density) { windowLayout.placedWidthPx.toDp() }
             val sideCard = isVertical && (windowLayout.placedEdge == com.jerreader.shared.library.ReaderWindowPlacement.Edge.LEFT ||
                 windowLayout.placedEdge == com.jerreader.shared.library.ReaderWindowPlacement.Edge.RIGHT)
 
@@ -3491,11 +3495,13 @@ class ReaderActivity : AppCompatActivity() {
                 var revisionInDialog by androidx.compose.runtime.remember(revision?.id) { mutableStateOf(false) }
                 // 2.6.1: the side card beside a vertical column is too narrow
                 // for 原文 in its header (it is in 更多) and for the field.
-                val narrowSideCard = sideCard &&
+                // A card the reader narrowed has no more room than the side card.
+                val narrowSideCard = (sideCard || ownSize != null) &&
                     !com.jerreader.shared.ui.TranslationCardHeaderMetrics.headerHoldsSourceToggle(sideWidth)
                 val editsInDialog = revision != null && (revisionInDialog || narrowSideCard ||
                     androidx.compose.ui.platform.LocalConfiguration.current.fontScale >= BOOK_SOURCE_DIALOG_FONT_SCALE)
-                if (revision != null && !editsInDialog && preferredCardHeight < TranslationSourceEditorPlan.ONE_LINE) {
+                if (revision != null && !editsInDialog &&
+                    (ownSize?.height ?: preferredCardHeight) < TranslationSourceEditorPlan.ONE_LINE) {
                     SideEffect { revisionInDialog = true }
                 }
                 val editsInCard = revision != null && !editsInDialog
@@ -3523,7 +3529,7 @@ class ReaderActivity : AppCompatActivity() {
                     isAiTranslation = success?.result?.answerSource?.isAIModel == true,
                     revising = revision != null
                 )
-                FloatingSurface(cardModifier, paperState.opacity, dragging = floatingCardDragging) {
+                FloatingSurface(cardModifier, paperState.opacity, windowLayout, dragging = floatingCardDragging) {
                     TranslationCard(
                         state = translation,
                         // 更多 names the direction while it loads, from the
@@ -3681,7 +3687,7 @@ class ReaderActivity : AppCompatActivity() {
             } else if (lookup != null) {
                 // 2.10.0: a tap on a word opens this window, not the full sheet; 详细 opens the sheet.
                 val spokenWord = (lookup as? WordLookupCardState.Success)?.let(::wordWindowSpokenText)
-                FloatingSurface(cardModifier, paperState.opacity, dragging = floatingCardDragging) {
+                FloatingSurface(cardModifier, paperState.opacity, windowLayout, dragging = floatingCardDragging) {
                     ReaderWordWindowCard(
                         state = lookup,
                         isInVocabulary = wordWindowInVocabulary || lookupWordTally?.inVocabulary == true,
@@ -3772,6 +3778,14 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
+    /** 3.0.0 SPEC 9.8: back to the automatic window, its size and its place together. */
+    private fun forgetWindowSize() {
+        if (userWindow.size == null) return
+        userWindow.clear()
+        cardDragX = 0f
+        cardDragY = 0f
+    }
+
     /**
      * Moves the card with the reader's finger, starting from where it really
      * is and stopping at the safe area. The old limit was a share of the
@@ -3820,13 +3834,31 @@ class ReaderActivity : AppCompatActivity() {
     private fun FloatingSurface(
         modifier: Modifier,
         opacity: Double,
+        windowLayout: ReaderWindowLayoutState,
         dragging: Boolean = false,
         content: @androidx.compose.runtime.Composable () -> Unit
     ) {
         // 2.10.0 窗口不透明度: the paper's share over the page, the text always opaque.
         com.jerreader.shared.ui.TranslationCardSurface(
             modifier = modifier,
-            dragging = dragging,
+            dragging = dragging || userWindow.resizing,
+            sized = userWindow.shown,
+            corners = {
+                ReaderWindowCorners(
+                    userSize = userWindow,
+                    window = windowLayout,
+                    onMoved = { x, y ->
+                        floatingCardPlacement.originX = x
+                        floatingCardPlacement.originY = y
+                        cardDragX = 0f
+                        cardDragY = 0f
+                    },
+                    onReset = {
+                        cardDragX = 0f
+                        cardDragY = 0f
+                    }
+                )
+            },
             windowOpacity = opacity, blurLevel = 0,
             content = content
         )
@@ -3946,6 +3978,7 @@ class ReaderActivity : AppCompatActivity() {
         currentWordLookupState = null
         hasSelectionAnchor = false
         isExpandingCrossPage = false
+        userWindow.clear()
         cardDragX = 0f
         cardDragY = 0f
         popupAvoidanceX = 0f
@@ -3978,6 +4011,7 @@ class ReaderActivity : AppCompatActivity() {
         cardLanguagePick = null
         // Where the reader dragged this card says nothing about the next one.
         if (currentWordLookupState == null) {
+            userWindow.clear()
             cardDragX = 0f
             cardDragY = 0f
             lookupTally = null
@@ -4049,6 +4083,7 @@ class ReaderActivity : AppCompatActivity() {
         currentTranslationLocatorJson = null
         currentWordLookupState = null
         isExpandingCrossPage = false
+        userWindow.clear()
         cardDragX = 0f
         cardDragY = 0f
         popupAvoidanceX = 0f
@@ -4080,6 +4115,8 @@ class ReaderActivity : AppCompatActivity() {
             wordWindowInVocabulary = false
             resetWordWindowExtras()
             showWindowOpacityPanel = false
+            // Another word starts with the automatic window.
+            forgetWindowSize()
         }
         hideControlsForCard()
         // The window counts its word once, when the local dictionary has it; a word it does not
@@ -4371,6 +4408,7 @@ class ReaderActivity : AppCompatActivity() {
         )
         windowTrigger = trigger
         if (!samePassage && !keepsPlace) {
+            userWindow.clear()
             cardDragX = 0f
             cardDragY = 0f
             popupAvoidanceX = 0f
@@ -5275,6 +5313,7 @@ class ReaderActivity : AppCompatActivity() {
         resetWordWindowExtras()
         showWindowOpacityPanel = false
         if (currentTranslationState == null) {
+            userWindow.clear()
             cardDragX = 0f
             cardDragY = 0f
             lookupTally = null
@@ -5403,6 +5442,7 @@ class ReaderActivity : AppCompatActivity() {
         anchorBottomPx = (selection.bottom * density).toInt()
         hasSelectionAnchor = true
         currentAppearance = currentAppearance.copy(orientation = if (vertical) ReaderTextOrientation.VERTICAL else ReaderTextOrientation.HORIZONTAL)
+        userWindow.clear()
         cardDragX = 0f; cardDragY = 0f; popupAvoidanceX = 0f; popupAvoidanceY = 0f
         // Keep the last actual outer frame: changing bounded scroll content
         // does not necessarily produce a new onGloballyPositioned callback.

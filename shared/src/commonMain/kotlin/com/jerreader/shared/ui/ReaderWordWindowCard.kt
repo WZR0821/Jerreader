@@ -10,15 +10,18 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,7 +49,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -152,7 +157,13 @@ fun ReaderWordWindowCard(
     isHomograph: Boolean = false
 ) {
     val phase = ReaderWordWindowPhase.of(state)
-    Column(modifier = modifier.fillMaxWidth().testTag("word-window")) {
+    // A size of the reader's own (SPEC 9.8): the card fills it and the meanings scroll in what is left.
+    val sized = LocalReaderWindowSized.current
+    Column(
+        modifier = modifier.fillMaxWidth()
+            .then(if (sized != null) Modifier.fillMaxHeight() else Modifier)
+            .testTag("word-window")
+    ) {
         ReaderWordWindowHeader(
             onShowMenu = onShowMenu,
             onDismiss = onDismiss,
@@ -167,10 +178,11 @@ fun ReaderWordWindowCard(
         key(phase) {
             Column(
                 modifier = Modifier
-                    .weight(1f, fill = false)
+                    .weight(1f, fill = sized != null)
                     .fillMaxWidth()
                     .windowFootFade(scrollState)
                     .verticalScroll(scrollState)
+                    .steppedWindowText(sized)
                     .padding(start = JerreaderSpacing.md, end = JerreaderSpacing.md, top = 2.dp, bottom = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -432,6 +444,11 @@ private fun WordWindowFooter(
     modifier: Modifier = Modifier
 ) {
     var compact by remember { mutableStateOf(false) }
+    // A size of the reader's own (SPEC 9.8): icons alone when the row with its words does not fit.
+    // 200, the narrowest, always holds the three.
+    val addTitle = if (isInVocabulary) "已加入" else "加入生词本"
+    val wordsFit = wordFooterWordsFit(LocalReaderWindowSized.current?.width, addTitle, onSpeak != null)
+    val iconOnly = phase == ReaderWordWindowPhase.LOADED && !wordsFit
     // Measuring only notes that the buttons do not fit; the state is written after the pass (onGloballyPositioned),
     // never inside it: a composition requested while the card is being measured, in the pass of a window that
     // is swapping its content (the dictionary answering the next word), crashed Compose's node removal
@@ -444,9 +461,10 @@ private fun WordWindowFooter(
                     WordWindowSpeakButton(isSpeaking = isSpeaking, onClick = onSpeak)
                 }
                 WordWindowCapsule(
-                    title = if (isInVocabulary) "已加入" else "加入生词本",
+                    title = addTitle,
+                    showsTitle = !iconOnly,
                     spoken = if (isInVocabulary) "已加入生词本" else "加入生词本",
-                    icon = if (compact) null else if (isInVocabulary) JerreaderIcon.BOOKMARK_FILLED else JerreaderIcon.BOOKMARK_OUTLINE,
+                    icon = if (compact && !iconOnly) null else if (isInVocabulary) JerreaderIcon.BOOKMARK_FILLED else JerreaderIcon.BOOKMARK_OUTLINE,
                     iconSize = 13.dp,
                     iconGap = 5.dp,
                     accented = true,
@@ -457,8 +475,9 @@ private fun WordWindowFooter(
             }
             WordWindowCapsule(
                 title = "详细",
+                showsTitle = !iconOnly,
                 spoken = "详细",
-                icon = if (compact) null else JerreaderIcon.CHEVRON_FORWARD,
+                icon = if (compact && !iconOnly) null else JerreaderIcon.CHEVRON_FORWARD,
                 iconSize = 10.dp,
                 iconGap = 3.dp,
                 accented = false,
@@ -491,6 +510,27 @@ private fun WordWindowFooter(
             }
         }
     }
+}
+
+/**
+ * Whether the footer's buttons fit [width] with their words; always true for a window that sizes
+ * itself ([width] null), which keeps its own narrowing rule.
+ */
+@Composable
+private fun wordFooterWordsFit(width: Dp?, addTitle: String, speaks: Boolean): Boolean {
+    if (width == null) return true
+    val measurer = rememberTextMeasurer()
+    val style = LocalTextStyle.current.merge(
+        TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
+    )
+    val words = with(LocalDensity.current) {
+        (measurer.measure(addTitle, style).size.width + measurer.measure("详细", style).size.width).toDp()
+    }
+    // Each capsule 12 either side of its icon and words, 8 between, 16 either side of the row.
+    val add = (12 + 13 + 5 + 12).dp
+    val detail = (12 + 3 + 10 + 12).dp
+    val speak = if (speaks) (44 + 8).dp else 0.dp
+    return speak + add + detail + words + 8.dp + 32.dp <= width
 }
 
 /**
@@ -551,7 +591,8 @@ private fun WordWindowCapsule(
     accented: Boolean,
     onClick: () -> Unit,
     tag: String,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    showsTitle: Boolean = true
 ) {
     val palette = jerreaderPalette
     val source = remember { MutableInteractionSource() }
@@ -560,6 +601,7 @@ private fun WordWindowCapsule(
     Box(
         modifier = Modifier
             .heightIn(min = 44.dp)
+            .then(if (showsTitle) Modifier else Modifier.widthIn(min = 44.dp))
             .testTag(tag)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .semantics(mergeDescendants = true) { contentDescription = spoken }
@@ -577,7 +619,7 @@ private fun WordWindowCapsule(
         ) {
             // The detail button's chevron follows its title; the add button's bookmark leads.
             if (icon != null && accented) JerreaderGlyph(icon, tint, Modifier.size(iconSize))
-            Text(
+            if (showsTitle) Text(
                 text = title,
                 modifier = Modifier.clearAndSetSemantics { },
                 color = tint,

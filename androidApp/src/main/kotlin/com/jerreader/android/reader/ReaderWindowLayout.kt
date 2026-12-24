@@ -49,7 +49,9 @@ class ReaderWindowLayoutRequest(
     /** 顶部悬浮: the window sits on the top of [safe]. */
     val atTop: Boolean = false,
     /** Only the adjustment popup has reserved space within the reader. */
-    val panelOpen: Boolean = false
+    val panelOpen: Boolean = false,
+    /** The size the reader dragged the window to (dp, 3.0.0 SPEC 9.8); its place is [userOriginPx]. */
+    val userSize: ReaderWindowPlacement.Size? = null
 )
 
 /** What one window remembers between passes: the side it was first put on, and the height it was last measured at. */
@@ -58,6 +60,9 @@ class ReaderWindowLayoutState {
     var lockedAnchor: ReaderWindowPlacement.Anchor? = null
     private var lockKey: Any? = null
     private val lastSafe = RectF()
+
+    /** The area of the latest pass (px): what a corner drag stays within. */
+    val safeArea: RectF get() = lastSafe
 
     /** A bound for the next measurement (px); content taller than it scrolls, and it follows the placed height. */
     var heightHintPx by mutableIntStateOf(Int.MAX_VALUE)
@@ -98,7 +103,7 @@ class ReaderWindowLayoutState {
     }
 }
 
-private fun RectF.toRect(density: Float) = ReaderWindowPlacement.Rect(
+internal fun RectF.toRect(density: Float) = ReaderWindowPlacement.Rect(
     x = (left / density).toDouble(), y = (top / density).toDouble(),
     width = (width() / density).toDouble(), height = (height() / density).toDouble()
 )
@@ -149,6 +154,31 @@ fun Modifier.readerWindowPlacement(
         paragraph = req.paragraph,
         footerHeight = req.footerDp
     )
+    // A size of the reader's own, as iOS: the placement's frame as it is. No raised limit,
+    // 顶部悬浮, margin clamp or settling, keyboard or not, and no side is locked from this pass.
+    val own = req.userSize
+    if (own != null) {
+        val origin = req.userOriginPx?.let {
+            ReaderWindowPlacement.Point((it.x / d).toDouble(), (it.y / d).toDouble())
+        }
+        val out = ReaderWindowPlacement.place(input(108.0).copy(userOrigin = origin, userSize = own))
+        val width = (out.frame.width * d).roundToInt().coerceIn(0, constraints.maxWidth)
+        val height = (out.frame.height * d).roundToInt().coerceIn(0, constraints.maxHeight)
+        val placeable = measurable.measure(Constraints.fixed(width, height))
+        val x = (out.frame.x * d).roundToInt()
+        val y = (out.frame.y * d).roundToInt()
+        state.placedX = x.toFloat()
+        state.placedY = y.toFloat()
+        state.placedWidthPx = width
+        state.placedHeightPx = height
+        state.placedEdge = out.edge
+        state.minX = req.safe.left
+        state.maxX = max(state.minX, req.safe.right - width)
+        state.minY = req.safe.top
+        state.maxY = max(state.minY, req.safe.bottom - height)
+        onPlaced(x, y, width, height)
+        return@layout layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(x, y) }
+    }
     // The width first (a vertical page's side window narrows to its room),
     // with the least height: the width does not depend on the text.
     val widthPx = (ReaderWindowPlacement.place(input(108.0)).frame.width * d).roundToInt()

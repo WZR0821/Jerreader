@@ -135,7 +135,9 @@ import com.jerreader.android.reader.PreviousEncounterRow
 import com.jerreader.android.reader.PreviousEncounterWordDetail
 import com.jerreader.android.reader.ReaderAIActions
 import com.jerreader.android.reader.ReaderSettingsSheet
+import com.jerreader.android.reader.ReaderWindowCorners
 import com.jerreader.android.reader.ReaderWindowLayoutRequest
+import com.jerreader.android.reader.ReaderWindowUserSize
 import com.jerreader.android.reader.ReaderWindowLayoutState
 import com.jerreader.android.reader.ReaderWindowOpacityPanel
 import com.jerreader.android.reader.rememberPanelArea
@@ -201,6 +203,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.jerreader.shared.ui.LocalJerreaderReduceMotion
 import com.jerreader.shared.ui.TranslationCardLanguages
 import com.jerreader.shared.ui.TranslationCardSource
+import com.jerreader.shared.ui.TranslationCardHeaderMetrics
 import com.jerreader.shared.ui.TranslationCardSurface
 import com.jerreader.shared.ui.TranslationCardText
 import com.jerreader.shared.ui.TranslationSourceEditorPlan
@@ -1692,6 +1695,8 @@ private fun ComicFloatingTranslationLayer(
     val placement = remember { ComicFloatingPlacement() }
     var cardDragX by remember(cardState?.id) { mutableFloatStateOf(0f) }
     var cardDragY by remember(cardState?.id) { mutableFloatStateOf(0f) }
+    // The size the reader dragged this card to (3.0.0 SPEC 9.8); another card starts automatic.
+    val userWindow = remember(cardState?.id) { ReaderWindowUserSize() }
     var floatingCardDragging by remember(cardState?.id) { mutableStateOf(false) }
     // 原文修订 of this card (2.6.0): edited in the card itself, which then
     // keeps above the keyboard as 追问 did (2.1.0); see `aiInputFocused` below.
@@ -1930,7 +1935,11 @@ private fun ComicFloatingTranslationLayer(
             maxOf(restingRoom * 0.5f, (availableHeight * 0.30f).coerceAtLeast(166.dp)),
             keyboardRoom
         )
-        if (revisionDraft != null && !editsInDialog && editRoom < TranslationSourceEditorPlan.ONE_LINE) {
+        // A card the reader made too low or too narrow to type in: the dialog, as iOS.
+        val ownSize = userWindow.shown
+        if (revisionDraft != null && !editsInDialog && (editRoom < TranslationSourceEditorPlan.ONE_LINE ||
+                ownSize != null && (ownSize.height < TranslationSourceEditorPlan.ONE_LINE ||
+                    !TranslationCardHeaderMetrics.headerHoldsSourceToggle(ownSize.width)))) {
             SideEffect { revisionInDialog = true }
         }
         val editsInCard = revisionDraft != null && !editsInDialog
@@ -2031,7 +2040,8 @@ private fun ComicFloatingTranslationLayer(
                     fixedHeightDp = 46.0,
                     lineHeightDp = bodyLineHeightDp,
                     dragging = floatingCardDragging,
-                    userOriginPx = if (cardDragX != 0f || cardDragY != 0f) {
+                    userSize = userWindow.size,
+                    userOriginPx = if (userWindow.size != null || cardDragX != 0f || cardDragY != 0f) {
                         Offset(placement.originX + cardDragX, placement.originY + cardDragY)
                     } else null,
                     raisedLimitDp = raisedLimit?.toDouble(),
@@ -2046,7 +2056,7 @@ private fun ComicFloatingTranslationLayer(
                 // Expansion can nudge a dragged card clear of the balloon. Use that
                 // settled position on the next resize and at the start of a new drag.
                 // The keyboard and the adjustment panel only move it temporarily.
-                if (!floatingCardDragging && !aiInputFocused && panelArea.panel == null) {
+                if (userWindow.size == null && !floatingCardDragging && !aiInputFocused && panelArea.panel == null) {
                     placement.originX = x - cardDragX
                     placement.originY = y - cardDragY
                 }
@@ -2090,7 +2100,24 @@ private fun ComicFloatingTranslationLayer(
 
         TranslationCardSurface(
             modifier = cardModifier.testTag("comic_floating_translation_card"),
-            dragging = floatingCardDragging,
+            dragging = floatingCardDragging || userWindow.resizing,
+            sized = userWindow.shown,
+            corners = {
+                ReaderWindowCorners(
+                    userSize = userWindow,
+                    window = windowLayout,
+                    onMoved = { x, y ->
+                        placement.originX = x
+                        placement.originY = y
+                        cardDragX = 0f
+                        cardDragY = 0f
+                    },
+                    onReset = {
+                        cardDragX = 0f
+                        cardDragY = 0f
+                    }
+                )
+            },
             // From where it came (2.6.0): under the balloon it comes down, above it rises (the side the
             // placement is expected to take: the more roomy one, which it keeps once settled).
             rise = if (!useTopBanner && placeBelow) (-12).dp else 12.dp,

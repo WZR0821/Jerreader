@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -387,7 +388,13 @@ fun TranslationCard(
         val cardMaxHeight: Dp? = if (boundedHeight) maxHeight else null
         val favoriteInHeader = maxWidth >= 288.dp && favorite != null
         val menuGroups = menuGroupsFor(!favoriteInHeader)
-        Column(modifier = Modifier.fillMaxWidth().heightIn(min = CardMinimumHeight)) {
+        // A size of the reader's own (SPEC 9.8): the card is that tall and the body takes the rest.
+        val fills = boundedHeight && LocalReaderWindowSized.current != null
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .then(if (fills) Modifier.fillMaxHeight() else Modifier)
+                .heightIn(min = CardMinimumHeight)
+        ) {
             TranslationCardHeader(
                 menuGroups = menuGroups,
                 favorite = favorite.takeIf { favoriteInHeader },
@@ -423,7 +430,7 @@ fun TranslationCard(
                 // The header keeps its 44dp; the body scrolls in what is
                 // left, so a long card fills its maximum.
                 scrollProbe = scrollProbe,
-                modifier = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
+                modifier = if (boundedHeight) Modifier.weight(1f, fill = fills) else Modifier
             )
             footer?.invoke()
         }
@@ -687,6 +694,7 @@ private fun TranslationCardBody(
             .fillMaxWidth()
             .windowFootFade(scrollState)
             .verticalScroll(scrollState)
+            .steppedWindowText(LocalReaderWindowSized.current)
             .padding(start = JerreaderSpacing.md, end = JerreaderSpacing.md, top = 2.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {

@@ -26,6 +26,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -246,6 +247,10 @@ fun TranslationCardSurface(
      */
     windowOpacity: Double? = null,
     blurLevel: Int = 2,
+    /** The reader's own window size (3.0.0 SPEC 9.8), told to the card inside; null: automatic. */
+    sized: ReaderWindowSized? = null,
+    /** Drawn over the card and not clipped by it: the corners that resize the window. */
+    corners: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val palette = jerreaderPalette
@@ -289,8 +294,11 @@ fun TranslationCardSurface(
             color = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onSurface
         ) {
-            CompositionLocalProvider(LocalCardInkEdge provides edge, content = content)
+            CompositionLocalProvider(
+                LocalCardInkEdge provides edge, LocalReaderWindowSized provides sized, content = content
+            )
         }
+        corners?.invoke(this)
     }
 }
 
