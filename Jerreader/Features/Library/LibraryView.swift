@@ -783,6 +783,7 @@ struct LibraryView: View {
                                     )
                                 },
                                 onManage: { selectedManagedBook = book },
+                                onChooseCover: { coverOnOpen = book.id; selectedManagedBook = book },
                                 onDelete: { pendingDeletion = book },
                                 onRegenerateComic: ComicRegenerationApplier.canRegenerate(book)
                                     ? { comicRegenerationBook = book }

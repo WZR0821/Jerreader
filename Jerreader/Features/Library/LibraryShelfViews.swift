@@ -565,6 +565,7 @@ struct LibraryBookTile: View {
     let transitionNamespace: Namespace.ID
     let onOpen: () -> Void
     let onManage: () -> Void
+    let onChooseCover: () -> Void
     let onDelete: () -> Void
     /// 从原 EPUB 重新生成 (2.2.2), for a comic made from an EPUB; nil hides it.
     var onRegenerateComic: (() -> Void)? = nil
@@ -715,6 +716,10 @@ struct LibraryBookTile: View {
 
         Button(action: onManage) {
             Label { Text("编辑书籍信息") } icon: { Image(uiImage: JerreaderIconImage.image("NOTE")) }
+        }
+
+        Button(action: onChooseCover) {
+            Label { Text("更换封面") } icon: { Image(uiImage: JerreaderIconImage.image("PHOTO")) }
         }
 
         if let onRegenerateComic, ComicRegenerationApplier.offersRegeneration(book, verified: verifiedCopy) {
