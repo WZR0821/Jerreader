@@ -622,6 +622,7 @@ class ReaderActivity : AppCompatActivity() {
     private var readerContentTopPx = 0
     private var readerContentBottomPx = 0
     private var publicationWritingModeIsVertical by mutableStateOf(false)
+    private var rulerReadsRightToLeft by mutableStateOf(false)
     /** The EPUB navigator was built with `disablePageTurnsWhileScrolling`, see [epubConfiguration]. */
     private var scrollPageTurnsDisabled = false
     private var pdfGeometryView: View? = null
@@ -1169,9 +1170,7 @@ class ReaderActivity : AppCompatActivity() {
                 ReaderRulerSheets(
                     state = rulerState,
                     pageColor = pageComposeColor(),
-                    spineOnRight = publicationWritingModeIsVertical ||
-                        navigator?.settings?.value?.readingProgression ==
-                        org.readium.r2.navigator.preferences.ReadingProgression.RTL
+                    spineOnRight = publicationWritingModeIsVertical || rulerReadsRightToLeft
                 )
             },
             FrameLayout.LayoutParams(
@@ -2186,6 +2185,8 @@ class ReaderActivity : AppCompatActivity() {
         navigatorSettingsJob?.cancel()
         navigatorSettingsJob = lifecycleScope.launch {
             epubNavigator.settings.collectLatest { settings ->
+                rulerReadsRightToLeft =
+                    settings.readingProgression == org.readium.r2.navigator.preferences.ReadingProgression.RTL
                 setEpubPageInsetApplies(scroll = settings.scroll, verticalText = settings.verticalText)
             }
         }
