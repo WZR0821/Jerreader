@@ -2370,7 +2370,7 @@ class LearningUiParityTest {
     @Test fun emptyLearningPages() {
         launch(empty = true).use {
             waitFor("去书架")
-            waitFor("点译后可从翻译缓存出题。收藏词句后，在这里复习。")
+            waitFor("在书或漫画里点译，收藏词或句子就能开始复习。只想练习，也可以用翻译缓存。")
             waitFor("看演示")
             assertNull("no source materials available", find("出题"))
             assertTrue("an empty page has no review button", findAll("开始复习", partial = true).isEmpty())

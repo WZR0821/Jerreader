@@ -104,7 +104,7 @@ fun LearningPracticeScreen(
                     { onOpen(LearningPracticeTool.CLOZE) }, Modifier.testTag("practice-cloze")
                 ) },
                 { PracticeToolRow(
-                    "练习记录", "继续未完成的题组，查看答卷和讲解", JerreaderIcon.NOTE, palette.jade,
+                    "练习记录", "继续答题、查看答卷和讲解", JerreaderIcon.CLOCK, palette.accent,
                     { onOpen(LearningPracticeTool.HISTORY) }, Modifier.testTag("practice-history")
                 ) },
                 { PracticeToolRow(

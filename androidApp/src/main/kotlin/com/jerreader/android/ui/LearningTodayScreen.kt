@@ -553,7 +553,7 @@ private fun TodayNotebookRow(overview: LearningOverview, onOpen: () -> Unit) {
 private fun TodayGuideCard(onGoLibrary: () -> Unit, onGuide: () -> Unit) {
     LearningCard {
         Text(
-            "点译后可从翻译缓存出题。收藏词句后，在这里复习。",
+            "在书或漫画里点译，收藏词或句子就能开始复习。只想练习，也可以用翻译缓存。",
             modifier = Modifier.testTag("today-empty-guide"),
             style = JerreaderLearningType.body
         )
