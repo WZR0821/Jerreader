@@ -2518,7 +2518,7 @@ class ReaderActivity : AppCompatActivity() {
                 chapters += ReaderChapter(
                     id = id,
                     navigable = !group,
-                    title = link.title?.takeIf(String::isNotBlank) ?: link.href.toString(),
+                    title = link.title?.trim()?.takeIf(String::isNotEmpty) ?: "未命名章节",
                     depth = depth,
                     // R6 乙: the chapter's start in the book, as iOS's row percentage (the first position of its file).
                     startProgress = link.url().toString().substringBefore('#').let { file ->
