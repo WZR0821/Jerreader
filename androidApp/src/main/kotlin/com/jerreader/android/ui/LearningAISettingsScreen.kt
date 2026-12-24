@@ -391,10 +391,11 @@ internal fun TranslationCacheStorageGroup(graph: AppGraph) {
     var limit by remember { mutableIntStateOf(graph.translationCacheLimit.maxEntries) }
     var count by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { count = runCatching { graph.translationCache.entryCount() }.getOrDefault(0) }
     SettingsGroup(
         title = "翻译缓存",
-        footer = "缓存让同一句不必再翻一次；超过上限时先删最久没用的。清理后需要时会重新翻译。缓存不进备份。"
+        footer = note ?: "缓存让同一句不必再翻一次；超过上限时先删最久没用的。清理后需要时会重新翻译。缓存不进备份。"
     ) {
         SettingsMenuRow(
             title = "翻译缓存上限",
@@ -438,7 +439,7 @@ internal fun TranslationCacheStorageGroup(graph: AppGraph) {
                 TextButton(onClick = {
                     confirm = false
                     scope.launch {
-                        runCatching { graph.translationCache.clear() }
+                        runCatching { graph.translationCache.clear() }.onSuccess { note = "已清理 $it 条" }
                         count = runCatching { graph.translationCache.entryCount() }.getOrDefault(0)
                     }
                 }) { Text("清理", color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
