@@ -1,0 +1,1032 @@
+{
+ "schema": 1,
+ "timeZone": "Asia/Tokyo",
+ "theme": "ocean",
+ "note": "U6 两端逐页截图的共用样例。全部编造，不含真书原文。绝对时间写死；只有按“今天”分桶的数据（readingDays、usageDays、usageEvents）写相对值。",
+ "readerDefaults": {
+  "theme": "light",
+  "scroll": false,
+  "font": "serif",
+  "fontSize": 17,
+  "lineHeight": 1.4,
+  "paragraphSpacing": 0,
+  "pageMargins": 1,
+  "verticalMargins": 1,
+  "showsProgress": true
+ },
+ "customColors": {
+  "background": "#EEF3F8",
+  "selection": "#317DC2"
+ },
+ "books": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "title": "中日阅读练习",
+   "author": "Jerreader",
+   "language": "ja",
+   "format": "epub",
+   "progress": 0.42,
+   "addedAt": "2026-12-01T09:30:00+09:00",
+   "openedAt": "2026-12-22T21:10:00+09:00",
+   "category": "教材",
+   "series": "",
+   "tags": [
+    "练习",
+    "N2"
+   ],
+   "readingSeconds": 5400
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000002",
+   "title": "漫画练习",
+   "author": "Jerreader",
+   "language": "ja",
+   "format": "comic",
+   "progress": 0.15,
+   "addedAt": "2026-12-02T09:30:00+09:00",
+   "openedAt": "2026-12-21T21:10:00+09:00",
+   "category": "漫画",
+   "series": "",
+   "tags": [
+    "练习"
+   ],
+   "readingSeconds": 900
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000003",
+   "title": "月灯りの小径",
+   "author": "北川 澄",
+   "language": "ja",
+   "format": "epub",
+   "progress": 0.68,
+   "addedAt": "2026-12-03T09:30:00+09:00",
+   "openedAt": "2026-12-20T21:10:00+09:00",
+   "category": "小说",
+   "series": "",
+   "tags": [
+    "小说"
+   ],
+   "readingSeconds": 12600
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000004",
+   "title": "雨の日の喫茶店",
+   "author": "森 陽",
+   "language": "ja",
+   "format": "epub",
+   "progress": 0.0,
+   "addedAt": "2026-12-04T09:30:00+09:00",
+   "openedAt": null,
+   "category": "小说",
+   "series": "雨の日シリーズ",
+   "tags": [],
+   "readingSeconds": 0
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000005",
+   "title": "雨の日の喫茶店 続",
+   "author": "森 陽",
+   "language": "ja",
+   "format": "epub",
+   "progress": 1.0,
+   "addedAt": "2026-12-05T09:30:00+09:00",
+   "openedAt": "2026-12-12T21:10:00+09:00",
+   "category": "小说",
+   "series": "雨の日シリーズ",
+   "tags": [],
+   "readingSeconds": 21600
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000006",
+   "title": "汉字与阅读 讲义",
+   "author": "样书",
+   "language": "ja",
+   "format": "pdf",
+   "progress": 0.08,
+   "addedAt": "2026-12-06T09:30:00+09:00",
+   "openedAt": "2026-12-18T21:10:00+09:00",
+   "category": "教材",
+   "series": "",
+   "tags": [
+    "N2"
+   ],
+   "readingSeconds": 600
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000007",
+   "title": "The Lighthouse Letters",
+   "author": "A. Rowe",
+   "language": "en",
+   "format": "epub",
+   "progress": 0.23,
+   "addedAt": "2026-12-07T09:30:00+09:00",
+   "openedAt": "2026-12-16T21:10:00+09:00",
+   "category": "随笔",
+   "series": "",
+   "tags": [],
+   "readingSeconds": 2400
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000008",
+   "title": "春天的河流",
+   "author": "样书",
+   "language": "zh-Hans",
+   "format": "epub",
+   "progress": 0.51,
+   "addedAt": "2026-12-08T09:30:00+09:00",
+   "openedAt": "2026-12-15T21:10:00+09:00",
+   "category": "随笔",
+   "series": "",
+   "tags": [],
+   "readingSeconds": 4800
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000009",
+   "title": "夏日信箱",
+   "author": "样书",
+   "language": "ja",
+   "format": "comic",
+   "progress": 0.0,
+   "addedAt": "2026-12-09T09:30:00+09:00",
+   "openedAt": null,
+   "category": "漫画",
+   "series": "夏日系列",
+   "tags": [],
+   "readingSeconds": 0
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000010",
+   "title": "夜行列车手记",
+   "author": "样书",
+   "language": "ja",
+   "format": "epub",
+   "progress": 0.04,
+   "addedAt": "2026-12-10T09:30:00+09:00",
+   "openedAt": null,
+   "category": "随笔",
+   "series": "",
+   "tags": [],
+   "readingSeconds": 0
+  }
+ ],
+ "readingDays": [
+  {
+   "book": "00000000-0000-4000-8000-000000000001",
+   "daysAgo": 0,
+   "seconds": 1200,
+   "queries": 4
+  },
+  {
+   "book": "00000000-0000-4000-8000-000000000001",
+   "daysAgo": 1,
+   "seconds": 900,
+   "queries": 2
+  },
+  {
+   "book": "00000000-0000-4000-8000-000000000003",
+   "daysAgo": 2,
+   "seconds": 1800,
+   "queries": 6
+  }
+ ],
+ "words": [
+  {
+   "surface": "食べる",
+   "reading": "たべる",
+   "meaning": "吃",
+   "sentence": "毎朝、ご飯を食べる。",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "at": "2026-12-14T20:00:00+09:00",
+   "favorite": true,
+   "review": {
+    "step": 1,
+    "dueAt": "2026-12-21T09:30:00+09:00",
+    "mark": null,
+    "answers": [
+     {
+      "at": "2026-12-19T09:30:00+09:00",
+      "known": true,
+      "book": "00000000-0000-4000-8000-000000000001"
+     }
+    ]
+   }
+  },
+  {
+   "surface": "躊躇う",
+   "reading": "ためらう",
+   "meaning": "犹豫；踌躇",
+   "sentence": null,
+   "book": "00000000-0000-4000-8000-000000000001",
+   "at": "2026-12-14T20:00:00+09:00",
+   "favorite": true,
+   "review": null
+  },
+  {
+   "surface": "静か",
+   "reading": "しずか",
+   "meaning": "安静",
+   "sentence": "静かな夜だった。",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "at": "2026-12-14T20:00:00+09:00",
+   "favorite": true,
+   "review": {
+    "step": 2,
+    "dueAt": "2030-01-01T09:00:00+09:00",
+    "mark": null,
+    "answers": [
+     {
+      "at": "2026-12-20T09:30:00+09:00",
+      "known": true,
+      "book": "00000000-0000-4000-8000-000000000001"
+     }
+    ]
+   }
+  },
+  {
+   "surface": "学校",
+   "reading": "がっこう",
+   "meaning": "学校",
+   "sentence": "学校へ行く。",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "at": "2026-12-14T20:00:00+09:00",
+   "favorite": true,
+   "review": {
+    "step": 4,
+    "dueAt": "2030-02-01T09:00:00+09:00",
+    "mark": null,
+    "answers": [
+     {
+      "at": "2026-12-10T09:30:00+09:00",
+      "known": true,
+      "book": "00000000-0000-4000-8000-000000000001"
+     }
+    ]
+   }
+  },
+  {
+   "surface": "猫",
+   "reading": "ねこ",
+   "meaning": "猫",
+   "sentence": "猫がいる。",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "at": "2026-12-14T20:00:00+09:00",
+   "favorite": true,
+   "review": {
+    "step": 0,
+    "dueAt": null,
+    "mark": "ignored",
+    "answers": []
+   }
+  },
+  {
+   "surface": "ドキドキ",
+   "reading": "どきどき",
+   "meaning": "（心）扑通扑通跳",
+   "sentence": "ドキドキ",
+   "book": "00000000-0000-4000-8000-000000000002",
+   "at": "2026-12-18T20:00:00+09:00",
+   "favorite": true,
+   "review": null
+  },
+  {
+   "surface": "面影",
+   "reading": "おもかげ",
+   "meaning": "面容；昔日的影子",
+   "sentence": "町には昔の面影が残っている。",
+   "book": "00000000-0000-4000-8000-000000000003",
+   "at": "2026-12-14T20:00:00+09:00",
+   "favorite": true,
+   "review": {
+    "step": 1,
+    "dueAt": "2026-12-22T09:30:00+09:00",
+    "mark": null,
+    "answers": [
+     {
+      "at": "2026-12-20T09:30:00+09:00",
+      "known": false,
+      "book": "00000000-0000-4000-8000-000000000001"
+     }
+    ]
+   }
+  },
+  {
+   "surface": "図書館",
+   "reading": "としょかん",
+   "meaning": "图书馆",
+   "sentence": null,
+   "book": "00000000-0000-4000-8000-000000000001",
+   "at": "2026-12-14T20:00:00+09:00",
+   "favorite": false,
+   "review": null
+  }
+ ],
+ "encounters": [
+  {
+   "id": "00000000-0000-4000-8000-000000000101",
+   "word": "食べる",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "sentence": "毎朝、ご飯を食べる。",
+   "surface": "食べる",
+   "translation": "每天早上吃饭。",
+   "seen": 1,
+   "at": "2026-12-17T20:05:00+09:00",
+   "locator": {
+    "href": "fixture-chapter.xhtml",
+    "type": "application/xhtml+xml",
+    "locations": {
+     "progression": 0.4
+    }
+   },
+   "page": null,
+   "region": null,
+   "crop": null,
+   "sound": false
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000102",
+   "word": "躊躇う",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "sentence": "彼は躊躇うことなく扉を開けた。",
+   "surface": "躊躇う",
+   "translation": "他毫不犹豫地打开了门。",
+   "seen": 2,
+   "at": "2026-12-15T20:05:00+09:00",
+   "locator": {
+    "href": "fixture-chapter.xhtml",
+    "type": "application/xhtml+xml",
+    "locations": {
+     "progression": 0.4
+    }
+   },
+   "page": null,
+   "region": null,
+   "crop": null,
+   "sound": false
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000103",
+   "word": "躊躇う",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "sentence": "躊躇わず走り出した。",
+   "surface": "躊躇わ",
+   "translation": "毫不犹豫地跑了出去。",
+   "seen": 1,
+   "at": "2026-12-21T20:05:00+09:00",
+   "locator": {
+    "href": "fixture-chapter.xhtml",
+    "type": "application/xhtml+xml",
+    "locations": {
+     "progression": 0.4
+    }
+   },
+   "page": null,
+   "region": null,
+   "crop": null,
+   "sound": false
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000104",
+   "word": "静か",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "sentence": "静かな夜だった。",
+   "surface": "静か",
+   "translation": null,
+   "seen": 1,
+   "at": "2026-12-16T20:05:00+09:00",
+   "locator": {
+    "href": "fixture-chapter.xhtml",
+    "type": "application/xhtml+xml",
+    "locations": {
+     "progression": 0.4
+    }
+   },
+   "page": null,
+   "region": null,
+   "crop": null,
+   "sound": false
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000105",
+   "word": "学校",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "sentence": "学校へ行く。",
+   "surface": "学校",
+   "translation": null,
+   "seen": 1,
+   "at": "2026-12-10T20:05:00+09:00",
+   "locator": {
+    "href": "fixture-chapter.xhtml",
+    "type": "application/xhtml+xml",
+    "locations": {
+     "progression": 0.4
+    }
+   },
+   "page": null,
+   "region": null,
+   "crop": null,
+   "sound": false
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000106",
+   "word": "猫",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "sentence": "猫がいる。",
+   "surface": "猫",
+   "translation": null,
+   "seen": 1,
+   "at": "2026-12-14T20:05:00+09:00",
+   "locator": {
+    "href": "fixture-chapter.xhtml",
+    "type": "application/xhtml+xml",
+    "locations": {
+     "progression": 0.4
+    }
+   },
+   "page": null,
+   "region": null,
+   "crop": null,
+   "sound": false
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000107",
+   "word": "ドキドキ",
+   "book": "00000000-0000-4000-8000-000000000002",
+   "sentence": "ドキドキ",
+   "surface": "ドキドキ",
+   "translation": "（心跳声）",
+   "seen": 1,
+   "at": "2026-12-18T20:05:00+09:00",
+   "locator": {
+    "href": "page-3.jpg",
+    "type": "image/jpeg",
+    "locations": {
+     "position": 3
+    }
+   },
+   "page": 2,
+   "region": {
+    "x": 0.12,
+    "y": 0.3,
+    "w": 0.1,
+    "h": 0.25
+   },
+   "crop": "ドキドキ",
+   "sound": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000108",
+   "word": "面影",
+   "book": "00000000-0000-4000-8000-000000000003",
+   "sentence": "町には昔の面影が残っている。",
+   "surface": "面影",
+   "translation": "街上还留着昔日的影子。",
+   "seen": 1,
+   "at": "2026-12-20T20:05:00+09:00",
+   "locator": {
+    "href": "fixture-chapter.xhtml",
+    "type": "application/xhtml+xml",
+    "locations": {
+     "progression": 0.4
+    }
+   },
+   "page": null,
+   "region": null,
+   "crop": null,
+   "sound": false
+  }
+ ],
+ "sentences": [
+  {
+   "key": "u6-sentence-1",
+   "source": "毎日、日本語の本を読む。",
+   "translation": "每天读日语书。",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "at": "2026-12-22T21:00:00+09:00",
+   "practiceAnswer": "読む",
+   "practicePrompt": "毎日、日本語の本を［____］。",
+   "comic": false
+  },
+  {
+   "key": "u6-comic-line",
+   "source": "胸が高鳴る…！",
+   "translation": "心怦怦直跳……！",
+   "book": "00000000-0000-4000-8000-000000000002",
+   "at": "2026-12-21T21:00:00+09:00",
+   "comic": true,
+   "page": 2,
+   "region": {
+    "x": 0.12,
+    "y": 0.3,
+    "w": 0.1,
+    "h": 0.25
+   },
+   "crop": "胸が高鳴る…！",
+   "locator": {
+    "href": "page-3.jpg",
+    "type": "image/jpeg",
+    "locations": {
+     "position": 3
+    }
+   }
+  },
+  {
+   "key": "u6-sentence-2",
+   "source": "町には昔の面影が残っている。",
+   "translation": "街上还留着昔日的影子。",
+   "book": "00000000-0000-4000-8000-000000000003",
+   "at": "2026-12-20T21:00:00+09:00",
+   "comic": false
+  },
+  {
+   "key": "u6-sentence-3",
+   "source": "The light stayed on until the last boat came home.",
+   "translation": "灯一直亮到最后一条船回来。",
+   "book": "00000000-0000-4000-8000-000000000007",
+   "at": "2026-12-16T21:00:00+09:00",
+   "comic": false,
+   "language": "en"
+  }
+ ],
+ "grammar": [
+  {
+   "id": "00000000-0000-4000-8000-000000000201",
+   "title": "〜ながら：同时进行的动作",
+   "sentence": "音楽を聞きながら、本を読む。",
+   "explanation": "动词ます形去掉ます后接「ながら」，表示同一个人同时进行两个动作，重点通常在后面的动作。",
+   "language": "ja",
+   "tags": "同时进行，接续",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "at": "2026-12-19T09:30:00+09:00"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000202",
+   "title": "〜ことなく",
+   "sentence": "彼は躊躇うことなく扉を開けた。",
+   "explanation": "表示“不……地就”，后项动作不受前项阻碍。",
+   "language": "ja",
+   "tags": "N2",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "at": "2026-12-18T09:30:00+09:00"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000203",
+   "title": "〜ている（状态的持续）",
+   "sentence": "町には昔の面影が残っている。",
+   "explanation": "表示动作的结果状态一直保持到现在。",
+   "language": "ja",
+   "tags": "N4",
+   "book": "00000000-0000-4000-8000-000000000003",
+   "at": "2026-12-17T09:30:00+09:00"
+  }
+ ],
+ "bookmarks": [
+  {
+   "id": "00000000-0000-4000-8000-000000000301",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "chapter": "第一章",
+   "excerpt": "駅を出た。橋を渡った。",
+   "progress": 0.12,
+   "at": "2026-12-19T09:30:00+09:00"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000302",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "chapter": "第二章",
+   "excerpt": "静かな夜だった。",
+   "progress": 0.4,
+   "at": "2026-12-21T09:30:00+09:00"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000303",
+   "book": "00000000-0000-4000-8000-000000000003",
+   "chapter": "灯りの道",
+   "excerpt": "町には昔の面影が残っている。",
+   "progress": 0.66,
+   "at": "2026-12-20T09:30:00+09:00"
+  }
+ ],
+ "annotations": [
+  {
+   "id": "00000000-0000-4000-8000-000000000401",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "chapter": "第一章",
+   "text": "毎朝、ご飯を食べる。",
+   "note": "「毎朝」放在句首。",
+   "color": "yellow",
+   "progress": 0.1,
+   "at": "2026-12-19T09:30:00+09:00"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000402",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "chapter": "第二章",
+   "text": "静かな夜だった。",
+   "note": "",
+   "color": "blue",
+   "progress": 0.41,
+   "at": "2026-12-21T09:30:00+09:00"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000403",
+   "book": "00000000-0000-4000-8000-000000000003",
+   "chapter": "灯りの道",
+   "text": "町には昔の面影が残っている。",
+   "note": "面影：昔日的样子。下次复习时看一下。",
+   "color": "pink",
+   "progress": 0.67,
+   "at": "2026-12-20T09:30:00+09:00"
+  }
+ ],
+ "readSentences": [
+  {
+   "id": "00000000-0000-4000-8000-000000000501",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "source": "雨がやんだ。",
+   "translation": "雨停了。",
+   "language": "ja",
+   "at": "2026-12-22T22:01:00+09:00"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000502",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "source": "駅を出た。",
+   "translation": "出了车站。",
+   "language": "ja",
+   "at": "2026-12-22T22:02:00+09:00"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000503",
+   "book": "00000000-0000-4000-8000-000000000001",
+   "source": "橋を渡った。",
+   "translation": "过了桥。",
+   "language": "ja",
+   "at": "2026-12-21T22:03:00+09:00"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000504",
+   "book": "00000000-0000-4000-8000-000000000003",
+   "source": "町には昔の面影が残っている。",
+   "translation": "街上还留着昔日的影子。",
+   "language": "ja",
+   "at": "2026-12-20T22:04:00+09:00"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000505",
+   "book": "00000000-0000-4000-8000-000000000003",
+   "source": "灯りが一つ、また一つ消えていく。",
+   "translation": "灯一盏又一盏地熄灭。",
+   "language": "ja",
+   "at": "2026-12-20T22:05:00+09:00"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000506",
+   "book": "00000000-0000-4000-8000-000000000007",
+   "source": "The light stayed on until the last boat came home.",
+   "translation": "灯一直亮到最后一条船回来。",
+   "language": "en",
+   "at": "2026-12-16T22:06:00+09:00"
+  }
+ ],
+ "translationCache": [
+  {
+   "key": "u6-cache-1",
+   "source": "雨がやんだ。",
+   "translation": "雨停了。",
+   "language": "ja",
+   "at": "2026-12-22T22:01:00+09:00"
+  },
+  {
+   "key": "u6-cache-2",
+   "source": "駅を出た。",
+   "translation": "出了车站。",
+   "language": "ja",
+   "at": "2026-12-22T22:02:00+09:00"
+  },
+  {
+   "key": "u6-cache-3",
+   "source": "橋を渡った。",
+   "translation": "过了桥。",
+   "language": "ja",
+   "at": "2026-12-21T22:03:00+09:00"
+  },
+  {
+   "key": "u6-cache-4",
+   "source": "町には昔の面影が残っている。",
+   "translation": "街上还留着昔日的影子。",
+   "language": "ja",
+   "at": "2026-12-20T22:04:00+09:00"
+  },
+  {
+   "key": "u6-cache-5",
+   "source": "灯りが一つ、また一つ消えていく。",
+   "translation": "灯一盏又一盏地熄灭。",
+   "language": "ja",
+   "at": "2026-12-20T22:05:00+09:00"
+  },
+  {
+   "key": "u6-cache-6",
+   "source": "The light stayed on until the last boat came home.",
+   "translation": "灯一直亮到最后一条船回来。",
+   "language": "en",
+   "at": "2026-12-16T22:06:00+09:00"
+  }
+ ],
+ "quiz": {
+  "setId": "00000000-0000-4000-8000-000000000601",
+  "createdAt": "2026-12-21T22:00:00+09:00",
+  "finishedAt": "2026-12-21T22:05:00+09:00",
+  "questions": [
+   {
+    "id": "00000000-0000-4000-8000-000000000611",
+    "answerId": "00000000-0000-4000-8000-000000000651",
+    "prompt": "本句中“読む”的含义",
+    "sentence": "毎日、日本語の本を読む。",
+    "options": [
+     "读",
+     "写",
+     "听",
+     "说"
+    ],
+    "answer": 0,
+    "chosen": 0,
+    "correct": true,
+    "sentenceKey": "u6-sentence-1",
+    "y": "「読む」在这里是“阅读”。"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000612",
+    "answerId": "00000000-0000-4000-8000-000000000652",
+    "prompt": "本句中“毎日”的含义",
+    "sentence": "毎日、日本語の本を読む。",
+    "options": [
+     "每周",
+     "每天",
+     "今天",
+     "明天"
+    ],
+    "answer": 1,
+    "chosen": 1,
+    "correct": true,
+    "sentenceKey": "u6-sentence-1",
+    "y": "「毎日」是“每天”。"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000613",
+    "answerId": "00000000-0000-4000-8000-000000000653",
+    "prompt": "“面影”在这里指什么",
+    "sentence": "町には昔の面影が残っている。",
+    "options": [
+     "脸色",
+     "昔日的影子",
+     "阴影",
+     "名声"
+    ],
+    "answer": 1,
+    "chosen": 0,
+    "correct": false,
+    "sentenceKey": "u6-sentence-1",
+    "y": "「面影」指昔日的样子。"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000614",
+    "answerId": "00000000-0000-4000-8000-000000000654",
+    "prompt": "“躊躇う”的意思",
+    "sentence": "彼は躊躇うことなく扉を開けた。",
+    "options": [
+     "犹豫",
+     "等待",
+     "回头",
+     "停下"
+    ],
+    "answer": 0,
+    "chosen": 0,
+    "correct": true,
+    "sentenceKey": "u6-sentence-1",
+    "y": "「躊躇う」是“犹豫”。"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000615",
+    "answerId": "00000000-0000-4000-8000-000000000655",
+    "prompt": "“やむ”在这里表示",
+    "sentence": "雨がやんだ。",
+    "options": [
+     "下起来",
+     "停止",
+     "变大",
+     "变小"
+    ],
+    "answer": 1,
+    "chosen": 3,
+    "correct": false,
+    "sentenceKey": "u6-sentence-1",
+    "y": "「やむ」指雨雪停止。"
+   }
+  ]
+ },
+ "usageDays": [
+  {
+   "daysAgo": 0,
+   "provider": "custom-u6",
+   "providerName": "演示服务",
+   "model": "demo-mini",
+   "feature": "translate",
+   "requests": 12,
+   "failures": 0,
+   "estimated": 0,
+   "input": 18000,
+   "cached": 9000,
+   "output": 6500,
+   "reasoning": 0
+  },
+  {
+   "daysAgo": 0,
+   "provider": "custom-u6",
+   "providerName": "演示服务",
+   "model": "demo-pro",
+   "feature": "explain",
+   "requests": 3,
+   "failures": 0,
+   "estimated": 0,
+   "input": 9000,
+   "cached": 4000,
+   "output": 5200,
+   "reasoning": 1800
+  },
+  {
+   "daysAgo": 1,
+   "provider": "custom-u6",
+   "providerName": "演示服务",
+   "model": "demo-mini",
+   "feature": "translate",
+   "requests": 20,
+   "failures": 1,
+   "estimated": 2,
+   "input": 30000,
+   "cached": 15000,
+   "output": 11000,
+   "reasoning": 0
+  },
+  {
+   "daysAgo": 3,
+   "provider": "custom-u6",
+   "providerName": "演示服务",
+   "model": "demo-mini",
+   "feature": "pageTranslate",
+   "requests": 4,
+   "failures": 0,
+   "estimated": 0,
+   "input": 22000,
+   "cached": 6000,
+   "output": 8000,
+   "reasoning": 0
+  },
+  {
+   "daysAgo": 6,
+   "provider": "custom-u6",
+   "providerName": "演示服务",
+   "model": "demo-pro",
+   "feature": "quiz",
+   "requests": 2,
+   "failures": 0,
+   "estimated": 0,
+   "input": 7000,
+   "cached": 2000,
+   "output": 3000,
+   "reasoning": 900
+  },
+  {
+   "daysAgo": 20,
+   "provider": "custom-u6",
+   "providerName": "演示服务",
+   "model": "demo-mini",
+   "feature": "translate",
+   "requests": 40,
+   "failures": 0,
+   "estimated": 1,
+   "input": 61000,
+   "cached": 30000,
+   "output": 22000,
+   "reasoning": 0
+  }
+ ],
+ "usageEvents": [
+  {
+   "minutesAgo": 1,
+   "provider": "custom-u6",
+   "providerName": "演示服务",
+   "model": "demo-mini",
+   "feature": "translate",
+   "input": 900,
+   "cached": 400,
+   "output": 300,
+   "reasoning": null,
+   "estimated": false,
+   "success": true
+  },
+  {
+   "minutesAgo": 60,
+   "provider": "custom-u6",
+   "providerName": "演示服务",
+   "model": "demo-pro",
+   "feature": "explain",
+   "input": 3000,
+   "cached": 1000,
+   "output": 1700,
+   "reasoning": 600,
+   "estimated": false,
+   "success": true
+  },
+  {
+   "minutesAgo": 120,
+   "provider": "custom-u6",
+   "providerName": "演示服务",
+   "model": "demo-mini",
+   "feature": "translate",
+   "input": 800,
+   "cached": 0,
+   "output": 0,
+   "reasoning": null,
+   "estimated": true,
+   "success": false
+  }
+ ],
+ "provider": {
+  "id": "custom-u6",
+  "name": "演示服务",
+  "baseURL": "https://fixture.invalid/v1",
+  "fakeKey": "u6-fixture-key",
+  "models": [
+   "demo-mini",
+   "demo-pro"
+  ]
+ },
+ "backupFolderName": "备份文件夹",
+ "backups": [
+  {
+   "createdAt": "2026-12-22T09:30:00+09:00",
+   "sizeBytes": 1500000,
+   "scopes": [
+    "library",
+    "reading",
+    "learning",
+    "settings"
+   ],
+   "iosName": "手动备份-20261222-093000-U60000.jerreader-backup",
+   "androidName": "Jerreader-20261222-093000.jerbackup.zip",
+   "iosSummary": {
+    "books": 10,
+    "bookmarks": 3,
+    "annotations": 3,
+    "favorites": 4,
+    "words": 8,
+    "grammarNotes": 3
+   }
+  },
+  {
+   "createdAt": "2026-12-15T09:30:00+09:00",
+   "sizeBytes": 820000,
+   "scopes": [
+    "reading",
+    "learning",
+    "settings"
+   ],
+   "iosName": "手动备份-20261215-093000-U60001.jerreader-backup",
+   "androidName": "Jerreader-20261215-093000.jerbackup.zip",
+   "iosSummary": {
+    "books": 0,
+    "bookmarks": 3,
+    "annotations": 3,
+    "favorites": 4,
+    "words": 8,
+    "grammarNotes": 3
+   }
+  },
+  {
+   "createdAt": "2026-12-08T20:15:00+09:00",
+   "sizeBytes": 640000,
+   "scopes": [
+    "learning",
+    "settings"
+   ],
+   "iosName": "手动备份-20261208-201500-U60002.jerreader-backup",
+   "androidName": "Jerreader-20261208-201500.jerbackup.zip",
+   "iosSummary": {
+    "books": 0,
+    "bookmarks": 0,
+    "annotations": 0,
+    "favorites": 4,
+    "words": 8,
+    "grammarNotes": 3
+   }
+  }
+ ],
+ "lastAutomaticBackupAt": "2026-12-22T09:30:00+09:00",
+ "backupDone": {
+  "title": "手动备份完成",
+  "body": "已保存 手动备份-20261222-093000-U60000.jerreader-backup，文件大小 1.5 MB。"
+ },
+ "backupFailed": {
+  "title": "手动备份没有完成",
+  "body": "备份文件没有生成成功，请重试。"
+ }
+}
