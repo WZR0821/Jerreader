@@ -1002,7 +1002,7 @@ class U6ReaderShotsTest : U6ShotsCase() {
                     miss("comic notice", "not on screen")
                 }
             }
-            if (!dark && press("框选识字")) shot("D05", "comic-progress")
+            if (press("框选识字")) shot("D05", "comic-progress")
         }
     }
 

@@ -630,7 +630,7 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                 if wait(element("comic-state-notice"), "notice") { shot("D06", "comic-notice") }
                 press(button(beginning: "撤销"), "撤销")
             }
-            if !dark, press(element("comic-select-box"), "框选识字") {
+            if press(element("comic-select-box"), "框选识字") {
                 shot("D05", "comic-progress")
             }
         }
