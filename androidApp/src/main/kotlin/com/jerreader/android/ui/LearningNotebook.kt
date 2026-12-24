@@ -1315,14 +1315,15 @@ internal fun LearningFormPage(title: String, onBack: () -> Unit, content: @Compo
 
 /** One row of an iOS inset-grouped `List`: the rows share a card, its ends rounded, inset hairlines between. */
 @Composable
-private fun GroupedListRow(first: Boolean, last: Boolean, onClick: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
+internal fun GroupedListRow(first: Boolean, last: Boolean, onClick: (() -> Unit)?, enabled: Boolean = true,
+                           content: @Composable ColumnScope.() -> Unit) {
     val top = if (first) com.jerreader.shared.ui.FormCardRadius else 0.dp
     val bottom = if (last) com.jerreader.shared.ui.FormCardRadius else 0.dp
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(jerreaderPalette.paper)
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)) {
+        .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)) {
         Row(Modifier.fillMaxWidth().heightIn(min = com.jerreader.shared.ui.FormRowMinHeight).padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+            Column(Modifier.weight(1f).alpha(if (enabled) 1f else .45f), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
             if (onClick != null) com.jerreader.shared.ui.JerreaderNavigationChevron()
         }
         if (!last) com.jerreader.shared.ui.JerreaderRowSeparator(start = 20.dp)

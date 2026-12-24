@@ -40,6 +40,9 @@ import com.jerreader.android.translation.StructuredModelChoice
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.JerreaderSheetDialog
+import com.jerreader.shared.ui.SettingsGroup
+import com.jerreader.shared.ui.SettingsValueRow
+import com.jerreader.shared.ui.plainSecondary
 import com.jerreader.shared.learning.ReaderPracticeRules
 import com.jerreader.shared.review.Fsrs
 import com.jerreader.shared.review.FsrsScheduler
@@ -218,14 +221,13 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
         PracticeDialog(graph, listOfNotNull(picked), false, locations,
             onDone = picked?.let { { picked = null } },
             list = {
-                androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), state = listState) {
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = listState,
+                    contentPadding = PaddingValues(vertical = 16.dp)) {
                     items(listed.size) { i ->
                         val item = listed[i]
-                        TextButton({ picked = item }, enabled = item in filtered, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.fillMaxWidth()) {
-                                Text(item.source, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(item.title ?: "来源未知", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                            }
+                        GroupedListRow(i == 0, i == listed.lastIndex, { picked = item }, enabled = item in filtered) {
+                            Text(item.source, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(item.title ?: "来源未知", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -289,31 +291,41 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                 }
             }
             Surface(Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface) {
-                Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(line.title ?: "来源未知", style = MaterialTheme.typography.labelMedium)
-                    if (revealed || (pieces.isEmpty() && term.isEmpty())) Text(line.source, style = MaterialTheme.typography.titleLarge)
-                    if (!revealed) {
-                        if (pieces.isEmpty() && term.isNotEmpty()) {
-                            Text(line.result.translatedText, style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    val secondary = MaterialTheme.colorScheme.plainSecondary
+                    val title3 = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Normal)
+                    Text(line.title ?: "来源未知", style = MaterialTheme.typography.labelMedium, color = secondary)
+                    if (pieces.isEmpty()) {
+                        if (!revealed && term.isNotEmpty()) {
+                            Text(line.result.translatedText, style = title3)
                             Text(line.source.replace(term, "［____］"))
-                            OutlinedTextField(entry, { entry = it }, enabled = !preparing, label = { Text("按译文补全原句") }, modifier = Modifier.testTag("practice-entry"))
-                            Button({ right = entry.trim() == term; revealed = true }, enabled = entry.isNotBlank()) { Text("确认答案") }
-                        } else if (pieces.isEmpty()) Text("先想一想这句话的意思。")
-                        else {
-                            Text("排回书里的原句")
-                            Text(ordered.joinToString("") { pieces[it] })
-                            pieces.forEachIndexed { i, part ->
-                                OutlinedButton({ ordered = ordered + i }, enabled = !preparing && i !in ordered) { Text(part) }
-                            }
-                            TextButton({ ordered = ordered.dropLast(1) }, enabled = !preparing && ordered.isNotEmpty()) { Text("撤回") }
-                            Button({ right = ordered.joinToString("") { pieces[it] } == line.source; revealed = true },
-                                enabled = ordered.size == pieces.size) { Text("确认答案") }
+                            OutlinedTextField(entry, { entry = it }, enabled = !preparing, singleLine = true,
+                                placeholder = { Text("按译文补全原句") }, modifier = Modifier.fillMaxWidth().testTag("practice-entry"))
+                            PracticeButton("确认答案", { right = entry.trim() == term; revealed = true }, enabled = entry.isNotBlank())
+                        } else {
+                            Text(line.source, style = title3)
+                            if (!revealed) Text("先想一想这句话的意思。", color = secondary)
                         }
+                    } else {
+                        // What was arranged stays on screen after the answer, as on iOS.
+                        Text("排回书里的原句", style = MaterialTheme.typography.titleMedium)
+                        Text(ordered.joinToString("") { pieces[it] })
+                        pieces.forEachIndexed { i, part ->
+                            PracticeButton(part, { ordered = ordered + i }, enabled = !revealed && !preparing && i !in ordered)
+                        }
+                        if (!revealed) {
+                            PracticeButton("撤回", { ordered = ordered.dropLast(1) }, enabled = !preparing && ordered.isNotEmpty())
+                            PracticeButton("确认答案", { right = ordered.joinToString("") { pieces[it] } == line.source; revealed = true },
+                                enabled = ordered.size == pieces.size)
+                        }
+                    }
+                    if (!revealed) {
                         if (hint > 0) Text(if (term.isNotEmpty()) "首字  " + term.take(1) else "意思提示  " + line.result.translatedText.take(1) + "…")
                         if (hint > 1) Text(if (term.isNotEmpty()) "原句开头  " + line.source.take(6) + "…" else line.result.translatedText.take(3) + "…")
-                        Row {
-                            TextButton({ hint++ }, enabled = hint < 2) { Text("提示") }
-                            Button({ revealed = true }, modifier = Modifier.testTag("practice-reveal")) { Text(if (term.isEmpty() && pieces.isEmpty()) "看译文" else "看答案") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PracticeButton("提示", { hint++ }, enabled = hint < 2)
+                            PracticeButton(if (term.isEmpty() && pieces.isEmpty()) "看译文" else "看答案", { revealed = true },
+                                modifier = Modifier.testTag("practice-reveal"))
                         }
                         if (!review && line.result.providerIdentifier != "demo" && ReaderPracticeRules.canOrder(line.source)) {
                             fun replaceQuestion() {
@@ -346,19 +358,20 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                                 text = { Text("将发送本句和译文，可能产生费用。换题失败会保留你的答案。") },
                                 confirmButton = { TextButton({ confirmChange = false; replaceQuestion() }) { Text("确认换题") } },
                                 dismissButton = { TextButton({ confirmChange = false }) { Text("取消") } })
-                            TextButton({
+                            PracticeButton(if (preparing) "正在换题…" else "AI 换一道", {
                                 if (entry.isNotEmpty() || ordered.isNotEmpty()) confirmChange = true else replaceQuestion()
-                            }, enabled = !preparing) { Text(if (preparing) "正在换题…" else "AI 换一道") }
+                            }, enabled = !preparing)
                             Text("只发送原句与译文，可能计费。", style = MaterialTheme.typography.bodySmall)
                         }
                     } else {
+                        if (pieces.isNotEmpty()) Text(line.source)
                         right?.let { Text(if (it) (if (hint == 0) "与原句一致" else "提示后还原") else "与原句不同") }
                         Text(line.result.translatedText, style = MaterialTheme.typography.titleMedium)
                         if (!graded) {
-                            Text(if (review) "复习评级" else "本次自评，不调整复习间隔")
-                            Row {
+                            Text(if (review) "复习评级" else "本次自评，不调整复习间隔", style = MaterialTheme.typography.labelMedium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("不认识" to ReviewGrade.Unknown, "模糊" to ReviewGrade.Fuzzy, "认识" to ReviewGrade.Known).forEach { (label, value) ->
-                                    TextButton({
+                                    PracticeButton(label, {
                                         save {
                                             if ((canSave || review) && !line.grade(graph.database, value, review, hint > 0, right, attempt)) {
                                                 graded = true
@@ -370,12 +383,12 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                                             graded = true
                                             note = if (review) "已安排下次复习。" else if (canSave) "已记录本次练习。" else "本次练习不留记录。"
                                         }
-                                    }, enabled = !busy) { Text(label) }
+                                    }, enabled = !busy)
                                 }
                             }
                         }
                         if (!review && line.result.providerIdentifier != "demo") {
-                            TextButton({ save {
+                            PracticeButton(if (favorite == true) "取消收藏" else "收藏译文", { save {
                                 if (favorite == true) {
                                     graph.learningRecords.deleteTranslationFavorite(line.source, line.result, line.bookId, line.page)
                                     favorite = false
@@ -385,15 +398,13 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                                     favorite = true
                                     note = "已收藏，可在今天复习。"
                                 }
-                            } }, enabled = favorite != null && !busy, modifier = Modifier.testTag("practice-favorite")) {
-                                Text(if (favorite == true) "取消收藏" else "收藏译文")
-                            }
+                            } }, enabled = favorite != null && !busy, modifier = Modifier.testTag("practice-favorite"))
                         }
-                        if (line.bookId != null && (line.locator != null || line.page != null)) TextButton({ save {
+                        if (line.bookId != null && (line.locator != null || line.page != null)) PracticeButton("回到原文", { save {
                             if (!openLearningSource(context, graph, line.bookId, line.locator, line.region, line.page)) note = "原书已移除。"
-                        } }) { Text("回到原文") }
+                        } })
                         else if (alternatives.isNotEmpty()) Box {
-                            TextButton({ choose = true }) { Text("选择出处") }
+                            PracticeButton("选择出处", { choose = true })
                             DropdownMenu(choose, { choose = false }) {
                                 alternatives.forEachIndexed { i, place ->
                                     DropdownMenuItem({ Text((i+1).toString() + " · " + (place.title ?: "未命名") +
@@ -406,26 +417,34 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                                     })
                                 }
                             }
-                        } else Text("没有原书位置，可继续练习。")
-                        if (graded && index < lines.lastIndex) Button({ index++ }) { Text("下一题") }
-                        else if (graded) Button({ showingResult = true }) { Text("看结果") }
+                        } else Text("没有原书位置，可继续练习。", style = MaterialTheme.typography.bodySmall)
+                        if (graded && index < lines.lastIndex) PracticeButton("下一题", { index++ })
+                        else if (graded) PracticeButton("看结果", { showingResult = true })
                     }
-                    if (note.isNotEmpty()) Text(note)
+                    if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
     }
     // After the sheet above so it opens on top of it.
     if (showingResult) JerreaderSheetDialog(title = "本次结果", onDismiss = { showingResult = false }, allowMedium = false, actionLabel = "返回") {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            for (category in listOf("与原句一致", "提示后还原", "与原句不同", "只看答案后自评")) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(category)
-                    Text(outcomes.count { it == category }.toString())
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
+            val categories = listOf("与原句一致", "提示后还原", "与原句不同", "只看答案后自评")
+            SettingsGroup("") {
+                categories.forEach { category ->
+                    SettingsValueRow(category, outcomes.count { it == category }.toString(), compact = false,
+                        showDivider = category != categories.last())
                 }
             }
         }
     }
+}
+
+/** iOS `.buttonStyle(.bordered)`, which the whole practice sheet uses. */
+@Composable
+private fun PracticeButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    LearningButton(onClick = onClick, modifier = modifier, enabled = enabled, kind = LearningButtonKind.TINTED,
+        tint = jerreaderPalette.accent, compact = true) { Text(label, style = MaterialTheme.typography.bodyLarge) }
 }
 
 @Composable
