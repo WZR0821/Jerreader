@@ -837,7 +837,7 @@ fun JerreaderLibraryApp(
             JerreaderAlertDialog(
                 onDismissRequest = { pendingDeletion = null },
                 title = { Text("删除《${book.title}》？") },
-                text = { Text("将同时删除书架记录、本地阅读副本和封面。此操作不会影响原始导入文件。") },
+                text = { Text("将同时删除书架记录、本地阅读副本和封面。此操作不会影响“文件”App 中的原文件。") },
                 confirmButton = {
                     TextButton(
                         onClick = {
