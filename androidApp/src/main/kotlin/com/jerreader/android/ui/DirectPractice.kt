@@ -156,10 +156,11 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
     val prompt = current?.result?.translatedText ?: "雨停了。"
     Column(Modifier.fillMaxWidth().storePanel(StorePanelKind.HERO).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val labelColors = ButtonDefaults.textButtonColors(contentColor = jerreaderPalette.store.shelfLabelText)
         Row(Modifier.fillMaxWidth().storePanel(StorePanelKind.LABEL), verticalAlignment = Alignment.CenterVertically) {
             if (lines.isNotEmpty()) {
                 Box(Modifier.weight(1f)) {
-                    TextButton(colors = sceneColors, onClick = { menu = true }) { Text(if (filter == null) "按书练" else filtered.firstOrNull()?.title ?: "清除筛选", maxLines = 1) }
+                    TextButton(colors = labelColors, onClick = { menu = true }) { Text(if (filter == null) "按书练" else filtered.firstOrNull()?.title ?: "清除筛选", maxLines = 1) }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text("全部书籍") }, { filter = null; menu = false })
                         lines.filter { it.bookId != null }.distinctBy { it.bookId }.forEach { item ->
@@ -167,9 +168,9 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
                         }
                     }
                 }
-                TextButton(colors = sceneColors, onClick = { listing = true }) { Text("已译句") }
+                TextButton(colors = labelColors, onClick = { listing = true }) { Text("已译句") }
             } else Spacer(Modifier.weight(1f))
-            TextButton(colors = sceneColors, onClick = onGuide, modifier = Modifier.testTag("practice-help")) {
+            TextButton(colors = labelColors, onClick = onGuide, modifier = Modifier.testTag("practice-help")) {
                 Text("使用说明", textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
             }
         }

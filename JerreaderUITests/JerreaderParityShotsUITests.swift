@@ -739,21 +739,74 @@ final class JerreaderParityShotsUITests: XCTestCase {
         attach("u4-replay-reopened")
     }
 
+    func testStudySettingsRoutesAndPersistence() throws {
+        executionTimeAllowance = 300
+        setAppearance(dark: false)
+        app = XCUIApplication()
+        app.launchArguments = ["--jerreader-learning-ui-fixture", "--jerreader-store-settings",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES"]
+        app.launch()
+        let themes = ["amber", "wisteria", "graphite", "ocean"]
+        let picked = NSPredicate(format: "isSelected == true")
+        func selected(_ identifier: String) throws {
+            let control = element(identifier)
+            let task = XCTNSPredicateExpectation(predicate: picked, object: control)
+            guard XCTWaiter.wait(for: [task], timeout: 8) == .completed else { throw NSError(domain: identifier, code: 1) }
+        }
+        let root = element("themeSettingsLink")
+        XCTAssertTrue(root.waitForExistence(timeout: 20))
+        let original = try XCTUnwrap(themes.first { element("window-theme-" + $0).isSelected })
+        defer {
+            if element("window-theme-" + original).isHittable { element("window-theme-" + original).tap() }
+        }
+        for theme in themes {
+            let book = element("window-theme-" + theme)
+            book.tap()
+            try selected("window-theme-" + theme)
+            root.tap()
+            let card = element("themeSwatch-" + theme)
+            XCTAssertTrue(card.waitForExistence(timeout: 8))
+            try selected("themeSwatch-" + theme)
+            let target = themes[(try XCTUnwrap(themes.firstIndex(of: theme)) + 1) % themes.count]
+            element("themeSwatch-" + target).tap()
+            try selected("themeSwatch-" + target)
+            backIfThere()
+            try selected("window-theme-" + target)
+        }
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(root.waitForExistence(timeout: 20))
+        try selected("window-theme-amber")
+        attach("u4-settings-relaunched")
+        for (id, title) in [("readerDefaultsLink", "默认阅读排版"), ("translationSettingsLink", "翻译与 AI"),
+            ("aiModelsSettingsLink", "AI 大模型"), ("backupSettingsLink", "备份中心"),
+            ("privacySettingsLink", "数据与隐私"), ("guideSettingsLink", "操作指南")] {
+            let row = element(id)
+            guard tapIfThere(row, id) else { return }
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 8), title)
+            attach("u4-settings-" + id)
+            backIfThere()
+            XCTAssertTrue(root.waitForExistence(timeout: 6))
+        }
+    }
+
+    func testStudyCompactLight() { studyPages(dark: false, compact: true) }
+    func testStudyCompactDark() { studyPages(dark: true, compact: true) }
     func testStudyLight() { studyPages(dark: false) }
     func testStudyDark() { studyPages(dark: true) }
     func testStudyLandscapeLight() { studyPages(dark: false, landscape: true) }
     func testStudyLandscapeDark() { studyPages(dark: true, landscape: true) }
     func testStudyNarrow() { studyPages(dark: false, narrow: true) }
 
-    private func studyPages(dark: Bool, landscape: Bool = false, narrow: Bool = false) {
+    private func studyPages(dark: Bool, landscape: Bool = false, narrow: Bool = false, compact: Bool = false) {
         executionTimeAllowance = 420
         setAppearance(dark: dark)
         defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
-        for raw in narrow ? ["ocean"] : ["ocean", "amber"] {
+        for raw in (narrow || compact) ? ["ocean"] : ["ocean", "amber"] {
             let prefix = "u4-" + (raw == "ocean" ? "glass-" : "library-") + (dark ? "dark-" : "light-") +
-                (landscape ? "landscape-" : narrow ? "390pt-" : "portrait-")
-            storeLaunch(raw, "today", narrow: narrow)
+                (landscape ? "landscape-" : narrow ? "390pt-" : compact ? "375x667-" : "portrait-")
+            storeLaunch(raw, "today", narrow: narrow, compactReview: compact)
             if landscape { XCTAssertGreaterThan(app.frame.width, app.frame.height) }
             XCTAssertTrue(element("today-ring").waitForExistence(timeout: 8))
             attach(prefix + "today")
@@ -764,7 +817,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
                 XCTAssertTrue(element(anchor).waitForExistence(timeout: 8), title)
                 attach(prefix + page)
             }
-            storeLaunch(raw, "settings", narrow: narrow)
+            storeLaunch(raw, "settings", narrow: narrow, compactReview: compact)
             attach(prefix + "settings")
             if tapIfThere(element("themeSettingsLink"), "themeSettingsLink") {
                 XCTAssertTrue(element("themeSwatch-ocean").waitForExistence(timeout: 8))

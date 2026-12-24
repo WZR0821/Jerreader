@@ -372,7 +372,7 @@ struct VocabularyView: View {
         .disabled(data.words.allSatisfy { !$0.isFavorite } && data.sentences.isEmpty)
     }
 
-    private var drawerLook = StoreAppearance()
+    var drawerLook = StoreAppearance()
 
     private func statusBar(_ counts: [VocabularyStatus: Int]) -> some View {
         let p = drawerLook.palette

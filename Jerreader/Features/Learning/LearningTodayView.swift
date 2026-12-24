@@ -567,6 +567,7 @@ struct PracticeLaunch: Identifiable {
 }
 
 struct RecentPracticePanel: View {
+    var barLook = StoreAppearance()
     @Environment(\.modelContext) private var context
     @State private var cacheOffset = 0
     @State private var alternatives: [String: [ReadSentenceInput]] = [:]
@@ -625,6 +626,8 @@ struct RecentPracticePanel: View {
                 NavigationLink { AppGuideView(learning: true) } label: { Text("使用说明").underline() }
                     .accessibilityIdentifier("practice-help")
             }.font(.subheadline.weight(.semibold)).padding(.horizontal, 10).frame(minHeight: 44)
+                .foregroundStyle(barLook.palette.shelfLabelText.storeColor)
+                .tint(barLook.palette.shelfLabelText.storeColor)
                 .background(StorePanel(kind: .label))
             HStack(spacing: 8) {
                 PracticeManuscript(source: sample, prompt: cacheLines.dropFirst(cacheOffset).first?.translatedText ?? filtered.first?.translatedText ?? "雨停了。").modifier(PaperTurn(degrees: turning ? 88 : 0))
