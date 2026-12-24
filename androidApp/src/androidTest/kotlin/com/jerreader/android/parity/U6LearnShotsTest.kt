@@ -1,0 +1,754 @@
+package com.jerreader.android.parity
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Rect
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.core.app.ActivityScenario
+import com.jerreader.android.AppGraph
+import com.jerreader.android.learning.LearningUiFixtureActivity
+import com.jerreader.android.test.AccessibilityDriver
+import com.jerreader.android.translation.AIDailyUsageSource
+import com.jerreader.android.translation.CachedTranslationService
+import com.jerreader.android.translation.StructuredAIService
+import com.jerreader.android.translation.TranslationHttpResponse
+import com.jerreader.android.translation.TranslationHttpTransport
+import com.jerreader.shared.domain.LanguageCode
+import com.jerreader.shared.translation.ContextExplanationRequest
+import com.jerreader.shared.translation.ContextExplanationResult
+import com.jerreader.shared.translation.ContextExplanationService
+import com.jerreader.shared.translation.TranslationProviderMode
+import com.jerreader.shared.translation.TranslationRequest
+import com.jerreader.shared.translation.TranslationResult
+import com.jerreader.shared.translation.TranslationService
+import org.junit.Test
+
+private const val DEMO_ANSWER = "（演示）这一句里的意思。"
+private const val SENTENCE = "雨がやんだら、散歩に行こう。"
+
+/** The AI proxy's two answers, the same strings as iOS's `U6CannedProxy`. */
+private class U6Proxy : TranslationService, ContextExplanationService {
+    override val identifier = "ai-backend-proxy"
+
+    override suspend fun translate(request: TranslationRequest) = TranslationResult(
+        "雨停了就去散步吧。", request.sourceLanguage ?: LanguageCode.JAPANESE, request.targetLanguage, identifier
+    )
+
+    override suspend fun explain(request: ContextExplanationRequest) = ContextExplanationResult(
+        "「やんだら」是「やむ」的た形加「ら」，表示雨停以后。「散歩に行こう」是提议一起去散步。", identifier
+    )
+}
+
+/**
+ * 3.0.0 U6, the learning and translate area (checklists L, N, Q and T). iOS's twin is U6LearnShotsUITests: the same
+ * ids, names and states.
+ */
+class U6LearnShotsTest : U6ShotsCase() {
+    private val nodes by lazy { AccessibilityDriver(instrumentation, "u6-learn") }
+    private val providerId get() = seed.json.getJSONObject("provider").getString("id")
+    private val fakeKey get() = seed.json.getJSONObject("provider").getString("fakeKey")
+
+    // ----- entrances -------------------------------------------------------------------------------
+
+    /** The learning tab on the seed, then one of its four sections. */
+    private fun open(section: String = "今天", configure: suspend AppGraph.() -> Unit = {}) {
+        launch(configure = configure)
+        tap("学习")
+        if (section != "今天") tap(section)
+    }
+
+    private fun openNoKey(section: String = "今天") {
+        val id = providerId
+        open(section) { translationSettings.saveKey("", id) }
+    }
+
+    /** The learning tab on an empty store with no AI set up, where 看演示 is offered. */
+    private fun openEmpty() {
+        // The app keeps the demo flag in its own preferences, not in the test's.
+        instrumentation.targetContext.getSharedPreferences("jerreader_learning_demo", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        val id = providerId
+        launch {
+            database.clearAllTables()
+            translationSettings.saveKey("", id)
+        }
+        tap("学习")
+    }
+
+    /** The key back and every structured AI call answered here; after 看演示, which wants no AI. */
+    private fun offlineAI() {
+        graph.translationSettings.saveKey(fakeKey, providerId)
+        val body = """{"choices":[{"message":{"role":"assistant","content":"$DEMO_ANSWER"},"finish_reason":"stop"}]}"""
+        val transport = TranslationHttpTransport { _, _, _ -> TranslationHttpResponse(200, body) }
+        val service = StructuredAIService(
+            graph.translationSettings, graph.learningAISettings, AIDailyUsageSource { 0L }, transport = transport
+        )
+        replace("structuredAI", service)
+    }
+
+    private fun offlineProxy() {
+        val service = CachedTranslationService(U6Proxy(), graph.translationCache, graph.translationSettings)
+        replace("cachedTranslationService", service)
+        graph.translationService = service
+    }
+
+    private fun replace(field: String, value: Any) {
+        AppGraph::class.java.getDeclaredField(field).apply { isAccessible = true }.set(graph, value)
+    }
+
+    // ----- helpers ---------------------------------------------------------------------------------
+
+    /** The rest of a long page, one frame a screen (light only). */
+    private fun pages(id: String, name: String, most: Int = 4) {
+        if (dark) return
+        for (page in 2..most) {
+            if (!scroll()) return
+            shot(id, name, "scroll-$page")
+        }
+    }
+
+    /** Opens a menu, takes it, closes it. */
+    private fun popup(label: String, id: String, name: String, state: String) {
+        if (tapStarting(label)) {
+            shot(id, name, state)
+            cancel()
+        }
+    }
+
+    private fun pause(millis: Long = 800) {
+        SystemClock.sleep(millis)
+        instrumentation.waitForIdleSync()
+    }
+
+    private fun waitUntil(seconds: Int, read: () -> Boolean): Boolean {
+        val end = SystemClock.uptimeMillis() + seconds * 1000L
+        while (!read()) {
+            if (SystemClock.uptimeMillis() > end) return false
+            pause(300)
+        }
+        return true
+    }
+
+    private fun containing(part: String): AccessibilityNodeInfo? = nodes.findNode {
+        it.isVisibleToUser && (it.text?.contains(part) == true || it.contentDescription?.contains(part) == true)
+    }
+
+    private fun clickable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var item: AccessibilityNodeInfo? = node
+        while (item != null && !item.isClickable) item = item.parent
+        return item
+    }
+
+    private fun bounds(node: AccessibilityNodeInfo) = Rect().also(node::getBoundsInScreen)
+
+    /** The lowest control saying [label] under the page's own top: the section bar has a 翻译 too. */
+    private fun tapInPage(label: String): Boolean {
+        val top = instrumentation.targetContext.resources.displayMetrics.heightPixels / 4
+        val node = reveal(label) {
+            var found: AccessibilityNodeInfo? = null
+            nodes.findNode { node ->
+                val same = node.text?.toString() == label || node.contentDescription?.toString() == label
+                if (same && node.isVisibleToUser && bounds(node).top > top) found = node
+                false
+            }
+            found
+        }?.let(::clickable) ?: return false
+        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        pause()
+        return true
+    }
+
+    private fun longPress(label: String) {
+        val node = find(label)?.let(::clickable)
+        if (node == null || !node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) miss(label, "no long press")
+        pause()
+    }
+
+    /** One horizontal drag across the row saying [label]; [by] is a share of the screen's width. */
+    private fun swipe(label: String, by: Float) {
+        val node = reveal(label) ?: return
+        val width = instrumentation.targetContext.resources.displayMetrics.widthPixels.toFloat()
+        val y = bounds(node).exactCenterY()
+        val from = width / 2f
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, x: Float) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { check(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+        }
+        send(MotionEvent.ACTION_DOWN, from)
+        repeat(10) { step ->
+            SystemClock.sleep(30)
+            send(MotionEvent.ACTION_MOVE, from + width * by * (step + 1) / 10f)
+        }
+        SystemClock.sleep(200)
+        send(MotionEvent.ACTION_UP, from + width * by)
+        pause()
+    }
+
+    /** Puts [words] in the page's text field, the keyboard up. */
+    private fun enter(words: String): Boolean {
+        val node = reveal("text field") { nodes.findNode { it.isEditable && it.isVisibleToUser } } ?: return false
+        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        pause(600)
+        val arguments = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, words)
+        }
+        val field = nodes.findNode { it.isEditable && it.isFocused } ?: node
+        if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) {
+            miss("text field", "could not type")
+            return false
+        }
+        pause()
+        return true
+    }
+
+    /** Back until [label] shows: the first press may only close the keyboard. */
+    private fun backTo(label: String) {
+        repeat(4) {
+            if (find(label) != null) return
+            back()
+        }
+        if (find(label) == null) miss(label, "could not get back")
+    }
+
+    // ----- 今天 and 练习 (L) -----------------------------------------------------------------------
+
+    @Test
+    fun todayPage() = eachAppearance {
+        open()
+        waitFor("自己选")
+        shot("L08", "today")
+        pages("L08", "today")
+        open("练习")
+        waitFor("AI 出题")
+        shot("L09", "practice")
+        pages("L09", "practice")
+    }
+
+    @Test
+    fun todayDialogs() = eachAppearance {
+        openNoKey()
+        if (tap("AI 整理")) {
+            pause()
+            shot("L04", "today-no-ai")
+        }
+        open()
+        if (tap("AI 整理") && waitFor("确认发送")) shot("L05", "organize-confirm")
+    }
+
+    @Test
+    fun emptyStates() = eachAppearance {
+        openEmpty()
+        waitFor("学习怎么用")
+        shot("L01", "today-empty")
+        pages("L01", "today-empty")
+        tap("词句本")
+        shot("N00", "notebook", "words-empty", darkToo = true)
+        if (!dark) {
+            listOf("句子与台词" to "sentences-empty", "语法" to "grammar-empty", "笔记" to "notes-empty")
+                .forEach { (title, state) -> if (tap(title)) shot("N00", "notebook", state) }
+            tap("练习")
+            shot("L09", "practice", "empty")
+            listOf(
+                Triple("练习记录", "Q08", "quiz-history"), Triple("原句挖空", "L15", "sentence-practice"),
+                Triple("AI 出题", "Q01", "quiz-setup"), Triple("词语复习", "Q10", "review-word")
+            ).forEach { (tool, id, name) ->
+                if (tap(tool)) {
+                    pause()
+                    shot(id, name, "empty")
+                    backTo("阅读成长报告")
+                }
+            }
+            if (tap("阅读成长报告")) {
+                pause()
+                shot("L16", "reading-growth", "empty")
+            }
+        }
+    }
+
+    @Test
+    fun demoSuggestions() = eachAppearance {
+        openEmpty()
+        if (!tap("看演示")) return@eachAppearance
+        waitFor("查看")
+        shot("L08", "today", "demo", darkToo = true)
+        if (!dark && tap("清除演示") && waitFor("确认清除")) {
+            shot("L02", "clear-demo-confirm")
+            cancel()
+        }
+        openEmpty()
+        tap("看演示")
+        if (!tap("查看")) return@eachAppearance
+        waitFor("全部忽略")
+        shot("L06", "suggestions")
+        if (!dark) {
+            if (tap("散歩")) {
+                shot("L06", "suggestions", "row-expanded")
+                tap("散歩")
+            }
+            swipe("散歩", -0.4f)
+            shot("L06", "suggestions", "swipe-left")
+            swipe("散歩", 0.4f)
+            swipe("散歩", 0.4f)
+            shot("L06", "suggestions", "swipe-right")
+            swipe("散歩", -0.4f)
+        }
+        if (tap("收藏词并存入语法库")) {
+            waitFor("没有等你确认的内容了。")
+            if (!dark) shot("L06", "suggestions", "empty")
+        }
+        backTo("词句本")
+        tap("词句本")
+        if (tap("语法")) {
+            pause()
+            shot("N00", "notebook", "grammar-library", darkToo = true)
+            if (tap("这些我都认识") && waitFor("都认识，移出语法点库")) {
+                shot("L07", "grammar-all-known")
+                cancel()
+            }
+        }
+    }
+
+    @Test
+    fun recentPracticePanelAndGrowth() = eachAppearance {
+        open("练习")
+        waitFor("AI 出题")
+        if (!dark) popup("按书练", "L11", "practice-by-book", "menu")
+        if (tap("已译句")) {
+            pause()
+            shot("L11", "practice-by-book")
+            backTo("AI 出题")
+        }
+        if (tap("使用说明")) {
+            pause()
+            shot("L10", "practice-help")
+            pages("L10", "practice-help", 3)
+            backTo("学习")
+        }
+        open("练习")
+        if (tap("阅读成长报告")) {
+            pause()
+            shot("L16", "reading-growth")
+            pages("L16", "reading-growth")
+        }
+    }
+
+    @Test
+    fun practiceSession() = eachAppearance {
+        open("练习")
+        if (!tap("练最近译句")) return@eachAppearance
+        pause()
+        val seen = mutableSetOf<String>()
+        var asked = false
+        for (turn in 0 until 6) {
+            val field = nodes.findNode { it.isEditable && it.isVisibleToUser } != null
+            val kind = if (field) "cloze" else if (find("撤回") != null) "order" else "meaning"
+            if (seen.add(kind)) shot("L12", "practice", if (seen.size == 1) "default" else kind)
+            if (!dark) {
+                if (find("提示") != null && seen.add("hint") && tap("提示")) shot("L12", "practice", "hint")
+                if (!asked && field && find("AI 换一道") != null && enter("読む")) {
+                    shot("L12", "practice", "keyboard")
+                    if (tap("AI 换一道") && waitFor("确认换题")) {
+                        shot("L13", "replace-question-confirm")
+                        cancel()
+                        asked = true
+                    }
+                }
+            }
+            val answer = reveal("看答案") { find("看答案") ?: find("看译文") }?.let(::clickable) ?: break
+            answer.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            pause()
+            if (seen.add("revealed")) shot("L12", "practice", "revealed", darkToo = true)
+            if (!tap("认识")) break
+            val next = reveal("下一题") { find("下一题") ?: find("看结果") } ?: break
+            if (find("下一题") != null) {
+                tap("下一题")
+                continue
+            }
+            clickable(next)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            pause()
+            if (waitFor("返回")) shot("L14", "practice-result")
+            break
+        }
+        if (!dark && !asked) miss("L13", "no cloze question with AI 换一道")
+    }
+
+    @Test
+    fun sentencePractice() = eachAppearance {
+        open("练习")
+        if (!tap("原句挖空")) return@eachAppearance
+        pause()
+        shot("L15", "sentence-practice")
+        if (tapStarting("开始练习")) {
+            shot("L15", "sentence-practice", "test", darkToo = true)
+            if (!dark) {
+                if (tap("显示答案与译文")) shot("L15", "sentence-practice", "answer")
+                if (tap("编辑练习卡")) shot("L15", "sentence-practice", "editor")
+            }
+            backTo("制作练习卡")
+        }
+        if (!dark && tap("制作练习卡")) shot("L15", "sentence-practice", "new-card")
+    }
+
+    // ----- 词句本 (N) ------------------------------------------------------------------------------
+
+    @Test
+    fun notebookWords() = eachAppearance {
+        open("词句本")
+        waitFor("食べる")
+        shot("N00", "notebook", "words")
+        pages("N00", "notebook", 2)
+        if (dark) {
+            if (tapStarting("筛选：") && tap("最近查过")) shot("N01", "notebook-filter", "filtered", darkToo = true)
+            return@eachAppearance
+        }
+        open("词句本")
+        popup("筛选：", "N01", "notebook-filter", "default")
+        popup("导出生词与译文收藏", "N03", "notebook-export", "default")
+        if (tapStarting("筛选：") && tapStarting("这些我都认识（") && waitFor("标为已掌握")) {
+            shot("N04", "notebook-know-all")
+            cancel()
+        }
+        if (tapStarting("已掌握 ")) {
+            shot("N00", "notebook", "status-filtered")
+            tapStarting("已掌握 ")
+        }
+        if (reveal("食べる") != null) {
+            swipe("食べる", -0.4f)
+            shot("N02", "word-row-actions", "swipe-left")
+            swipe("食べる", 0.4f)
+            longPress("食べる")
+            shot("N02", "word-row-actions", "long-press")
+            back()
+        }
+        if (tapStarting("筛选：") && tap("最近查过")) {
+            shot("N01", "notebook-filter", "filtered", darkToo = true)
+            if (reveal("食べる") != null) {
+                swipe("食べる", 0.4f)
+                shot("N02", "word-row-actions", "swipe-right")
+                swipe("食べる", -0.4f)
+            }
+            if (tapStarting("筛选：") && tap("清空历史")) {
+                shot("N05", "notebook-clear-history")
+                cancel()
+            }
+        }
+        open("词句本")
+        if (tapStarting("筛选：") && tap("已忽略")) shot("N01", "notebook-filter", "ignored")
+    }
+
+    @Test
+    fun wordDetailAndNotes() = eachAppearance {
+        open("词句本")
+        if (!tap("食べる")) return@eachAppearance
+        waitFor("状态")
+        shot("N06", "word-detail")
+        pages("N06", "word-detail")
+        if (!dark) {
+            open("词句本")
+            tap("食べる")
+            popup("状态", "N07", "word-status", "default")
+        }
+        if (!tap("个人笔记与标签")) return@eachAppearance
+        waitFor("保存修改")
+        shot("N10", "personal-note")
+        if (enter("早饭时想起来的词。#动词")) {
+            if (!dark) shot("N10", "personal-note", "keyboard")
+            tap("保存修改")
+            pause(1500)
+        }
+        if (find("保存修改") == null) tap("个人笔记与标签")
+        if (!dark && tap("删除笔记")) {
+            shot("N10", "personal-note", "delete-confirm")
+            cancel()
+        }
+        backTo("笔记")
+        if (tap("笔记")) {
+            pause()
+            shot("N11", "notes")
+        }
+    }
+
+    @Test
+    fun notebookSentencesAndGrammar() = eachAppearance {
+        open("词句本")
+        if (tap("句子与台词")) {
+            pause()
+            shot("N00", "notebook", "sentences")
+            pages("N00", "notebook", 2)
+            if (!dark) {
+                open("词句本")
+                tap("句子与台词")
+                popup("来源：", "N01", "notebook-filter", "source-menu")
+                val line = "町には昔の面影が残っている。"
+                if (reveal(line) != null) {
+                    swipe(line, -0.4f)
+                    shot("N02", "sentence-row-actions", "swipe-left")
+                    swipe(line, 0.4f)
+                    longPress(line)
+                    shot("N02", "sentence-row-actions", "long-press")
+                    back()
+                }
+            }
+        }
+        open("词句本")
+        if (tap("语法")) {
+            pause()
+            shot("N00", "notebook", "grammar")
+            pages("N00", "notebook", 2)
+            if (!dark) {
+                if (tap("删除") && waitFor("取消")) {
+                    shot("N09", "delete-grammar-confirm")
+                    cancel()
+                }
+                if (tap("编辑") && waitFor("保存")) shot("N08", "save-grammar", "edit")
+            }
+        }
+    }
+
+    // ----- 出题与答题 (Q) --------------------------------------------------------------------------
+
+    @Test
+    fun quizSetupHistoryAndAnswerSheet() = eachAppearance {
+        open("练习")
+        if (tap("AI 出题")) {
+            pause()
+            shot("Q01", "quiz-setup")
+            pages("Q01", "quiz-setup", 3)
+            if (!dark) {
+                open("练习")
+                tap("AI 出题")
+                popup("来源", "Q01", "quiz-setup", "source-menu")
+                if (tapStarting("查看将发送的材料")) shot("Q01", "quiz-setup", "preview")
+                openNoKey("练习")
+                if (tap("AI 出题")) {
+                    pause()
+                    shot("Q01", "quiz-setup", "no-ai")
+                }
+            }
+        }
+        open("练习")
+        if (!tap("练习记录")) return@eachAppearance
+        pause()
+        shot("Q08", "quiz-history")
+        if (tapStarting("查看答卷")) {
+            shot("Q09", "answer-sheet")
+            pages("Q09", "answer-sheet")
+        }
+    }
+
+    /** The demo's three ready questions, from 开始已备题 to the result. */
+    @Test
+    fun quizWalk() = eachAppearance {
+        openEmpty()
+        tap("看演示")
+        if (!tap("开始已备题")) return@eachAppearance
+        offlineAI()
+        waitFor("跑步")
+        shot("Q02", "quiz")
+        // 1: a wrong choice, 讲一下, 存成笔记, 查看笔记.
+        tap("跑步")
+        waitFor("答错了")
+        if (!dark) shot("Q02", "quiz", "wrong")
+        if (tap("讲一下") && waitFor(DEMO_ANSWER)) {
+            reveal("存成笔记")
+            shot("Q05", "quiz-explain")
+            if (tap("存成笔记")) {
+                if (!dark) shot("Q05", "quiz-explain", "saved")
+                if (tap("查看笔记")) {
+                    pause()
+                    shot("N12", "answer-note")
+                    pages("N12", "answer-note", 3)
+                    if (!dark && tap("删除笔记")) {
+                        shot("N12", "answer-note", "delete-confirm")
+                        cancel()
+                    }
+                    back()
+                }
+            }
+        }
+        tap("下一题")
+        // 2: the hint, then the right word.
+        if (tap("看提示") && !dark) shot("Q02", "quiz", "hint")
+        tap("約束")
+        if (!dark) shot("Q02", "quiz", "correct")
+        tap("下一题")
+        // 3: the order question.
+        if (waitFor("雨が降っているにも")) {
+            shot("Q03", "quiz-order")
+            tap("雨が降っているにも")
+            if (!dark) shot("Q03", "quiz-order", "partial")
+            tap("かかわらず、")
+            tap("試合は続いた")
+            if (!dark) shot("Q03", "quiz-order", "filled")
+            tap("确定")
+            waitFor("题有问题")
+            if (!dark) shot("Q03", "quiz-order", "answered")
+        }
+        if (tap("题有问题") && waitFor("确认移除")) {
+            shot("Q04", "remove-question-confirm")
+            cancel()
+        }
+        tap("看结果")
+        if (!waitFor("完成")) return@eachAppearance
+        shot("Q06", "quiz-result")
+        pages("Q06", "quiz-result", 3)
+        if (tapStarting("把选中的") && !dark) shot("Q06", "quiz-result", "added")
+        if (tap("答错了")) {
+            pause()
+            shot("Q07", "weak-point-detail")
+        }
+    }
+
+    // ----- 复习卡 ----------------------------------------------------------------------------------
+
+    /** Grades 认识 until the group is done, taking the first front and back of each card kind. */
+    private fun reviewGroup(kind: () -> String) {
+        if (waitUntil(5) { find("开始复习") != null }) {
+            shot("Q10", "review-${kind()}", "intro")
+            tap("开始复习")
+        }
+        val seen = mutableSetOf<String>()
+        fun answerButton() = find("显示释义") ?: find("显示译文")
+        fun finished() = containing("· 认识") != null || find("今天的做完了") != null
+        for (turn in 0 until 12) {
+            pause()
+            if (finished()) break
+            if (!waitUntil(5) { answerButton() != null }) break
+            val name = kind()
+            val first = seen.add(name)
+            if (first) shot("Q10", "review-$name")
+            answerButton()?.let(::clickable)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            pause()
+            if (first) shot("Q10", "review-$name", "revealed", darkToo = true)
+            if (!tap("认识")) break
+        }
+        if (waitUntil(8) { finished() }) shot("Q10", "review-finished") else miss("Q10", "review not finished")
+    }
+
+    @Test
+    fun reviewWords() = eachAppearance {
+        open("练习")
+        if (!tap("词语复习")) return@eachAppearance
+        waitFor("开始复习")
+        if (!dark) popup("范围", "Q10", "review-word", "scope-menu")
+        reviewGroup { "word" }
+        open("练习")
+        tap("词语复习")
+        if (!dark && reveal("重置进度") != null) {
+            shot("Q11", "review-manage")
+            if (tap("重置进度") && waitFor("确认重置")) {
+                shot("Q11", "review-reset-confirm")
+                cancel()
+            }
+        }
+    }
+
+    @Test
+    fun reviewSentencesAndComic() = eachAppearance {
+        open("练习")
+        if (!tap("句子与台词复习")) return@eachAppearance
+        waitFor("开始复习")
+        reviewGroup { if (find("漫画裁图") != null) "comic" else "sentence" }
+    }
+
+    @Test
+    fun reviewPicker() = eachAppearance {
+        open()
+        if (!tap("自己选")) return@eachAppearance
+        waitFor("可跨筛选勾选。不勾时复习当前筛选的全部卡片。")
+        shot("Q12", "review-picker")
+        if (!dark) {
+            if (tapStarting("食べる")) shot("Q12", "review-picker", "checked")
+            if (tap("语法")) shot("Q12", "review-picker", "grammar")
+        }
+    }
+
+    // ----- 翻译 (T) --------------------------------------------------------------------------------
+
+    @Test
+    fun translateSentence() = eachAppearance {
+        open("翻译") {
+            translationSettings.updateProviderMode(TranslationProviderMode.BACKEND_PROXY)
+            translationSettings.updateBackendEndpoint("https://fixture.invalid/translate")
+        }
+        offlineProxy()
+        tap("句子")
+        shot("T02", "translate")
+        if (!dark) {
+            popup("翻译服务：", "T02", "translate", "service-menu")
+            popup("原文语言：", "T02", "translate", "source-menu")
+            popup("译文语言：", "T02", "translate", "target-menu")
+        }
+        enter(SENTENCE)
+        if (!dark) shot("T02", "translate", "keyboard")
+        tapInPage("翻译")
+        if (!waitFor("雨停了就去散步吧。")) return@eachAppearance
+        waitFor("AI 结构分析")
+        shot("T02", "translate", "result", darkToo = true)
+        if (tap("AI 结构分析") && waitFor("语法与结构分析")) {
+            reveal("保存到语法知识库")
+            shot("T02", "translate", "analysis", darkToo = true)
+            if (tap("保存到语法知识库") && waitFor("保存语法")) shot("N08", "save-grammar")
+        }
+    }
+
+    @Test
+    fun translateWordAndNoAI() = eachAppearance {
+        open("翻译") { translationSettings.updateProviderMode(TranslationProviderMode.ON_DEVICE) }
+        tap("词语")
+        shot("T02", "translate", "word", darkToo = true)
+        enter("serendipity")
+        tapInPage("翻译")
+        if (waitFor("加入生词本", 30)) {
+            reveal("加入生词本")
+            shot("T02", "translate", "word-result", darkToo = true)
+            pages("T02", "translate", 3)
+            if (tap("加入生词本") && waitFor("已加入生词本")) shot("T02", "translate", "word-added", darkToo = true)
+        }
+        val id = providerId
+        open("翻译") {
+            translationSettings.updateProviderMode(TranslationProviderMode.DIRECT_API)
+            translationSettings.saveKey("", id)
+        }
+        tap("句子")
+        enter(SENTENCE)
+        tapInPage("翻译")
+        pause(2000)
+        shot("T02", "translate", "no-ai", darkToo = true)
+    }
+
+    @Test
+    fun offlineResources() = eachAppearance {
+        launch()
+        tap("设置")
+        waitFor("界面主题")
+        tap("翻译与 AI")
+        if (!tap("离线资源")) return@eachAppearance
+        pause(1500)
+        shot("T05", "offline-resources")
+        pages("T05", "offline-resources")
+    }
+
+    /**
+     * 语境查词. iOS reaches it from the reader's sample book; here the debug fixture shows the same sheet on its own
+     * sentence, so the words differ.
+     */
+    @Test
+    fun contextualLookup() = eachAppearance {
+        val intent = Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
+            .putExtra("contextual", true).putExtra("dark", dark)
+        ActivityScenario.launch<LearningUiFixtureActivity>(intent).use {
+            if (waitUntil(20) { containing("食べました") != null }) {
+                pause(1500)
+                shot("T01", "contextual-lookup")
+                pages("T01", "contextual-lookup", 3)
+            } else miss("T01", "lookup sheet not shown")
+        }
+    }
+}

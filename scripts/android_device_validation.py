@@ -202,6 +202,12 @@ SCREEN_CLASSES = [
     *("parity.U6SettingsShotsTest#" + name for name in (
         "homeThemeAndFonts", "readerDefaults", "readerDefaultsVariantsAndFailure", "translation", "learningAI",
         "learningAIDialogs", "backupPage", "backupMoreOptions", "backupRowsAndResults", "privacyAndPhotoScan", "guide")),
+    # 3.0.0 U6 pictures of the learning and translate area (today, notebook, practice, quiz, review, translate).
+    *("parity.U6LearnShotsTest#" + name for name in (
+        "todayPage", "todayDialogs", "emptyStates", "demoSuggestions", "recentPracticePanelAndGrowth",
+        "practiceSession", "sentencePractice", "notebookWords", "wordDetailAndNotes", "notebookSentencesAndGrammar",
+        "quizSetupHistoryAndAnswerSheet", "quizWalk", "reviewWords", "reviewSentencesAndComic", "reviewPicker",
+        "translateSentence", "translateWordAndNoAI", "offlineResources", "contextualLookup")),
 ]
 # The instrumentation runner of the test package (androidApp/src/androidTest/.../test/JerreaderTestRunner.kt).
 TEST_RUNNER = "com.jerreader.android.test/com.jerreader.android.test.JerreaderTestRunner"
