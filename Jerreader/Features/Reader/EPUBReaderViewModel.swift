@@ -2743,7 +2743,7 @@ final class EPUBReaderViewModel {
         if chapterTitle != book.title, !ReadingCompanionText.isBlank(chapterTitle) {
             parts.append(chapterTitle)
         }
-        parts.append("\(lens.companionMode.title)伴读")
+        parts.append("按\(lens.companionMode.title)读")
         parts.append(lens.assistLevel.title)
         parts.append("防剧透")
         return parts.joined(separator: " · ")

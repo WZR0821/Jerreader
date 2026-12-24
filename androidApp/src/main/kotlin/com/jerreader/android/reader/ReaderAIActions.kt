@@ -532,7 +532,7 @@ internal class ReaderLensExplanation(
         fun basis(options: ReadingLensOptions, contextSent: Boolean, chapter: String?): String = buildList {
             add(if (contextSent) "依据：当前选区 + 有限前后文" else "依据：当前选区")
             chapter?.takeIf(String::isNotBlank)?.let(::add)
-            add("${options.companionMode.title}伴读")
+            add("按${options.companionMode.title}读")
             add(options.assistLevel.title)
             add("防剧透")
         }.joinToString(" · ")

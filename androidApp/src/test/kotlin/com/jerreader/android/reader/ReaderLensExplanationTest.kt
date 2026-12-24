@@ -44,7 +44,7 @@ class ReaderLensExplanationTest {
         assertEquals(AIReadingLensMode.COMPREHENSION, (lens.state.value as AIReadingLensSheetState.Loading).mode)
         val first = awaitSuccess(lens, AIReadingLensMode.COMPREHENSION)
         assertEquals("读懂这段：彼は駅へ向かった。", first.explanation)
-        assertEquals("依据：当前选区 + 有限前后文 · 小说伴读 · 分步引导 · 防剧透", first.basis)
+        assertEquals("依据：当前选区 + 有限前后文 · 按小说读 · 分步引导 · 防剧透", first.basis)
         assertEquals(passage.context, service.requests.single().contextText)
 
         // Another lens, then back: the kept answer is shown, not asked again.
