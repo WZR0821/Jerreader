@@ -183,7 +183,7 @@ fun LearningQuizScreen(
             val favorites = range.copy(source = QuizScope.SOURCE_FAVORITES)
             if (QuizAuthor.plan(pool.seeds(favorites, now), count, null).isNotEmpty()) {
                 initial = false
-                message = "翻译缓存暂无可用材料，已切换到收藏。"
+                message = "翻译缓存暂无合适材料，已选收藏。"
                 range = favorites
                 return@produceState
             }
@@ -456,7 +456,7 @@ private fun QuizSetup(
                     when (available) {
                         null -> "正在核对材料…"
                         0 -> "当前范围没有可出题的材料。请调整筛选，或先翻译、收藏。"
-                        else -> "将从${sourceTitle(range.source)}发送 $available 条原文及相关释义给所选 AI，最多 ${minOf(count, available)} 题。每次最多发 20 条，选择题另发一次核对，联网可能产生费用。"
+                        else -> "将从${sourceTitle(range.source)}发送 $available 条材料的原文及相关释义给所选 AI，最多 ${minOf(count, available)} 题。每次最多发 20 条，选择题另发一次核对，联网可能产生费用。"
                     },
                     modifier = Modifier.padding(horizontal = 20.dp), style = JerreaderLearningType.footnote, color = secondary
                 )
