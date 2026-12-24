@@ -154,6 +154,17 @@ enum U6ShotsSeed {
                           locations: .init(progression: progress))) ?? "{}"
     }
 
+    #if targetEnvironment(simulator)
+    // Files does not expose the app's Documents folder when opening in place is off.
+    // Hand back only a named synthetic input from this run's temporary directory.
+    private(set) static var pickedComic: URL?
+    private(set) static var brokenPicture: URL?
+
+    static func holds(_ state: String) -> Bool {
+        current != nil && ProcessInfo.processInfo.environment["JERREADER_U6_HOLD"] == state
+    }
+    #endif
+
     static func seed(_ context: ModelContext) throws {
         guard let seed = current else { return }
         #if targetEnvironment(simulator)
@@ -171,6 +182,11 @@ enum U6ShotsSeed {
             let data = try root.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil,
                                              relativeTo: nil)
             preferences.register(defaults: ["library.authorizedDirectory": data])
+            switch ProcessInfo.processInfo.environment["JERREADER_U6_DOCUMENT"] {
+            case "comic": pickedComic = root.appendingPathComponent("06 夏の画帖.epub")
+            case "broken": brokenPicture = parent.appendingPathComponent("u6-broken.png")
+            default: break
+            }
         }
         #endif
         let now = Date()

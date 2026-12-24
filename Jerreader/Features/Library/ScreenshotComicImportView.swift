@@ -526,6 +526,11 @@ final class ScreenshotComicImportModel {
             task = Task { [weak self] in
                 do {
 #if DEBUG
+                    #if targetEnvironment(simulator)
+                    if U6ShotsSeed.current != nil && ProcessInfo.processInfo.arguments.contains("--jerreader-u6-hold-writing") {
+                        try await Task.sleep(for: .seconds(6))
+                    }
+                    #endif
                     let inputs = ScreenshotComicUITest.testsFailedWrite
                         ? chosen.map(ScreenshotComicUITest.missingFile) : chosen
 #else

@@ -410,6 +410,9 @@ struct LibraryView: View {
             .task(id: shelfToast?.id) {
                 // As long as Android's shelf message stays.
                 guard let shown = shelfToast else { return }
+                #if DEBUG && targetEnvironment(simulator)
+                if U6ShotsSeed.holds("toast") { try? await Task.sleep(for: .seconds(5)) }
+                #endif
                 try? await Task.sleep(for: .seconds(3))
                 guard !Task.isCancelled, shelfToast?.id == shown.id else { return }
                 shelfToast = nil
@@ -786,7 +789,7 @@ struct LibraryView: View {
                                 onChooseCover: { coverOnOpen = book.id; selectedManagedBook = book },
                                 onDelete: { pendingDeletion = book },
                                 onRegenerateComic: ComicRegenerationApplier.canRegenerate(book)
-                                    ? { comicRegenerationBook = book }
+                                    ? { requestRegeneration(book) }
                                     : nil
                             )
                             .libraryShelfReveal(order: index + 4, isEnabled: isShelfRevealOpen)
@@ -1292,6 +1295,9 @@ struct LibraryView: View {
         guard !isImporting else { return }
         isImporting = true
         defer { isImporting = false }
+        #if DEBUG && targetEnvironment(simulator)
+        if U6ShotsSeed.holds("import") { try? await Task.sleep(for: .seconds(5)) }
+        #endif
         // The section "+" was pressed on, or the one on show for a file
         // handed over by another app (2.5.0).
         let shelfAtImport = shelfKind
@@ -1437,6 +1443,16 @@ struct LibraryView: View {
     }
 
     // MARK: 从原 EPUB 重新生成 (2.2.2)
+
+    private func requestRegeneration(_ book: BookRecord) {
+        #if DEBUG && targetEnvironment(simulator)
+        if let url = U6ShotsSeed.pickedComic {
+            handleRegenerationPick(.success([url]), for: book)
+            return
+        }
+        #endif
+        comicRegenerationBook = book
+    }
 
     private func handleRegenerationPick(_ result: Result<[URL], Error>, for book: BookRecord) {
         switch result {
@@ -2727,6 +2743,12 @@ private struct BookImportOptionsView: View {
         .accessibilityIdentifier("screenshot-source-photos")
 
         Button {
+            #if DEBUG && targetEnvironment(simulator)
+            if let url = U6ShotsSeed.brokenPicture {
+                onScreenshots(.files([url]))
+                return
+            }
+            #endif
             screenshotPickerMode = .pictures
         } label: {
             TransferMethodCard(

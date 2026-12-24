@@ -189,7 +189,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
         let expired = onNovels(["library.directoryMode": "YES", "library.authorizedDirectory": "<data>AAAA</data>"])
         eachAppearance {
             launch(pins: granted)
-            if openBrowser("导入电子书"), wait(button("01 雨上がりの駅.epub"), "文件列表") {
+            if openBrowser("导入电子书"), wait(button(beginning: "01 雨上"), "文件列表") {
                 shot("H11", "folder")
                 if !dark {
                     captureSubfolders()
@@ -222,7 +222,8 @@ final class U6HomeShotsUITests: U6ShotsCase {
         guard let root = makeFolder() else { return }
         let granted = onNovels(folderPins(root))
         eachAppearance {
-            launch(pins: granted)
+            guard needsShot("H12", "importing") else { return }
+            launch(pins: granted, environment: ["JERREADER_U6_HOLD": "import"])
             guard openBrowser("导入电子书"), tap(button("05 长文章.txt"), "长文章") else { return }
             let overlay = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "label BEGINSWITH %@", "正在导入书籍")).firstMatch
@@ -244,10 +245,11 @@ final class U6HomeShotsUITests: U6ShotsCase {
         let granted = onNovels(folderPins(root))
         eachAppearance {
             launch(pins: granted)
-            if openBrowser("导入电子书"), tap(button("01 雨上がりの駅.epub"), "文字 EPUB"),
+            if openBrowser("导入电子书"), tap(button(beginning: "01 雨上"), "文字 EPUB"),
                wait(text("导入成功"), "导入成功", timeout: 40) {
                 shot("H14", "import-success")
             }
+            guard needsShot("H15", "import-failure") else { return }
             launch(pins: granted)
             if openBrowser("导入电子书"), tap(button("02 坏文件.epub"), "坏文件"),
                wait(text("无法导入文档"), "导入失败", timeout: 40) {
@@ -262,27 +264,22 @@ final class U6HomeShotsUITests: U6ShotsCase {
         eachAppearance {
             launch(pins: granted)
             guard openAll("全部漫画"), openBrowser("导入漫画文件"),
-                  tap(button("01 雨上がりの駅.epub"), "文字 EPUB") else { return }
+                  tap(button(beginning: "01 雨上"), "文字 EPUB") else { return }
             if wait(text("无法按漫画导入"), "无法按漫画导入", timeout: 40) { shot("H16", "comic-refused") }
         }
     }
 
-    /// The source EPUB is chosen in the system picker, so this walk drives Files and can break with iOS.
+    /// Supply the picker result, then exercise the app's actual rebuild and confirmation.
     func testRegenerateConfirm() {
         guard let root = makeFolder() else { return }
         let granted = folderPins(root)
         eachAppearance {
-            launch(pins: granted)
-            guard stageForFiles("u6-comic.epub", fixture("comic.epub")) else {
-                miss("重新生成确认", "app container not found")
-                return
-            }
+            launch(pins: granted, environment: ["JERREADER_U6_DOCUMENT": "comic"])
             guard openAll("全部漫画"), openBrowser("导入漫画文件"), tap(button("06 夏の画帖.epub"), "漫画 EPUB"),
                   wait(text("导入成功"), "漫画导入成功", timeout: 40) else { return }
             button("好").tap()
             guard tap(button("夏の画帖的更多操作"), "⋯"),
-                  tap(button("从原 EPUB 重新生成"), "从原 EPUB 重新生成"),
-                  pickInFiles("u6-comic") else { return }
+                  tap(button("从原 EPUB 重新生成"), "从原 EPUB 重新生成") else { return }
             if wait(text("从原 EPUB 重新生成？"), "重新生成确认", timeout: 40) {
                 shot("H17", "regenerate-confirm")
                 cancel()
@@ -294,15 +291,15 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     func testEditBook() {
         eachAppearance {
-            launch()
-            if openEditor(3) {
+            launch(environment: ["JERREADER_U6_HOLD": "toast"])
+            if needsShot("H19", "edit-book"), openEditor(3) {
                 shot("H19", "edit-book")
                 scroll()
                 scroll()
                 shot("H19", "edit-book", "bottom")
                 tap(button("取消"), "取消")
             }
-            if openEditor(3) {
+            if !dark && needsShot("H19", "edit-book", "keyboard"), openEditor(3) {
                 let title = app.textFields.firstMatch
                 if wait(title, "书名输入框") {
                     title.tap()
@@ -399,7 +396,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
     func testConfirmAndEdit() {
         guard let photos = makePhotos(broken: false) else { return }
         eachAppearance {
-            guard openReview(photos), tap(element("photoScan.continue"), "继续") else { return }
+            guard openReview(photos, ["--jerreader-u6-hold-writing"]), tap(element("photoScan.continue"), "继续") else { return }
             let confirm = element("screenshot-import-confirm")
             guard wait(confirm, "确认页", timeout: 90) else { return }
             Thread.sleep(forTimeInterval: 2)
@@ -430,18 +427,15 @@ final class U6HomeShotsUITests: U6ShotsCase {
         }
     }
 
-    /// The broken picture is chosen in the system picker, so this walk drives Files and can break with iOS.
+    /// The file picker returns a synthetic corrupt PNG. The real importer must reject it.
     func testReadFailure() {
+        guard let root = makeFolder() else { return }
         eachAppearance {
-            launch(pins: ["library.directoryMode": "NO"])
-            guard stageForFiles("u6-broken.png", Data("not a picture".utf8)) else {
-                miss("读取失败", "app container not found")
-                return
-            }
+            launch(pins: ["library.directoryMode": "NO", "jerreader.u6FixtureFolder": root.path],
+                   environment: ["JERREADER_U6_DOCUMENT": "broken"])
             guard openAll("全部漫画"), tap(button("导入漫画文件"), "+"),
                   tap(button("只选 截图或图片"), "截图或图片"),
-                  tap(element("screenshot-source-files"), "从文件选择图片"),
-                  pickInFiles("u6-broken") else { return }
+                  tap(element("screenshot-source-files"), "从文件选择图片") else { return }
             if wait(button("好"), "读取失败页", timeout: 40) { shot("S04", "read-failed") }
         }
     }
@@ -494,10 +488,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
     private func snap(_ id: String, _ name: String, _ state: String = "default") {
         if dark && state != "default" { return }
         guard needsShot(id, name, state) else { return }
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = "\(id)-\(name)__\(state)\(dark ? "-dark" : "")__ios"
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        attachFrame(id, name, state)
     }
 
     private static func shared(_ name: String) -> URL {
@@ -546,6 +537,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
             let manager = FileManager.default
             try manager.createDirectory(at: root.appendingPathComponent("8 子文件夹"), withIntermediateDirectories: true)
             try manager.createDirectory(at: root.appendingPathComponent("9 空文件夹"), withIntermediateDirectories: true)
+            try Data("not a picture".utf8).write(to: base.appendingPathComponent("u6-broken.png"))
             for (name, data) in files { try data.write(to: root.appendingPathComponent(name)) }
         } catch {
             XCTFail("folder fixture: \(error)")
@@ -558,56 +550,6 @@ final class U6HomeShotsUITests: U6ShotsCase {
     /// The remembered folder, as the app keeps it after the system picker.
     private func folderPins(_ root: URL) -> [String: String] {
         ["library.directoryMode": "YES", "jerreader.u6FixtureFolder": root.path]
-    }
-
-    // MARK: Files
-
-    /// Puts the file in the app's own Documents/u6-files, which Files lists under 我的 iPhone. Simulator only.
-    private func stageForFiles(_ name: String, _ data: Data) -> Bool {
-        let manager = FileManager.default
-        let containers = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
-        for container in (try? manager.contentsOfDirectory(at: containers, includingPropertiesForKeys: nil)) ?? [] {
-            let info = container.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
-            let properties = NSDictionary(contentsOf: info) as? [String: Any]
-            guard properties?["MCMMetadataIdentifier"] as? String == "com.raydon.Jerreader" else { continue }
-            let folder = container.appendingPathComponent("Documents/u6-files")
-            do {
-                try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-                try data.write(to: folder.appendingPathComponent(name))
-            } catch {
-                return false
-            }
-            addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
-            return true
-        }
-        return false
-    }
-
-    private func file(_ prefix: String) -> XCUIElement {
-        app.cells.matching(NSPredicate(format: "label BEGINSWITH %@ OR identifier BEGINSWITH %@", prefix, prefix))
-            .firstMatch
-    }
-
-    /// Walks the system's document picker to Documents/u6-files and takes the file whose name starts so.
-    private func pickInFiles(_ name: String) -> Bool {
-        let target = file(name)
-        if !target.waitForExistence(timeout: 8) {
-            let browse = button("浏览")
-            if browse.waitForExistence(timeout: 4) {
-                browse.tap()
-                browse.tap()
-            }
-            for step in ["我的 iPhone", "Jerreader", "u6-files"] {
-                if target.exists { break }
-                let next = file(step)
-                if next.waitForExistence(timeout: 4) { next.tap() }
-            }
-        }
-        guard wait(target, "文件选择器里的 " + name) else { return false }
-        target.tap()
-        let open = button("打开")
-        if open.waitForExistence(timeout: 3) && open.isEnabled { open.tap() }
-        return true
     }
 
     // MARK: Photos

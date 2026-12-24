@@ -226,6 +226,10 @@ class U6ShotsCase: XCTestCase {
         let bead = element("home-bead")
         if bead.exists && bead.isHittable { bead.tap() }
         Thread.sleep(forTimeInterval: 0.7)
+        attachFrame(id, name, state)
+    }
+
+    func attachFrame(_ id: String, _ name: String, _ state: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = "\(id)-\(name)__\(state)\(dark ? "-dark" : "")__ios"
         attachment.lifetime = .keepAlways
