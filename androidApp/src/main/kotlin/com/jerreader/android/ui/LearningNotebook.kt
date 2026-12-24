@@ -6,6 +6,15 @@ import android.content.Context
 import android.content.Intent
 import com.jerreader.android.data.PersonalCardNote
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import com.jerreader.shared.ui.StoreShelf
+import com.jerreader.shared.ui.StorePanelKind
+import com.jerreader.shared.ui.storePanel
+import com.jerreader.shared.ui.LocalJerreaderReduceMotion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -271,6 +280,9 @@ fun LearningNotebookScreen(
                         bookOf = bookOf,
                         selectedBookId = bookId,
                         onSelectBook = { bookId = it },
+                        counts = if (segment == NotebookSegment.WORDS && (menu == NotebookWordMenuFilter.NONE ||
+                            menu == NotebookWordMenuFilter.SOUND_EFFECT)) NotebookWordFilter.statusCounts(data.words, bookId) else null,
+                        selectedStatus = status, onStatus = { status = it },
                         canPractice = canPracticeBook,
                         onPractice = { entry -> onStartReview(entry.bookId, entry.title) },
                         onContinue = { entry -> openSource(entry.bookId, null, null, null) }
@@ -290,7 +302,6 @@ fun LearningNotebookScreen(
                         menu = menu,
                         onMenu = { menu = it },
                         status = status,
-                        onStatus = { status = it },
                         shelfSection = shelfSection,
                         canExport = canExport,
                         onExport = onExport,
@@ -360,7 +371,6 @@ private fun NotebookWordsList(
     menu: NotebookWordMenuFilter,
     onMenu: (NotebookWordMenuFilter) -> Unit,
     status: VocabularyStatus?,
-    onStatus: (VocabularyStatus?) -> Unit,
     shelfSection: LazyListScope.() -> Unit,
     canExport: Boolean,
     onExport: (NotebookExportFormat) -> Unit,
@@ -377,7 +387,6 @@ private fun NotebookWordsList(
     val palette = jerreaderPalette
     var askKnowAll by remember { mutableStateOf(false) }
     val rows = remember(data, query) { NotebookWordFilter.apply(data.words, query) }
-    val counts = remember(data, query.bookId) { NotebookWordFilter.statusCounts(data.words, query.bookId) }
     val days = remember(rows, menu, nowMillis) {
         if (menu == NotebookWordMenuFilter.RECENT) notebookHistoryDays(rows, nowMillis) else emptyList()
     }
@@ -409,7 +418,7 @@ private fun NotebookWordsList(
             shelfSection()
             item(key = "controls", contentType = "controls") {
                 var filterOpen by remember { mutableStateOf(false) }
-                NotebookControlsRow {
+                NotebookControlsRow(listOf(selectedBookId, status, menu, level, wordSource)) {
                     JerreaderSearchField(
                         value = search,
                         onValueChange = onSearch,
@@ -451,11 +460,6 @@ private fun NotebookWordsList(
                         }
                     }
                     NotebookExportButton(enabled = canExport, onExport = onExport)
-                }
-            }
-            if (menu == NotebookWordMenuFilter.NONE || menu == NotebookWordMenuFilter.SOUND_EFFECT) {
-                item(key = "status-bar", contentType = "status-bar") {
-                    NotebookStatusBar(counts = counts, selected = status, onSelect = onStatus)
                 }
             }
             if (rows.isEmpty()) {
@@ -547,37 +551,39 @@ private fun NotebookStatusBar(
 ) {
     val palette = jerreaderPalette
     val shape = RoundedCornerShape(JerreaderRadius.control)
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        learningStatusBarOrder.forEach { item ->
-            val isSelected = selected == item
-            val number = counts[item] ?: 0
-            val tint = item.tint()
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 52.dp)
-                    .clip(shape)
-                    .background(if (isSelected) tint.copy(alpha = tint.alpha * 0.16f) else palette.mutedSurface, shape)
-                    .then(if (isSelected) Modifier.border(1.5.dp, tint, shape) else Modifier)
-                    .clickable(role = Role.Button) { onSelect(if (isSelected) null else item) }
-                    .semantics { contentDescription = "${item.title} $number"; this.selected = isSelected }
-                    .testTag("notebook-status-${item.storageId}"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "$number",
-                    style = JerreaderLearningType.title3.copy(fontWeight = FontWeight.Bold).jerreaderTabularDigits(),
-                    color = tint
-                )
-                Text(
-                    text = item.title,
-                    style = JerreaderLearningType.caption,
-                    color = jerreaderPalette.store.text
-                )
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        learningStatusBarOrder.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                pair.forEach { item ->
+                    val isSelected = selected == item
+                    val number = counts[item] ?: 0
+                    val tint = item.tint()
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 56.dp)
+                            .clip(shape)
+                            .background(if (isSelected) tint.copy(alpha = tint.alpha * 0.16f) else palette.mutedSurface, shape)
+                            .then(if (isSelected) Modifier.border(1.5.dp, tint, shape) else Modifier)
+                            .clickable(role = Role.Button) { onSelect(if (isSelected) null else item) }
+                            .semantics { contentDescription = "${item.title} $number"; this.selected = isSelected }
+                            .testTag("notebook-status-${item.storageId}"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = "$number",
+                            style = JerreaderLearningType.title3.copy(fontWeight = FontWeight.Bold).jerreaderTabularDigits(),
+                            color = tint
+                        )
+                        Text(
+                            text = item.title,
+                            style = JerreaderLearningType.caption,
+                            color = jerreaderPalette.store.text
+                        )
+                        Box(Modifier.padding(top = 2.dp).size(20.dp, 3.dp).background(tint.copy(alpha = .72f), androidx.compose.foundation.shape.CircleShape))
+                    }
+                }
             }
         }
     }
@@ -696,7 +702,7 @@ private fun NotebookSentencesList(
             shelfSection()
             item(key = "controls", contentType = "controls") {
                 var sourceOpen by remember { mutableStateOf(false) }
-                NotebookControlsRow {
+                NotebookControlsRow(listOf(bookId, source)) {
                     JerreaderSearchField(
                         value = search,
                         onValueChange = onSearch,
@@ -859,44 +865,58 @@ private fun LazyListScope.notebookShelfItems(
     bookOf: Map<String, com.jerreader.shared.library.LibraryBook>,
     selectedBookId: String?,
     onSelectBook: (String?) -> Unit,
+    counts: Map<VocabularyStatus, Int>?, selectedStatus: VocabularyStatus?, onStatus: (VocabularyStatus?) -> Unit,
     canPractice: Boolean,
     onPractice: (NotebookShelfEntry) -> Unit,
     onContinue: (NotebookShelfEntry) -> Unit
 ) {
-    if (shelf.isNotEmpty()) {
+    if (shelf.isNotEmpty() || counts != null) {
         item(key = "shelf", contentType = "shelf") {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                item(key = "all") {
-                    NotebookShelfChip(
-                        graph = graph,
-                        title = "全部",
-                        count = null,
-                        coverFileName = null,
-                        showsCover = false,
-                        selected = selectedBookId == null,
-                        tag = "notebook-shelf-all",
-                        description = "全部书籍",
-                        onClick = { onSelectBook(null) }
-                    )
+            val books: @Composable (Modifier) -> Unit = { modifier ->
+                LazyRow(
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = modifier
+                ) {
+                    item(key = "all") {
+                        NotebookShelfChip(
+                            graph = graph,
+                            title = "全部",
+                            count = null,
+                            coverFileName = null,
+                            showsCover = false,
+                            selected = selectedBookId == null,
+                            tag = "notebook-shelf-all",
+                            description = "全部书籍",
+                            onClick = { onSelectBook(null) }
+                        )
+                    }
+                    items(shelf, key = { it.bookId }) { entry ->
+                        NotebookShelfChip(
+                            graph = graph,
+                            title = entry.title,
+                            count = entry.count,
+                            coverFileName = coverOf[entry.bookId],
+                            showsCover = true,
+                            book = bookOf[entry.bookId],
+                            selected = selectedBookId == entry.bookId,
+                            tag = "notebook-shelf-${entry.bookId}",
+                            description = "${entry.title}，${entry.count} 条",
+                            onClick = { onSelectBook(entry.bookId) }
+                        )
+                    }
                 }
-                items(shelf, key = { it.bookId }) { entry ->
-                    NotebookShelfChip(
-                        graph = graph,
-                        title = entry.title,
-                        count = entry.count,
-                        coverFileName = coverOf[entry.bookId],
-                        showsCover = true,
-                        book = bookOf[entry.bookId],
-                        selected = selectedBookId == entry.bookId,
-                        tag = "notebook-shelf-${entry.bookId}",
-                        description = "${entry.title}，${entry.count} 条",
-                        onClick = { onSelectBook(entry.bookId) }
-                    )
+            }
+            Column(Modifier.padding(horizontal = 20.dp).fillMaxWidth().storePanel(StorePanelKind.HERO)) {
+                if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.25f) {
+                    books(Modifier.fillMaxWidth().padding(horizontal = 10.dp))
+                    if (counts != null) NotebookStatusBar(counts, selectedStatus, onStatus)
+                } else Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    books(Modifier.weight(1f))
+                    if (counts != null) Box(Modifier.weight(1f)) { NotebookStatusBar(counts, selectedStatus, onStatus) }
                 }
+                StoreShelf()
             }
         }
     }
@@ -1014,9 +1034,21 @@ private fun NotebookShelfChip(
 // region 共同的部分
 
 @Composable
-private fun NotebookControlsRow(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+private fun NotebookControlsRow(filter: Any? = null, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    val offset = remember { Animatable(0f) }
+    val reduced = LocalJerreaderReduceMotion.current
+    var previous by remember { mutableStateOf(filter) }
+    LaunchedEffect(filter, reduced) {
+        if (reduced) offset.snapTo(0f)
+        else if (previous != filter) {
+            previous = filter
+            offset.animateTo(-76f, tween(170, easing = CubicBezierEasing(.5f, 0f, .9f, .5f)))
+            offset.animateTo(0f, tween(380))
+        }
+    }
     Row(
-        Modifier.fillMaxWidth().padding(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp).clipToBounds()
+            .graphicsLayer { translationY = offset.value * density }.background(jerreaderPalette.store.homePaper).padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content

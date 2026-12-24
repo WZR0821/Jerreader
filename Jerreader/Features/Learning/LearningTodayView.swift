@@ -1002,7 +1002,7 @@ private struct TodayDividers: View {
     let summary: LearningTodaySummary
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var inPlace = false
-    private var look = StoreAppearance()
+    var look = StoreAppearance()
 
     var body: some View {
         let p = look.palette

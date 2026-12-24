@@ -21,6 +21,13 @@ struct VocabularyView: View {
     @Query(sort: \BookRecord.title) private var books: [BookRecord]
 
     @State private var data = NotebookData()
+    @State private var paperOffset: CGFloat = 0
+    @State private var previousFilter: String?
+    @Environment(\.dynamicTypeSize) private var sizeCategory
+    private var filterKey: String {
+        [bookID?.uuidString ?? "", status?.rawValue ?? "", menuFilter.title, wordLevel ?? "",
+         String(describing: wordSource), String(describing: sentenceSource)].joined(separator: "|")
+    }
     @State private var segment: Segment = .words
     @State private var bookID: UUID?
     @State private var status: VocabularyStatus?
@@ -94,6 +101,14 @@ struct VocabularyView: View {
         .task(id: data.words.map(\.lookupKey)) { await loadLevelFacts() }
         .onReceive(NotificationCenter.default.publisher(for: .learningDataChanged)) { _ in reload() }
         .onChange(of: bookID) { _, _ in refreshPractice() }
+        .task(id: filterKey) {
+            defer { previousFilter = filterKey }
+            guard previousFilter != nil, !reduceMotion else { paperOffset = 0; return }
+            withAnimation(.timingCurve(0.5, 0, 0.9, 0.5, duration: 0.17)) { paperOffset = -76 }
+            try? await Task.sleep(for: .milliseconds(170))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.38)) { paperOffset = 0 }
+        }
         .onChange(of: segment) { _, _ in searchText = "" }
         .alert(item: $alert) { item in
             Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("好")))
@@ -179,27 +194,36 @@ struct VocabularyView: View {
     /// 全部 and a cover for each book with words or sentences, by recent activity.
     @ViewBuilder
     private var shelfStrip: some View {
-        if !data.shelf.isEmpty {
+        let drawers = segment == .words && (menuFilter == .none || menuFilter == .soundEffect)
+        if !data.shelf.isEmpty || drawers {
             controlRow {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 10) {
-                        Button { bookID = nil } label: { shelfChip(title: "全部", count: nil, book: nil, selected: bookID == nil) }
-                            .accessibilityIdentifier("shelf-all")
-                            .accessibilityLabel("全部书籍")
-                        ForEach(data.shelf) { entry in
-                            Button { bookID = entry.bookID } label: {
-                                shelfChip(
-                                    title: entry.title, count: entry.count,
-                                    book: books.first { $0.id == entry.bookID }, selected: bookID == entry.bookID
-                                )
+                let layout = sizeCategory >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+                VStack(spacing: 0) {
+                    layout {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .top, spacing: 10) {
+                                Button { bookID = nil } label: { shelfChip(title: "全部", count: nil, book: nil, selected: bookID == nil) }
+                                    .accessibilityIdentifier("shelf-all")
+                                    .accessibilityLabel("全部书籍")
+                                ForEach(data.shelf) { entry in
+                                    Button { bookID = entry.bookID } label: {
+                                        shelfChip(
+                                            title: entry.title, count: entry.count,
+                                            book: books.first { $0.id == entry.bookID }, selected: bookID == entry.bookID
+                                        )
+                                    }
+                                    .accessibilityIdentifier("shelf-\(entry.title)")
+                                    .accessibilityLabel("\(entry.title)，\(entry.count) 条")
+                                }
                             }
-                            .accessibilityIdentifier("shelf-\(entry.title)")
-                            .accessibilityLabel("\(entry.title)，\(entry.count) 条")
+                            .padding(.vertical, 2)
                         }
-                    }
-                    .padding(.vertical, 2)
-                }
-                .buttonStyle(.plain)
+                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity)
+                        if drawers { statusBar(NotebookWordFilter.statusCounts(data.words, bookID: bookID)) }
+                    }.padding(.horizontal, 10).padding(.top, 10)
+                    StoreShelf().accessibilityHidden(true)
+                }.background(StorePanel(kind: .hero))
             }
         }
     }
@@ -277,7 +301,6 @@ struct VocabularyView: View {
 
     private var wordsList: some View {
         let items = NotebookWordFilter.apply(leveledWords, wordQuery)
-        let counts = NotebookWordFilter.statusCounts(data.words, bookID: bookID)
         return List {
             shelfStrip
             bookHeader
@@ -315,9 +338,9 @@ struct VocabularyView: View {
                     .accessibilityIdentifier("notebook-filter-menu")
                     exportMenu
                 }
-            }
-            if menuFilter == .none || menuFilter == .soundEffect {
-                controlRow { statusBar(counts) }
+                .padding(8).background(JerreaderTheme.paper)
+                .overlay(alignment: .top) { Rectangle().fill(JerreaderTheme.line).frame(height: 1) }
+                .offset(y: paperOffset).clipped()
             }
             if items.isEmpty {
                 controlRow { wordsEmpty }
@@ -350,7 +373,7 @@ struct VocabularyView: View {
     }
 
     private func statusBar(_ counts: [VocabularyStatus: Int]) -> some View {
-        HStack(spacing: 6) {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 5), GridItem(.flexible())], spacing: 5) {
             ForEach(VocabularyStatus.barOrder, id: \.self) { item in
                 let selected = status == item
                 let number = counts[item] ?? 0
@@ -362,11 +385,10 @@ struct VocabularyView: View {
                             .font(.system(.title3, design: .rounded, weight: .bold))
                             .monospacedDigit()
                             .foregroundStyle(item.tint)
-                        Text(item.title)
-                            .font(.caption)
-                            .foregroundStyle(JerreaderTheme.text)
+                        Text(item.title).font(.caption).foregroundStyle(JerreaderTheme.text)
+                        Capsule().fill(item.tint.opacity(0.72)).frame(width: 20, height: 3).padding(.bottom, 4)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .frame(maxWidth: .infinity, minHeight: 56)
                     .background(
                         selected ? item.tint.opacity(0.16) : JerreaderTheme.mutedSurface,
                         in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous)
@@ -382,6 +404,7 @@ struct VocabularyView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(item.title) \(number)")
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                .shadow(color: .black.opacity(selected ? 0.18 : 0.08), radius: 2, y: selected ? 3 : 1)
                 .accessibilityIdentifier("status-\(item.rawValue)")
             }
         }
@@ -516,6 +539,9 @@ struct VocabularyView: View {
                     .accessibilityIdentifier("notebook-source-menu")
                     exportMenu
                 }
+                .padding(8).background(JerreaderTheme.paper)
+                .overlay(alignment: .top) { Rectangle().fill(JerreaderTheme.line).frame(height: 1) }
+                .offset(y: paperOffset).clipped()
             }
             if items.isEmpty {
                 controlRow {
