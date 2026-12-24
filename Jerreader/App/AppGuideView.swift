@@ -108,7 +108,7 @@ struct AppGuideView: View {
             )
             GuideItem(
                 title: "精确框选",
-                detail: "长按正文会先选中一个词并直接打开译文窗；拖动手柄调整范围，窗口跟着更新，翻译的是你最后框选的文字。",
+                detail: "长按正文会先智能补全单词或句子，并直接打开译文窗；拖动手柄调整范围，窗口跟着更新，翻译的是你最后框选的文字。",
                 systemImage: "selection.pin.in.out", tint: SettingsTint.reading
             )
             GuideItem(
