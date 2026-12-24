@@ -1,10 +1,12 @@
 package com.jerreader.android.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -20,10 +22,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jerreader.android.data.AIUsageDayView
 import com.jerreader.android.data.AIUsageEventView
 import com.jerreader.android.usage.AIUsagePeriods
@@ -35,8 +41,10 @@ import com.jerreader.android.usage.AIUsageTotals
 import com.jerreader.android.usage.DeepSeekBalanceResult
 import com.jerreader.shared.translation.AIFeature
 import com.jerreader.shared.translation.AIUsageNumberFormat
-import com.jerreader.shared.ui.JerreaderPillOption
-import com.jerreader.shared.ui.JerreaderPillPicker
+import com.jerreader.shared.translation.DeepSeekBalanceRules
+import com.jerreader.shared.ui.JerreaderGlyph
+import com.jerreader.shared.ui.JerreaderIcon
+import com.jerreader.shared.ui.JerreaderSegmentedPicker
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -124,18 +132,35 @@ internal fun AIProviderUsageSection(entryID: String, baseURL: String, apiKey: St
     val rows = AIUsageSummary.forProvider(ledger.map { it.row }, entryID)
     val extras = ledger.associate { it.row to it.counts }
     val balance = rememberBalanceLine(entryID, baseURL, apiKey)
+    // iOS keeps the row for a provider that has a balance, even before its key is in.
+    val hasBalance = AIUsageRecording.balance != null && DeepSeekBalanceRules.url(baseURL) != null
     val scope = rememberCoroutineScope()
     AISection(title = "用量与余额", footer = "只记在本机，不进备份。") {
-        if (balance != null) {
+        if (hasBalance) {
             row {
+                // One row, as iOS: 余额, what it is, and a button that asks again.
                 AIRow(modifier = Modifier.testTag("provider-balance-row")) {
-                    Text(balance, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                }
-            }
-            row {
-                AIActionRow("刷新余额", modifier = Modifier.testTag("refreshBalanceButton")) {
-                    val service = AIUsageRecording.balance
-                    scope.launch { service?.refresh(entryID, baseURL, apiKey) }
+                    Text("余额", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        balance?.removePrefix("余额 ") ?: "填写 API Key 后显示",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (balance?.startsWith("余额查询失败") == true) aiWarning()
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.End
+                    )
+                    JerreaderGlyph(
+                        JerreaderIcon.ARROW_CLOCKWISE,
+                        MaterialTheme.colorScheme.primary,
+                        Modifier
+                            .clickable(enabled = balance != null, role = Role.Button) {
+                                val service = AIUsageRecording.balance
+                                scope.launch { service?.refresh(entryID, baseURL, apiKey) }
+                            }
+                            .size(18.dp)
+                            .semantics { contentDescription = "刷新余额" }
+                            .testTag("refreshBalanceButton")
+                    )
                 }
             }
         }
@@ -183,27 +208,35 @@ private val EVENT_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d�
 
 /** The 用量 page: a time range, totals by provider and model and by feature, the latest requests, and 清空用量记录. */
 @Composable
-internal fun AIUsagePage(backTitle: String, onBack: () -> Unit, bottomBar: @Composable () -> Unit) {
+internal fun AIUsagePage(
+    backTitle: String,
+    onBack: () -> Unit,
+    bottomBar: @Composable () -> Unit,
+    /** Only this provider's requests, when opened from its own page (iOS `providerID`). */
+    providerID: String? = null
+) {
     val repository = AIUsageRecording.repository
     var rangeName by rememberSaveable { mutableStateOf(AIUsageRange.TODAY.name) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     val range = AIUsageRange.entries.firstOrNull { it.name == rangeName } ?: AIUsageRange.TODAY
     val today = remember(repository) { repository?.today() ?: java.time.LocalDate.now() }
     val fromDay = range.fromDay(today)
-    val ledger = usageRows(repository, fromDay)
+    val ledger = usageRows(repository, fromDay).filter { providerID == null || it.row.providerId == providerID }
     val rows = ledger.map { it.row }
     val extras = ledger.associate { it.row to it.counts }
     val fromMillis = repository?.startOfDayMillis(fromDay) ?: 0L
     val eventFlow = remember(repository, fromMillis) {
         repository?.accountedEvents(fromMillis) ?: MutableStateFlow<List<AIUsageEventView>>(emptyList())
     }
-    val events by eventFlow.collectAsState(initial = emptyList())
+    val allEvents by eventFlow.collectAsState(initial = emptyList())
+    val events = allEvents.filter { providerID == null || it.row.providerId == providerID }
     val total = AIUsageSummary.total(rows, extras)
     val scope = rememberCoroutineScope()
     AIPageFrame(title = "用量", backTitle = backTitle, onBack = onBack, bottomBar = bottomBar) { padding ->
         AIListContent(Modifier.padding(padding).consumeWindowInsets(padding)) {
-            JerreaderPillPicker(
-                options = AIUsageRange.entries.map { JerreaderPillOption(it.name, it.title) },
+            // iOS: the system segmented control.
+            JerreaderSegmentedPicker(
+                options = AIUsageRange.entries.map { it.name to it.title },
                 selected = range.name,
                 onSelect = { rangeName = it },
                 modifier = Modifier.semantics { contentDescription = "时间范围" }.testTag("usageRange")
@@ -217,9 +250,11 @@ internal fun AIUsagePage(backTitle: String, onBack: () -> Unit, bottomBar: @Comp
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 "${AIUsageNumberFormat.tokens(total.totalTokens)} tokens",
-                                style = MaterialTheme.typography.bodyLarge
+                                // iOS `.title3.weight(.semibold)`.
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 25.sp),
+                                fontWeight = FontWeight.SemiBold
                             )
-                            UsageLineText(total.line)
+                            if (total.requests > 0) UsageLineText(total.line)
                         }
                     }
                 }
@@ -277,8 +312,9 @@ internal fun AIUsagePage(backTitle: String, onBack: () -> Unit, bottomBar: @Comp
                                     )
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    if (event.estimated) AITagLabel("估")
-                                    if (!event.success) AITagLabel("失败", tint = aiRed())
+                                    if (event.estimated) Text("估", style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (!event.success) Text("失败", style = MaterialTheme.typography.labelMedium, color = aiWarning())
                                 }
                             }
                         }

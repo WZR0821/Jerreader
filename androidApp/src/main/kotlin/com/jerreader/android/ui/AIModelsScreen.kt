@@ -122,6 +122,13 @@ internal fun AIModelsScreen(
                 openUsage = { push(USAGE_PAGE) }
             )
             page == USAGE_PAGE -> AIUsagePage(backTitle = "AI 大模型", onBack = pop, bottomBar = bottomBar)
+            page.startsWith("$USAGE_PAGE:") -> {
+                val entryID = page.removePrefix("$USAGE_PAGE:")
+                AIUsagePage(
+                    backTitle = providers.displayName(entryID), onBack = pop, bottomBar = bottomBar,
+                    providerID = entryID
+                )
+            }
             page.startsWith("provider:") -> {
                 val entryID = page.removePrefix("provider:")
                 if (entryID == AndroidTranslationSettingsStore.CHATGPT_PLAN_ID) {
@@ -132,7 +139,7 @@ internal fun AIModelsScreen(
                         onBack = pop,
                         bottomBar = bottomBar,
                         openModel = { model -> push("model:$entryID$FIELD_SEPARATOR$model") },
-                        openUsage = { push(USAGE_PAGE) }
+                        openUsage = { push("$USAGE_PAGE:$entryID") }
                     )
                 } else {
                     ProviderDetailPage(
@@ -144,7 +151,7 @@ internal fun AIModelsScreen(
                         onBack = pop,
                         bottomBar = bottomBar,
                         openModel = { model -> push("model:$entryID$FIELD_SEPARATOR$model") },
-                        openUsage = { push(USAGE_PAGE) }
+                        openUsage = { push("$USAGE_PAGE:$entryID") }
                     )
                 }
             }
