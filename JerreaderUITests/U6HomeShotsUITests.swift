@@ -131,12 +131,8 @@ final class U6HomeShotsUITests: U6ShotsCase {
         let seed = emptySeed()
         eachAppearance {
             launch(environment: ["JERREADER_U6_SEED": seed])
-            guard wait(element("library-empty-import"), "空书架") else { return }
+            guard wait(button("导入书籍"), "空书架") else { return }
             shot("H09", "empty-library")
-            if tap(button(beginning: "漫画"), "漫画 分段") {
-                Thread.sleep(forTimeInterval: 0.8)
-                shot("H09", "empty-library", "comics")
-            }
             if tap(element("library-restore-backup"), "从备份恢复") {
                 // The panel asks the system for a folder by itself; that picker is not one of our pages.
                 let close = button("取消")
@@ -151,8 +147,12 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     func testImportSheet() {
         eachAppearance {
+            // The sheet's 小说｜漫画 switch is the remembered section itself, so it is not held by a pin here.
             launch(pins: ["library.directoryMode": "NO"])
-            guard tap(button("导入电子书"), "+"), wait(button("只选 支持的全部格式"), "导入面板") else { return }
+            let comicsLeft = !button("导入电子书").waitForExistence(timeout: 5)
+            guard tap(button(comicsLeft ? "导入漫画文件" : "导入电子书"), "+"),
+                  !comicsLeft || tap(segment("小说"), "小说 分段"),
+                  wait(button("只选 支持的全部格式"), "导入面板") else { return }
             shot("H10", "import")
             if tap(segment("漫画"), "漫画 分段") {
                 shot("H10", "import", "comics")
@@ -172,7 +172,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     func testImportWrongFile() {
         eachAppearance {
-            launch(["--jerreader-import-wrong-pick-ui-test"], pins: ["library.directoryMode": "NO"])
+            launch(["--jerreader-import-wrong-pick-ui-test"], pins: novels)
             guard tap(button("导入电子书"), "+"), tap(button("只选 PDF 文件"), "只选 PDF") else { return }
             if wait(element("import-pick-problem"), "选错格式的提示") { shot("H10b", "import-wrong-file") }
         }
@@ -180,8 +180,8 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     func testFolderBrowser() {
         guard let root = makeFolder() else { return }
-        let granted = folderPins(root)
-        let expired = ["library.directoryMode": "YES", "library.authorizedDirectory": "<data>AAAA</data>"]
+        let granted = onNovels(folderPins(root))
+        let expired = onNovels(["library.directoryMode": "YES", "library.authorizedDirectory": "<data>AAAA</data>"])
         eachAppearance {
             launch(pins: granted)
             if openBrowser("导入电子书"), wait(button("01 雨上がりの駅.epub"), "文件列表") {
@@ -208,7 +208,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     func testImporting() {
         guard let root = makeFolder() else { return }
-        let granted = folderPins(root)
+        let granted = onNovels(folderPins(root))
         eachAppearance {
             launch(pins: granted)
             guard openBrowser("导入电子书"), tap(button("05 长文章.txt"), "长文章") else { return }
@@ -221,7 +221,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     func testBatchImport() {
         eachAppearance {
-            launch(["--jerreader-import-batch-ui-test"], pins: ["library.directoryMode": "NO"])
+            launch(["--jerreader-import-batch-ui-test"], pins: novels)
             guard tap(button("导入电子书"), "+"), tap(button(beginning: "选择文档"), "选择文档") else { return }
             if wait(text("导入完成"), "多本导入结果", timeout: 60) { shot("H13", "batch-result") }
         }
@@ -229,7 +229,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     func testImportResults() {
         guard let root = makeFolder() else { return }
-        let granted = folderPins(root)
+        let granted = onNovels(folderPins(root))
         eachAppearance {
             launch(pins: granted)
             if openBrowser("导入电子书"), tap(button("01 雨上がりの駅.epub"), "文字 EPUB"),
@@ -397,7 +397,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
                 shot("S06", "page-editor")
                 scroll(distance: 0.3)
                 shot("S06", "page-editor", "bottom")
-                tap(button("取消"), "取消")
+                tapFront("取消")
             }
             scroll()
             shot("S03", "confirm-pages", "bottom")
@@ -436,8 +436,23 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     // MARK: Helpers
 
+    /// For the walks that start at the home "+" and never leave 小说: the section and the system picker, held.
+    private var novels: [String: String] { ["library.shelfKind": "books", "library.directoryMode": "NO"] }
+
+    /// The section held at 小说 on top of other pins. Not for a walk that opens 漫画.
+    private func onNovels(_ pins: [String: String]) -> [String: String] {
+        pins.merging(["library.shelfKind": "books"]) { _, new in new }
+    }
+
     private func spine(_ number: Int) -> XCUIElement {
         element(String(format: "home-book-00000000-0000-4000-8000-%012d", number))
+    }
+
+    /// The topmost of several buttons with one label: a sheet leaves the ones underneath in the tree.
+    private func tapFront(_ label: String) {
+        let found = app.buttons.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
+        if let front = found.last(where: { $0.isHittable }) { front.tap() }
+        else { miss(label, "not reachable") }
     }
 
     private func segment(_ label: String) -> XCUIElement {
