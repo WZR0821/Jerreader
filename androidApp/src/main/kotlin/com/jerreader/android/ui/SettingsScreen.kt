@@ -1385,7 +1385,7 @@ internal fun learningProactivityTitle(value: LearningProactivity): String = when
 /** iOS `quickSentenceInteractionDescription`. */
 private fun quickTranslationDescription(preferences: TranslationPreferences): String {
     val target = if (preferences.quickTranslationUnit == QuickTranslationUnit.SENTENCE) "句子" else "段落"
-    return "轻点正文翻译当前$target。长按可智能补全，拖动手柄后按最终框选内容翻译。"
+    return "轻点正文翻译当前$target，长按并拖动手柄调整范围。"
 }
 
 @Composable
