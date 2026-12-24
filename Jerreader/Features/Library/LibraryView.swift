@@ -992,6 +992,7 @@ struct LibraryView: View {
             }
             .frame(maxWidth: 280)
             .jerreaderPaperCard(padding: 24, hasShadow: true)
+            .background(StorePaperBacking())
             .padding(32)
         }
         .accessibilityElement(children: .combine)

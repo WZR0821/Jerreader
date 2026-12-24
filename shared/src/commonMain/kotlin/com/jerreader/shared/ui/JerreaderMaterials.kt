@@ -132,6 +132,15 @@ fun Modifier.storePanel(
     }
 }
 
+/**
+ * 遮罩卡 (导入中、正在生成): an opaque sheet of the theme's paper under the
+ * board, so nothing behind the card reads through it. Goes before the card.
+ */
+fun Modifier.storeOpaqueBacking(): Modifier = composed {
+    val p = jerreaderPalette.store
+    Modifier.background(p.homePaper, RoundedCornerShape(p.radii.panel.dp))
+}
+
 @Composable
 fun StoreGroupLabel(text: String, modifier: Modifier = Modifier) {
     val p = jerreaderPalette.store

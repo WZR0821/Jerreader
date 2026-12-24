@@ -788,6 +788,7 @@ fun JerreaderLibraryApp(
                             .padding(32.dp)
                             .widthIn(max = 328.dp)
                             .fillMaxWidth()
+                            .storeOpaqueBacking()
                             .jerreaderPaperCard(raised = true)
                             .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,

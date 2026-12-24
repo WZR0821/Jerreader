@@ -92,6 +92,7 @@ import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderPillOption
 import com.jerreader.shared.ui.JerreaderPillPicker
 import com.jerreader.shared.ui.jerreaderPaperCard
+import com.jerreader.shared.ui.storeOpaqueBacking
 import com.jerreader.shared.ui.jerreaderCardClickable
 import com.jerreader.shared.ui.JerreaderTintedButton
 import com.jerreader.shared.ui.LocalJerreaderColors
@@ -610,7 +611,8 @@ private fun ScreenshotWritingOverlay(stage: ScreenshotComicImportViewModel.Stage
     ) {
         Column(
             // iOS: 280 for the content, the card's 24 around it, raised.
-            Modifier.padding(32.dp).widthIn(max = 328.dp).fillMaxWidth().jerreaderPaperCard(raised = true).padding(24.dp),
+            Modifier.padding(32.dp).widthIn(max = 328.dp).fillMaxWidth().storeOpaqueBacking()
+                .jerreaderPaperCard(raised = true).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {

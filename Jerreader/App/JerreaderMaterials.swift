@@ -274,6 +274,17 @@ struct StorePanel: View {
     }
 }
 
+/// 遮罩卡 (导入中、正在生成): an opaque sheet of the theme's paper under the
+/// board, so nothing behind the card reads through it.
+struct StorePaperBacking: View {
+    var appearance = StoreAppearance()
+    var body: some View {
+        RoundedRectangle(cornerRadius: appearance.palette.radii.panel, style: .continuous)
+            .fill(appearance.palette.homePaper.storeColor)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 struct StoreGroupLabel: View {
     let text: String
     var appearance = StoreAppearance()
