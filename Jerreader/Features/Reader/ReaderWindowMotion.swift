@@ -1,4 +1,7 @@
 import SwiftUI
+#if DEBUG
+import UIKit
+#endif
 
 // 3.0.0 SPEC 9.3 and A.5: a reader window grows out of the tapped character and
 // goes back into it. The window is laid out at its final size from the start;
@@ -55,7 +58,12 @@ struct ReaderWindowAppear: ViewModifier {
         content
             .environment(\.readerWindowRowsShown, shown)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { new in
-                if frame == nil, !new.isEmpty { frame = new }
+                if frame == nil, !new.isEmpty {
+#if DEBUG
+                    ReaderOpeningTrace.mark("firstLayout")
+#endif
+                    frame = new
+                }
             }
             .scaleEffect(x: grown ? 1 : scale.width, y: grown ? 1 : scale.height)
             .offset(placed ? .zero : offset)
@@ -88,9 +96,21 @@ struct ReaderWindowAppear: ViewModifier {
         // for a while, and a spring started before that is over by the next frame.
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(16))
+#if DEBUG
+            ReaderOpeningTrace.mark("animation")
+#endif
             withAnimation(.easeOut(duration: 0.09)) { shown = true }
             withAnimation(.interpolatingSpring(stiffness: 330, damping: 29)) { placed = true }
+#if DEBUG
+            withAnimation(.interpolatingSpring(stiffness: 210, damping: 21.5).delay(0.07),
+                          completionCriteria: .logicallyComplete) {
+                grown = true
+            } completion: {
+                ReaderOpeningTrace.mark("grown")
+            }
+#else
             withAnimation(.interpolatingSpring(stiffness: 210, damping: 21.5).delay(0.07)) { grown = true }
+#endif
         }
     }
 
@@ -147,3 +167,60 @@ extension View {
         modifier(ReaderWindowRow(index: index))
     }
 }
+
+#if DEBUG
+/// Only installed for the offline opening test. Fail immediately so no tap is claimed.
+@MainActor
+final class ReaderOpeningTrace: UIGestureRecognizer {
+    private static weak var active: ReaderOpeningTrace?
+    private var displayLink: CADisplayLink?
+    private var start = 0.0
+    private var frames: [Int] = []
+    private var events: [String: Int] = [:]
+    private var report: UIView?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        state = .failed
+        guard let touch = touches.first else { return }
+        displayLink?.invalidate()
+        report?.removeFromSuperview()
+        Self.active = self
+        start = touch.timestamp
+        events = [:]
+        frames = []
+        let link = CADisplayLink(target: self, selector: #selector(sample))
+        displayLink = link
+        link.add(to: .main, forMode: .common)
+    }
+
+    private var elapsed: Int { Int(((CACurrentMediaTime() - start) * 1_000).rounded()) }
+
+    static func mark(_ name: String) {
+        guard let trace = active, trace.events[name] == nil else { return }
+        trace.events[name] = trace.elapsed
+    }
+
+    @objc private func sample() {
+        let time = elapsed
+        frames.append(time)
+        guard events["grown"] != nil || time > 8_000 else { return }
+        displayLink?.invalidate()
+        displayLink = nil
+        guard Self.active === self, let window = view?.window else { return }
+        Self.active = nil
+        // Preserve actual callback times, including missed vsyncs. Report the first
+        // interval from finger-down separately from consecutive display callbacks.
+        let data: [String: Any] = ["framesMs": frames, "eventsMs": events,
+                                   "maxGapMs": zip(frames, frames.dropFirst()).map { $0.1 - $0.0 }.max() ?? 0]
+        guard let bytes = try? JSONSerialization.data(withJSONObject: data, options: .sortedKeys) else { return }
+        let marker = UIView(frame: CGRect(x: 4, y: window.bounds.midY, width: 1, height: 1))
+        marker.isUserInteractionEnabled = false
+        marker.isAccessibilityElement = true
+        marker.accessibilityIdentifier = "reader-opening-trace"
+        marker.accessibilityLabel = "点句帧间隔"
+        marker.accessibilityValue = String(decoding: bytes, as: UTF8.self)
+        window.addSubview(marker)
+        report = marker
+    }
+}
+#endif

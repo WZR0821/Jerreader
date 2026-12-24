@@ -2121,6 +2121,9 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             paperOpacity: Double(preference.wrappedValue.percent) / 100,
             contribution: preference.wrappedValue.contribution
         )
+#if DEBUG
+        .onAppear { ReaderOpeningTrace.mark("surfaceMounted") }
+#endif
         .animation(
             reduceMotion || isDragging ? nil : JerreaderMotion.stateChange,
             value: translationPhaseIdentity

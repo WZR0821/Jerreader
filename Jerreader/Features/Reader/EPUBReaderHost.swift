@@ -202,6 +202,14 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         ])
         navigator.didMove(toParent: self)
         selectionBridge.attach(to: view)
+#if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-trace-opening") {
+            let trace = ReaderOpeningTrace(target: nil, action: nil)
+            trace.cancelsTouchesInView = false
+            trace.delaysTouchesEnded = false
+            navigator.view.addGestureRecognizer(trace)
+        }
+#endif
         installNativeSelectionFallbackGesture()
         view.clipsToBounds = true
         navigator.view.clipsToBounds = true
@@ -1157,6 +1165,9 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     }
 
     func navigator(_ navigator: VisualNavigator, didTapAt point: CGPoint) {
+#if DEBUG
+        ReaderOpeningTrace.mark("tapRecognized")
+#endif
         guard !ReaderTapArbitration.isSystemEdge(x: point.x, width: navigator.view.bounds.width) else { return }
         // A long press can be followed by a synthetic tap callback when the
         // finger is released. Never let that trailing callback enter the quick

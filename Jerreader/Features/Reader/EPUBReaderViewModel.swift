@@ -1809,6 +1809,9 @@ final class EPUBReaderViewModel {
         controlsVisible = false
         isCurrentTranslationFavorite = false
         isCurrentSelectionInVocabulary = false
+#if DEBUG
+        ReaderOpeningTrace.mark("loading")
+#endif
         translationState = .loading(request)
         if isComicBook,
            request.sourceLanguage == .japanese,
@@ -2354,6 +2357,9 @@ final class EPUBReaderViewModel {
             )
             guard isLoadingTranslation(requestID) else { return }
             cancelTranslationWatchdog(matching: requestID)
+#if DEBUG
+            ReaderOpeningTrace.mark("answer")
+#endif
             translationState = .success(
                 request: request,
                 result: result,
@@ -3873,6 +3879,9 @@ final class EPUBReaderViewModel {
         }
         let throttle = AIPartialTextThrottle { [weak self] text in
             guard let self, self.isLoadingTranslation(requestID) else { return }
+#if DEBUG
+            ReaderOpeningTrace.mark("stream")
+#endif
             self.streamingTranslation = ReaderStreamingText(requestID: requestID, text: text)
             if let timing = self.translationStopwatch, timing.requestID == requestID, !timing.firstText {
                 self.translationStopwatch?.firstText = true

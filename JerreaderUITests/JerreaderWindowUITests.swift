@@ -651,9 +651,9 @@ final class JerreaderWindowUITests: XCTestCase {
         for kind in ["text", "pdf", "comic"] {
             switch kind {
             case "text": launch(quickTranslation: true)
-            case "pdf": try launchPaperPDF()
+            case "pdf": try launchPaperPDF(pages: 6)
             default:
-                openPaperFixture(["--jerreader-sample-book-ui-test", "--jerreader-comic-ui-test", "--jerreader-comic-turn-test"])
+                openPaperFixture(["--jerreader-sample-book-ui-test", "--jerreader-comic-ui-test", "--jerreader-comic-turn-test", "--jerreader-test-rtl-ruler"])
             }
             let slider = app.sliders.matching(NSPredicate(format: "label == %@", "快速调整阅读进度")).firstMatch
             guard slider.waitForExistence(timeout: 24) else {
@@ -673,6 +673,10 @@ final class JerreaderWindowUITests: XCTestCase {
             start.press(forDuration: 0.12, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.75)
             let origin = element("reader-return-origin")
             XCTAssertTrue(origin.waitForExistence(timeout: 10), kind)
+            // Wait past the temporary thumb position before checking the real locator.
+            Thread.sleep(forTimeInterval: 1.6)
+            XCTAssertNotEqual(try XCTUnwrap(progress()), initial, kind)
+            XCTAssertTrue(origin.isHittable, kind)
             attach("u5-ruler-" + kind)
             origin.tap()
             Thread.sleep(forTimeInterval: 2)
@@ -749,8 +753,18 @@ final class JerreaderWindowUITests: XCTestCase {
 
     func testOpacityInMoreIsTheSliderOfTheReadingSettings() {
         executionTimeAllowance = 180
-        launch(quickTranslation: true, extra: ["--jerreader-paper-comparison"])
+        launch(quickTranslation: true, extra: ["--jerreader-paper-comparison", "--jerreader-trace-opening"])
         translateASentence()
+        let trace = element("reader-opening-trace")
+        if trace.waitForExistence(timeout: 10), let result = trace.value as? String {
+            let report = XCTAttachment(string: result)
+            report.name = "u5-opening-trace"
+            report.lifetime = .keepAlways
+            add(report)
+            XCTAssertTrue(result.contains("\"grown\""), "Opening did not finish: \(result)")
+        } else {
+            XCTFail("No display-link data for the tapped sentence")
+        }
         let more = app.buttons["更多翻译操作"]
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -853,18 +867,23 @@ final class JerreaderWindowUITests: XCTestCase {
         tapPaperPDF()
     }
 
-    private func launchPaperPDF(grid: Bool = false, words: Bool = false, immersive: Bool = false) throws {
+    private func launchPaperPDF(grid: Bool = false, words: Bool = false, immersive: Bool = false, pages: Int = 1) throws {
         let pdf = FileManager.default.temporaryDirectory.appendingPathComponent("opacity-\(UUID().uuidString).pdf")
         defer { try? FileManager.default.removeItem(at: pdf) }
         let page = CGRect(x: 0, y: 0, width: 595, height: 842)
         try UIGraphicsPDFRenderer(bounds: page).writePDF(to: pdf) { context in
-            context.beginPage()
-            let line = words ? "朝から静かな雨が降り続く東京の公園"
-                : (grid ? "朝から静かな雨が降り続いていました。" : "朝から静かな雨が降っていました。")
-            for y in stride(from: 24, through: 800, by: 36) {
-                (line as NSString).draw(at: CGPoint(x: 60, y: y), withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 26), .foregroundColor: UIColor.black
-                ])
+            for number in 1...pages {
+                context.beginPage()
+                let line = words ? "朝から静かな雨が降り続く東京の公園"
+                    : (grid ? "朝から静かな雨が降り続いていました。" : "朝から静かな雨が降っていました。")
+                for y in stride(from: 24, through: 800, by: 36) {
+                    (line as NSString).draw(at: CGPoint(x: 60, y: y), withAttributes: [
+                        .font: UIFont.systemFont(ofSize: 26), .foregroundColor: UIColor.black
+                    ])
+                }
+                if pages > 1 {
+                    ("Page \(number)" as NSString).draw(at: CGPoint(x: 60, y: 810), withAttributes: nil)
+                }
             }
         }
         openPaperFixture(["--jerreader-sample-book-ui-test", "-reader.edgeTapMode", "关", "--jerreader-sample-pdf-path=\(pdf.path)"], quickTranslation: !words, immersive: immersive)

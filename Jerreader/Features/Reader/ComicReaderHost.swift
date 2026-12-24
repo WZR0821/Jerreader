@@ -1439,6 +1439,11 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             language: bookLanguage ?? publication.metadata.languages.first
         )
         direction = stateStore.state(for: bookID).directionOverride ?? self.detectedDirection
+#if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-test-rtl-ruler") {
+            direction = .rightToLeft
+        }
+#endif
         textReader = Self.makePageTextReader(bookLanguage: languageTag)
         // 2.5.0: the page is white paper whatever the app's theme, so a
         // comic's selection is worked out on the light theme, in the reader's

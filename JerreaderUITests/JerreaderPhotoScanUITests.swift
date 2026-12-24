@@ -687,7 +687,18 @@ final class JerreaderPhotoScanUITests: XCTestCase {
         func control(_ node: XCUIElement) -> XCUIElement {
             let scroll = app.scrollViews["page-controls"]
             for _ in 0..<6 {
-                if node.exists && node.isHittable { return node }
+                // XCTest can hit a single visible point on a clipped slider, yet
+                // its thumb still lies beyond the sheet. Bring the track inside.
+                let viewport = scroll.frame
+                if node.exists {
+                    let rect = node.frame
+                    if node.isHittable && rect.midY >= viewport.minY + 16 &&
+                        rect.midY <= viewport.maxY - 16 { return node }
+                    if rect.midY < viewport.minY + 16 {
+                        scroll.swipeDown(velocity: .slow)
+                        continue
+                    }
+                }
                 scroll.swipeUp(velocity: .slow)
             }
             XCTAssertTrue(node.isHittable)
