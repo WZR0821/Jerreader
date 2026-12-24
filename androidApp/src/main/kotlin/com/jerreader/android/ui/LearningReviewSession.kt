@@ -68,6 +68,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jerreader.android.AppGraph
 import com.jerreader.android.data.TranslationFavoriteEntity
@@ -552,7 +553,7 @@ fun ReviewSessionScreen(
             ReviewPhase.FINISHED -> item(key = "finished", contentType = "review-card") {
                 LearningCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        JerreaderGlyph(JerreaderIcon.CHECK_CIRCLE, palette.jade, Modifier.size(36.dp).jerreaderBounce(celebration))
+                        JerreaderGlyph(JerreaderIcon.CHECK_CIRCLE_FILLED, palette.jade, Modifier.size(36.dp).jerreaderBounce(celebration))
                         Text(
                             text = reviewResultLine(completed, tally),
                             modifier = Modifier.weight(1f).testTag("review-result"),
@@ -647,7 +648,9 @@ private fun ReviewRunningCard(
             when (val subject = card.subject) {
                 is ReviewSubject.Grammar -> {
                     LearningStatusChip(card.status)
-                    Text(subject.point.canonical, style = JerreaderLearningType.title3)
+                    // iOS `.title` semibold.
+                    Text(subject.point.canonical, style = JerreaderLearningType.title2.copy(
+                        fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold))
                     subject.example?.let {
                         Text(it.sourceText)
                         it.bookTitle?.takeIf(String::isNotBlank)?.let { title -> ReviewBookCaption(title) }
