@@ -52,7 +52,12 @@ class JerreaderApplication : Application() {
     }
 }
 
-class AppGraph(application: Application, val database: JerreaderDatabase = JerreaderDatabase.build(application)) {
+class AppGraph(
+    application: Application,
+    val database: JerreaderDatabase = JerreaderDatabase.build(application),
+    /** The screenshot tests pass a folder that needs no system grant. */
+    val backupDirectory: BackupDirectoryStore = BackupDirectoryStore(application)
+) {
     val appSettings = AndroidAppSettingsStore(application)
     val repository = RoomLibraryRepository(database.bookDao(), database) { appSettings.preferences.value.growthEnabled }
     val publicationStore = ImmutablePublicationStore(application)
@@ -141,7 +146,6 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
     /** The word window's dictionary (2.10.0): offline only, never the network or the AI fallback. */
     val localLexicalLookupService = com.jerreader.android.lexical.LocalLexicalLookupService(offlineDictionary)
     val speechService = AndroidSpeechService(application)
-    val backupDirectory = BackupDirectoryStore(application)
     val backupPolicy = BackupPolicyStore(application)
     val backupService = LibraryBackupService(
         context = application,

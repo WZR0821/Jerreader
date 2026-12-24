@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * scoped bookmark: it is never written into an archive, so restoring onto
  * another device never carries someone else's folder access with it.
  */
-class BackupDirectoryStore(private val context: Context) {
+open class BackupDirectoryStore(private val context: Context) {
 
     private val storage = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     private val mutableFolder = MutableStateFlow(load())
@@ -88,7 +88,7 @@ class BackupDirectoryStore(private val context: Context) {
     }
 
     /** The folder as a writable document, or null once the grant is gone. */
-    fun directory(): DocumentFile? {
+    open fun directory(): DocumentFile? {
         val current = mutableFolder.value ?: return null
         val held = context.contentResolver.persistedUriPermissions.any {
             it.uri == current.treeUri && it.isWritePermission
