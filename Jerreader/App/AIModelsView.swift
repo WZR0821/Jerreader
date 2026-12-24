@@ -1,9 +1,14 @@
 import SwiftUI
 
 private struct AIGroupPaper: View {
-    var top = false
-    var bottom = false
+    let top: Bool
+    let bottom: Bool
     private var look = StoreAppearance()
+
+    init(top: Bool = false, bottom: Bool = false) {
+        self.top = top
+        self.bottom = bottom
+    }
 
     var body: some View {
         let radius = look.palette.radii.panel
