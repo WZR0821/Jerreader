@@ -832,7 +832,8 @@ private fun ComicPageTranslationDialog(
     // 2.10.0: a short bottom sheet as iOS's (ComicPageTranslationConfirmationSheet), not an alert:
     // headline, the message, the hint, then three full-width buttons.
     com.jerreader.shared.ui.JerreaderActionSheetDialog(onDismiss = onCancel) {
-        Column(verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.xs)) {
+        // iOS: 12 between the words, then the buttons 8 apart, 8 further down.
+        Column(verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.sm)) {
             Text(
                 "整页翻译这一页？",
                 style = MaterialTheme.typography.titleMedium,
@@ -867,33 +868,37 @@ private fun ComicPageTranslationDialog(
                     )
                 }
             }
-            Spacer(Modifier.height(JerreaderSpacing.xs))
-            com.jerreader.shared.ui.JerreaderPrimaryButton(
-                text = "只翻这一页",
-                onClick = onOnce,
-                modifier = Modifier.testTag("comic-page-translate-once")
-            )
-            com.jerreader.shared.ui.JerreaderTintedButton(
-                text = "本次阅读一直开着",
-                onClick = onKeepOn,
-                modifier = Modifier.testTag("comic-page-translate-session"),
-                height = 50.dp,
-                fullWidth = true
-            )
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 44.dp)
-                    .testTag("comic-page-translate-cancel")
-                    .clickable(role = Role.Button, onClick = onCancel),
-                contentAlignment = Alignment.Center
+            Column(
+                Modifier.padding(top = JerreaderSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.xs)
             ) {
-                Text(
-                    "取消",
-                    color = jerreaderPalette.accent,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold
+                com.jerreader.shared.ui.JerreaderPrimaryButton(
+                    text = "只翻这一页",
+                    onClick = onOnce,
+                    modifier = Modifier.testTag("comic-page-translate-once")
                 )
+                com.jerreader.shared.ui.JerreaderTintedButton(
+                    text = "本次阅读一直开着",
+                    onClick = onKeepOn,
+                    modifier = Modifier.testTag("comic-page-translate-session"),
+                    height = 50.dp,
+                    fullWidth = true
+                )
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .testTag("comic-page-translate-cancel")
+                        .clickable(role = Role.Button, onClick = onCancel),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "取消",
+                        color = jerreaderPalette.accent,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }
