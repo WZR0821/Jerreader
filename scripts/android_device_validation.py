@@ -205,7 +205,7 @@ SCREEN_CLASSES = [
     # 3.0.0 U6 pictures of the learning and translate area (today, notebook, practice, quiz, review, translate).
     *("parity.U6LearnShotsTest#" + name for name in (
         "todayPage", "todayDialogs", "emptyStates", "demoSuggestions", "recentPracticePanelAndGrowth",
-        "practiceSession", "sentencePractice", "notebookWords", "wordDetailAndNotes", "notebookSentencesAndGrammar",
+        "practiceSession", "sentencePractice", "notebookMenus", "notebookWords", "wordDetailAndNotes", "notebookSentencesAndGrammar",
         "quizSetupHistoryAndAnswerSheet", "quizWalk", "reviewWords", "reviewSentencesAndComic", "reviewPicker",
         "translateSentence", "translateWordAndNoAI", "offlineResources", "contextualLookup")),
 ]

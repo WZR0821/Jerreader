@@ -277,7 +277,7 @@ class U6LearnShotsTest : U6ShotsCase() {
         if (!tap("看演示")) return@eachAppearance
         waitFor("查看")
         shot("L08", "today", "demo", darkToo = true)
-        if (!dark && tap("清除演示") && waitFor("确认清除")) {
+        if (tap("清除演示") && waitFor("确认清除")) {
             shot("L02", "clear-demo-confirm")
             cancel()
         }
@@ -349,15 +349,13 @@ class U6LearnShotsTest : U6ShotsCase() {
             val field = nodes.findNode { it.isEditable && it.isVisibleToUser } != null
             val kind = if (field) "cloze" else if (find("撤回") != null) "order" else "meaning"
             if (seen.add(kind)) shot("L12", "practice", if (seen.size == 1) "default" else kind)
-            if (!dark) {
-                if (find("提示") != null && seen.add("hint") && tap("提示")) shot("L12", "practice", "hint")
-                if (!asked && field && find("AI 换一道") != null && enter("読む")) {
-                    shot("L12", "practice", "keyboard")
-                    if (tap("AI 换一道") && waitFor("确认换题")) {
-                        shot("L13", "replace-question-confirm")
-                        cancel()
-                        asked = true
-                    }
+            if (!dark && find("提示") != null && seen.add("hint") && tap("提示")) shot("L12", "practice", "hint")
+            if (!asked && field && find("AI 换一道") != null && enter("読む")) {
+                shot("L12", "practice", "keyboard")
+                if (tap("AI 换一道") && waitFor("确认换题")) {
+                    shot("L13", "replace-question-confirm")
+                    cancel()
+                    asked = true
                 }
             }
             val answer = reveal("看答案") { find("看答案") ?: find("看译文") }?.let(::clickable) ?: break
@@ -375,7 +373,7 @@ class U6LearnShotsTest : U6ShotsCase() {
             if (waitFor("返回")) shot("L14", "practice-result")
             break
         }
-        if (!dark && !asked) miss("L13", "no cloze question with AI 换一道")
+        if (!asked) miss("L13", "no cloze question with AI 换一道")
     }
 
     @Test
@@ -398,48 +396,50 @@ class U6LearnShotsTest : U6ShotsCase() {
     // ----- 词句本 (N) ------------------------------------------------------------------------------
 
     @Test
-    fun notebookWords() = eachAppearance {
+    fun notebookMenus() = eachAppearance {
         open("词句本")
         waitFor("食べる")
-        shot("N00", "notebook", "words")
-        pages("N00", "notebook", 2)
-        if (dark) {
-            if (tapStarting("筛选：") && tap("最近查过")) shot("N01", "notebook-filter", "filtered", darkToo = true)
-            return@eachAppearance
-        }
-        open("词句本")
         popup("筛选：", "N01", "notebook-filter", "default")
         popup("导出生词与译文收藏", "N03", "notebook-export", "default")
         if (tapStarting("筛选：") && tapStarting("这些我都认识（") && waitFor("标为已掌握")) {
             shot("N04", "notebook-know-all")
             cancel()
         }
-        if (tapStarting("已掌握 ")) {
-            shot("N00", "notebook", "status-filtered")
-            tapStarting("已掌握 ")
-        }
-        if (reveal("食べる") != null) {
-            swipe("食べる", -0.4f)
-            shot("N02", "word-row-actions", "swipe-left")
-            swipe("食べる", 0.4f)
-            longPress("食べる")
-            shot("N02", "word-row-actions", "long-press")
-            back()
-        }
         if (tapStarting("筛选：") && tap("最近查过")) {
             shot("N01", "notebook-filter", "filtered", darkToo = true)
-            if (reveal("食べる") != null) {
-                swipe("食べる", 0.4f)
-                shot("N02", "word-row-actions", "swipe-right")
-                swipe("食べる", -0.4f)
-            }
             if (tapStarting("筛选：") && tap("清空历史")) {
                 shot("N05", "notebook-clear-history")
                 cancel()
             }
         }
+        if (!dark && tapStarting("筛选：") && tap("已忽略")) shot("N01", "notebook-filter", "ignored")
+    }
+
+    @Test
+    fun notebookWords() = eachAppearance {
         open("词句本")
-        if (tapStarting("筛选：") && tap("已忽略")) shot("N01", "notebook-filter", "ignored")
+        waitFor("食べる")
+        shot("N00", "notebook", "words", darkToo = true)
+        pages("N00", "notebook", 2)
+        if (!dark) open("词句本")
+        if (!dark && tapStarting("已掌握 ")) {
+            shot("N00", "notebook", "status-filtered")
+            tapStarting("已掌握 ")
+        }
+        if (reveal("食べる") != null) {
+            swipe("食べる", -0.4f)
+            shot("N02", "word-row-actions", "swipe-left", darkToo = true)
+            swipe("食べる", 0.4f)
+            if (!dark) {
+                longPress("食べる")
+                shot("N02", "word-row-actions", "long-press")
+                back()
+            }
+        }
+        if (!dark && tapStarting("筛选：") && tap("最近查过") && reveal("食べる") != null) {
+            swipe("食べる", 0.4f)
+            shot("N02", "word-row-actions", "swipe-right")
+        }
     }
 
     @Test
@@ -449,11 +449,9 @@ class U6LearnShotsTest : U6ShotsCase() {
         waitFor("状态")
         shot("N06", "word-detail")
         pages("N06", "word-detail")
-        if (!dark) {
-            open("词句本")
-            tap("食べる")
-            popup("状态", "N07", "word-status", "default")
-        }
+        open("词句本")
+        tap("食べる")
+        popup("状态", "N07", "word-status", "default")
         if (!tap("个人笔记与标签")) return@eachAppearance
         waitFor("保存修改")
         shot("N10", "personal-note")
@@ -479,7 +477,7 @@ class U6LearnShotsTest : U6ShotsCase() {
         open("词句本")
         if (tap("句子与台词")) {
             pause()
-            shot("N00", "notebook", "sentences")
+            shot("N00", "notebook", "sentences", darkToo = true)
             pages("N00", "notebook", 2)
             if (!dark) {
                 open("词句本")
@@ -499,15 +497,13 @@ class U6LearnShotsTest : U6ShotsCase() {
         open("词句本")
         if (tap("语法")) {
             pause()
-            shot("N00", "notebook", "grammar")
+            shot("N00", "notebook", "grammar", darkToo = true)
             pages("N00", "notebook", 2)
-            if (!dark) {
-                if (tap("删除") && waitFor("取消")) {
-                    shot("N09", "delete-grammar-confirm")
-                    cancel()
-                }
-                if (tap("编辑") && waitFor("保存")) shot("N08", "save-grammar", "edit")
+            if (tap("删除") && waitFor("取消")) {
+                shot("N09", "delete-grammar-confirm")
+                cancel()
             }
+            if (!dark && tap("编辑") && waitFor("保存")) shot("N08", "save-grammar", "edit")
         }
     }
 
@@ -640,7 +636,7 @@ class U6LearnShotsTest : U6ShotsCase() {
         reviewGroup { "word" }
         open("练习")
         tap("词语复习")
-        if (!dark && reveal("重置进度") != null) {
+        if (reveal("重置进度") != null) {
             shot("Q11", "review-manage")
             if (tap("重置进度") && waitFor("确认重置")) {
                 shot("Q11", "review-reset-confirm")

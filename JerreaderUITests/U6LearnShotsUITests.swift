@@ -116,7 +116,7 @@ final class U6LearnShotsUITests: U6ShotsCase {
             guard tap(element("today-demo"), "看演示") else { return }
             wait(element("today-suggestions-open"), "demo suggestions")
             shot("L08", "today", "demo", darkToo: true)
-            if !dark, reveal(button("清除演示"), "清除演示") {
+            if reveal(button("清除演示"), "清除演示") {
                 button("清除演示").tap()
                 if wait(button("确认清除"), "clear demo alert") {
                     shot("L02", "clear-demo-confirm")
@@ -202,22 +202,20 @@ final class U6LearnShotsUITests: U6ShotsCase {
                 if seen.insert(kind).inserted {
                     shot("L12", "practice", seen.count == 1 ? "default" : kind, darkToo: false)
                 }
-                if !dark {
-                    if button("提示").exists && button("提示").isHittable && seen.insert("hint").inserted {
-                        button("提示").tap()
-                        pause()
-                        shot("L12", "practice", "hint")
-                    }
-                    if !asked && entry.exists && button("AI 换一道").exists {
-                        entry.tap()
-                        entry.typeText("読む")
-                        pause()
-                        shot("L12", "practice", "keyboard")
-                        if tap(button("AI 换一道"), "AI 换一道"), wait(button("确认换题"), "replace dialog") {
-                            shot("L13", "replace-question-confirm")
-                            cancel()
-                            asked = true
-                        }
+                if !dark && button("提示").exists && button("提示").isHittable && seen.insert("hint").inserted {
+                    button("提示").tap()
+                    pause()
+                    shot("L12", "practice", "hint")
+                }
+                if !asked && entry.exists && button("AI 换一道").exists {
+                    entry.tap()
+                    entry.typeText("読む")
+                    pause()
+                    shot("L12", "practice", "keyboard")
+                    if tap(button("AI 换一道"), "AI 换一道"), wait(button("确认换题"), "replace dialog") {
+                        shot("L13", "replace-question-confirm")
+                        cancel()
+                        asked = true
                     }
                 }
                 guard tap(element("practice-reveal"), "看答案") else { break }
@@ -233,7 +231,7 @@ final class U6LearnShotsUITests: U6ShotsCase {
                 }
                 break
             }
-            if !dark && !asked { miss("L13", "no cloze question with AI 换一道") }
+            if !asked { miss("L13", "no cloze question with AI 换一道") }
         }
     }
 
@@ -261,20 +259,10 @@ final class U6LearnShotsUITests: U6ShotsCase {
 
     // MARK: 词句本 (N)
 
-    func testNotebookWords() {
+    func testNotebookMenus() {
         eachAppearance {
             open("词句本")
             wait(element("notebook-filter-menu"), "notebook")
-            shot("N00", "notebook", "words")
-            pages("N00", "notebook", most: 2)
-            if dark {
-                if tap(element("notebook-filter-menu"), "filter menu"), tap(button("最近查过"), "最近查过") {
-                    pause()
-                    shot("N01", "notebook-filter", "filtered", darkToo: true)
-                }
-                return
-            }
-            open("词句本")
             popup(element("notebook-filter-menu"), "N01", "notebook-filter", "default")
             popup(button("导出生词与译文收藏"), "N03", "notebook-export", "default")
             if tap(element("notebook-filter-menu"), "filter menu"), tap(element("notebook-know-all"), "know all") {
@@ -282,7 +270,30 @@ final class U6LearnShotsUITests: U6ShotsCase {
                 shot("N04", "notebook-know-all")
                 cancel()
             }
-            if tap(element("status-known"), "已掌握 drawer") {
+            if tap(element("notebook-filter-menu"), "filter menu"), tap(button("最近查过"), "最近查过") {
+                pause()
+                shot("N01", "notebook-filter", "filtered", darkToo: true)
+                if tap(element("notebook-filter-menu"), "filter menu"), tap(button("清空历史"), "清空历史") {
+                    pause()
+                    shot("N05", "notebook-clear-history")
+                    cancel()
+                }
+            }
+            if !dark, tap(element("notebook-filter-menu"), "filter menu"), tap(button("已忽略"), "已忽略") {
+                pause()
+                shot("N01", "notebook-filter", "ignored")
+            }
+        }
+    }
+
+    func testNotebookWords() {
+        eachAppearance {
+            open("词句本")
+            wait(element("notebook-filter-menu"), "notebook")
+            shot("N00", "notebook", "words", darkToo: true)
+            pages("N00", "notebook", most: 2)
+            if !dark { open("词句本") }
+            if !dark, tap(element("status-known"), "已掌握 drawer") {
                 pause()
                 shot("N00", "notebook", "status-filtered")
                 element("status-known").tap()
@@ -291,32 +302,20 @@ final class U6LearnShotsUITests: U6ShotsCase {
             if reveal(text("食べる"), "食べる") {
                 text("食べる").swipeLeft()
                 pause()
-                shot("N02", "word-row-actions", "swipe-left")
+                shot("N02", "word-row-actions", "swipe-left", darkToo: true)
                 cancel()
-                text("食べる").press(forDuration: 1.2)
-                pause()
-                shot("N02", "word-row-actions", "long-press")
-                cancel()
-            }
-            if tap(element("notebook-filter-menu"), "filter menu"), tap(button("最近查过"), "最近查过") {
-                pause()
-                shot("N01", "notebook-filter", "filtered", darkToo: true)
-                if reveal(text("食べる"), "食べる in history") {
-                    text("食べる").swipeRight()
+                if !dark {
+                    text("食べる").press(forDuration: 1.2)
                     pause()
-                    shot("N02", "word-row-actions", "swipe-right")
-                    cancel()
-                }
-                if tap(element("notebook-filter-menu"), "filter menu"), tap(button("清空历史"), "清空历史") {
-                    pause()
-                    shot("N05", "notebook-clear-history")
+                    shot("N02", "word-row-actions", "long-press")
                     cancel()
                 }
             }
-            open("词句本")
-            if tap(element("notebook-filter-menu"), "filter menu"), tap(button("已忽略"), "已忽略") {
+            if !dark, tap(element("notebook-filter-menu"), "filter menu"), tap(button("最近查过"), "最近查过"),
+               reveal(text("食べる"), "食べる in history") {
+                text("食べる").swipeRight()
                 pause()
-                shot("N01", "notebook-filter", "ignored")
+                shot("N02", "word-row-actions", "swipe-right")
             }
         }
     }
@@ -328,11 +327,9 @@ final class U6LearnShotsUITests: U6ShotsCase {
             wait(element("word-status-menu"), "word detail")
             shot("N06", "word-detail")
             pages("N06", "word-detail")
-            if !dark {
-                open("词句本")
-                tap(text("食べる"), "食べる")
-                popup(element("word-status-menu"), "N07", "word-status", "default")
-            }
+            open("词句本")
+            tap(text("食べる"), "食べる")
+            popup(element("word-status-menu"), "N07", "word-status", "default")
             guard tap(button("个人笔记与标签"), "个人笔记与标签") else { return }
             wait(button("保存修改"), "note editor")
             shot("N10", "personal-note")
@@ -364,7 +361,7 @@ final class U6LearnShotsUITests: U6ShotsCase {
             open("词句本")
             if tap(segment("notebook-segments", "句子与台词"), "句子与台词") {
                 pause()
-                shot("N00", "notebook", "sentences")
+                shot("N00", "notebook", "sentences", darkToo: true)
                 pages("N00", "notebook", most: 2)
                 if !dark {
                     open("词句本")
@@ -386,13 +383,13 @@ final class U6LearnShotsUITests: U6ShotsCase {
             open("词句本")
             if tap(segment("notebook-segments", "语法"), "语法") {
                 pause()
-                shot("N00", "notebook", "grammar")
+                shot("N00", "notebook", "grammar", darkToo: true)
                 pages("N00", "notebook", most: 2)
+                if tap(button("删除"), "delete grammar"), wait(button("取消"), "delete alert") {
+                    shot("N09", "delete-grammar-confirm")
+                    cancel()
+                }
                 if !dark {
-                    if tap(button("删除"), "delete grammar"), wait(button("取消"), "delete alert") {
-                        shot("N09", "delete-grammar-confirm")
-                        cancel()
-                    }
                     if tap(button("编辑"), "edit grammar") {
                         wait(button("保存"), "grammar editor")
                         shot("N08", "save-grammar", "edit")
@@ -549,7 +546,7 @@ final class U6LearnShotsUITests: U6ShotsCase {
             reviewGroup { ("word", "word") }
             open("练习")
             tap(element("practice-words"), "词语复习")
-            if !dark, reveal(button("重置进度"), "重置进度") {
+            if reveal(button("重置进度"), "重置进度") {
                 shot("Q11", "review-manage")
                 button("重置进度").tap()
                 if wait(button("确认重置"), "reset alert") {
