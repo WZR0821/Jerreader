@@ -1,5 +1,9 @@
 package com.jerreader.android.library.photoscan
 
+import com.jerreader.shared.ui.storePanel
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.layout.BoxWithConstraints
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
@@ -257,43 +261,45 @@ private fun PhotoScanReviewPage(model: PhotoScanViewModel, onContinue: () -> Uni
             // The pictures are being handed over and copied: no "还没有照片", an unfilled bar.
             PhotoScanProgressCard(text = "正在读取照片…", fraction = null)
         }
-        if (model.unreadable > 0) {
-            // Photos that could not be read or made are skipped without a card; this line is above the 建议调整 banner.
-            Text(
-                "有 ${model.unreadable} 张图片打不开，已跳过。",
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp).testTag("photoScan.unreadable"),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.secondaryText
-            )
+        val unreadable = model.unreadable
+        if (unreadable > 0 || model.notice != null) {
+            // The pictures that could not be opened come first, above the 建议调整 banner. They stay on the page
+            // like iOS's (no tap to dismiss); the next add or an emptied batch clears them.
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (unreadable > 0) PhotoScanNoticeLine("有 $unreadable 张图片打不开，已跳过。", "photoScan.unreadable")
+                model.notice?.let { PhotoScanNoticeLine(it, "photoScan.notice") }
+            }
         }
         val attention = model.attentionCount
         if (attention > 0) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(colors.vermilion.copy(alpha = .14f))
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .background(colors.vermilion.copy(alpha = .12f))
+                    .padding(12.dp)
                     .testTag("photoScan.attentionBanner"),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 JerreaderGlyph(JerreaderIcon.WARNING, colors.vermilion, Modifier.size(16.dp))
-                Text("有 $attention 页建议调整边框或重拍", style = MaterialTheme.typography.bodyMedium, color = colors.vermilion)
+                Text(
+                    "有 $attention 页建议调整边框或重拍",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.vermilion
+                )
             }
         }
-        model.notice?.let { notice ->
-            Text(
-                notice,
-                // Stays on the page like iOS's (no tap to dismiss); the next add or an emptied batch clears it.
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp).testTag("photoScan.notice"),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.secondaryText
-            )
-        }
-        if (model.pages.isEmpty() && !model.isProcessing) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val preview = model.analysisPreview
+        if (model.pages.isEmpty() && preview != null) {
+            PhotoScanPreview(preview, Modifier.weight(1f))
+        } else if (model.pages.isEmpty() && !model.isProcessing) {
+            // iOS: at the top of the page, 80 under what is above it.
+            Box(Modifier.weight(1f).fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 92.dp), contentAlignment = Alignment.TopCenter) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("还没有照片", style = MaterialTheme.typography.titleMedium)
                     Text(
@@ -306,10 +312,11 @@ private fun PhotoScanReviewPage(model: PhotoScanViewModel, onContinue: () -> Uni
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                // iOS: one column at the accessibility text sizes.
+                columns = GridCells.Fixed(if (LocalConfiguration.current.fontScale >= 28f / 17f) 1 else 2),
                 state = model.reviewGrid,
                 modifier = Modifier.weight(1f).fillMaxWidth().testTag("photoScan.grid"),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -344,18 +351,58 @@ private fun PhotoScanReviewPage(model: PhotoScanViewModel, onContinue: () -> Uni
     }
 }
 
+@Composable
+private fun PhotoScanNoticeLine(text: String, tag: String) {
+    val colors = LocalJerreaderColors.current
+    Row(Modifier.testTag(tag), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        JerreaderGlyph(JerreaderIcon.INFO, colors.secondaryText, Modifier.padding(top = 1.dp).size(14.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = colors.secondaryText)
+    }
+}
+
+/** iOS `photoScan.preview`: the first photo, at most 240 high, while its page box is looked for. */
+@Composable
+private fun PhotoScanPreview(file: File, modifier: Modifier) {
+    val colors = LocalJerreaderColors.current
+    val density = LocalDensity.current
+    BoxWithConstraints(
+        modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        // Decoded at the size it is drawn, not the photo's own.
+        val longSide = with(density) { maxOf(maxWidth, 240.dp).roundToPx() }
+        val bitmap = key(file.path, longSide) {
+            produceState<Bitmap?>(initialValue = null) {
+                value = withContext(Dispatchers.IO) { PhotoImageIO.decode(file, longSide) }
+            }.value
+        }
+        if (bitmap != null) {
+            Column(
+                Modifier.fillMaxWidth().semantics(mergeDescendants = true) { }.testTag("photoScan.preview"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Image(
+                    bitmap.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.heightIn(max = 240.dp).aspectRatio(bitmap.width / bitmap.height.toFloat()),
+                    contentScale = ContentScale.Fit
+                )
+                Text("原图预览 · 正在查找边框", style = MaterialTheme.typography.bodySmall, color = colors.secondaryText)
+            }
+        }
+    }
+}
+
 /** `progressBlock` / `readingBlock` of iOS: a paper card of 14, the line in semibold subheadline, a linear bar. */
 @Composable
 private fun PhotoScanProgressCard(text: String, fraction: Float?) {
     val colors = LocalJerreaderColors.current
-    val shape = RoundedCornerShape(16.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(shape)
-            .background(colors.paper)
-            .border(0.75.dp, colors.line, shape)
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .storePanel()
             .padding(14.dp)
             .testTag("photoScan.progress"),
         verticalArrangement = Arrangement.spacedBy(8.dp)

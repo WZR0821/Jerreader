@@ -104,6 +104,7 @@ class PhotoScanSession(
     private val pagesState = MutableStateFlow<List<PhotoScanPage>>(emptyList())
     private val progressState = MutableStateFlow(PhotoScanProgress())
     private val unreadableState = MutableStateFlow(0)
+    private val previewState = MutableStateFlow<File?>(null)
 
     // Includes queued picks. Replacing a reservation with a photo must never expose a free slot.
     private var pendingPhotos = 0
@@ -119,6 +120,9 @@ class PhotoScanSession(
 
     /** The two stages each display their completed count; [PhotoScanProgress.running] is false when no addPhotos is under way. */
     val progress: StateFlow<PhotoScanProgress> get() = progressState
+
+    /** The first photo as it is, while its page box is looked for and there is no card yet (iOS `analysisPreview`). */
+    val analysisPreview: StateFlow<File?> get() = previewState
 
     /** How many picked files could not be read or made at all (not images, too big to decode, a scan that failed); they are skipped, no card. Cumulative. */
     val unreadablePhotos: StateFlow<Int> get() = unreadableState
@@ -223,6 +227,7 @@ class PhotoScanSession(
         job.cancel()
         synchronized(batch) { batch.orderedPages().forEach { batch.removePage(it.id) } }
         occupiedState.value = 0
+        previewState.value = null
         pagesState.value = emptyList()
         progressState.value = PhotoScanProgress()
         // The worker may still be inside native code for a moment; the folder goes once it has let go.
@@ -259,7 +264,7 @@ class PhotoScanSession(
             for ((i, uri) in uris.withIndex()) {
                 currentCoroutineContext().ensureActive()
                 val started = System.nanoTime()
-                val photo = prepare(uri)
+                val photo = prepare(uri, showsPreview = pagesState.value.isEmpty())
                 prepared(photo)
                 if (photo == null) {
                     unreadable += 1
@@ -269,6 +274,8 @@ class PhotoScanSession(
                     traceStep(photo, "analyze", started)
                     publish()
                 }
+                // After the card is there, so the page never goes blank between the two.
+                previewState.value = null
                 progressState.value = PhotoScanProgress.analyzing(i + 1, total)
             }
             // 2.–3. One page proportion for the whole batch (every photo so far, earlier adds included), then each new photo
@@ -315,6 +322,7 @@ class PhotoScanSession(
                 }
             }
         } finally {
+            previewState.value = null
             progressState.value = PhotoScanProgress.finished(total)
         }
     }
@@ -322,13 +330,14 @@ class PhotoScanSession(
     /** The long side new photos are decoded to; follows the heap, and goes down when a photo ran out of memory (see [PhotoScanMemory]). */
     @Volatile private var decodeLong: Int = PhotoScanMemory.decodeLong()
 
-    private fun prepare(uri: Uri): PhotoScanPhoto? {
+    private fun prepare(uri: Uri, showsPreview: Boolean): PhotoScanPhoto? {
         val id = "p" + photoCounter.incrementAndGet()
         val file = File(directory, "$id.photo")
         return try {
             directory.mkdirs()
             val input = appContext.contentResolver.openInputStream(uri) ?: return null
             input.use { source -> file.outputStream().use { source.copyTo(it) } }
+            if (showsPreview && !discarded.get()) previewState.value = file
             val meta = PhotoImageIO.readMeta(file)
             var long = decodeLong
             var made: PhotoScanPhoto? = null

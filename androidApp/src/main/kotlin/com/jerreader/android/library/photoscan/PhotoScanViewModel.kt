@@ -69,6 +69,10 @@ class PhotoScanViewModel(
     var unreadable by mutableIntStateOf(0)
         private set
 
+    /** The first photo as it is, shown large until there is a card. */
+    var analysisPreview by mutableStateOf<File?>(null)
+        private set
+
     /** 添加照片 asks where from. */
     var isChoosingSource by mutableStateOf(false)
 
@@ -135,6 +139,7 @@ class PhotoScanViewModel(
                 }
             }
             launch { created.unreadablePhotos.collect { unreadable = it } }
+            launch { created.analysisPreview.collect { analysisPreview = it } }
         }
         return created
     }
@@ -230,6 +235,7 @@ class PhotoScanViewModel(
         imports = 0
         occupied = 0
         unreadable = 0
+        analysisPreview = null
         notice = null
         isHandedOver = false
         isChoosingSource = false
