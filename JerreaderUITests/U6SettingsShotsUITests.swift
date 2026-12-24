@@ -287,23 +287,59 @@ final class U6SettingsShotsUITests: U6ShotsCase {
                         ("翻译 API 如何使用", "api"), ("AI 套餐", "plan"), ("备份与恢复", "backup"),
                         ("格式说明", "formats")]
         eachAppearance {
+            if dark && !needsShot("G18", "guide") { return }
             open("guideSettingsLink")
-            wait(text("快速开始"), "guide")
+            guard wait(text("快速开始"), "guide") else { return }
             shot("G18", "guide")
-            if !dark {
-                for (index, entry) in sections.enumerated() {
-                    guard section(entry.0, swipes: 8) else { continue }
-                    shot("G18", "guide", entry.1)
-                    let next = index + 1 < sections.count ? text(sections[index + 1].0) : nil
-                    for page in 2...8 {
-                        if let next, next.exists && next.frame.minY < app.frame.height * 0.85 { break }
-                        if !scroll() { break }
-                        shot("G18", "guide", "\(entry.1)-\(page)")
+            if dark { return }
+
+            // A fixed swipe can carry a heading from the lower half past the
+            // navigation bar. Move relative to the visible heading instead.
+            let height = app.frame.height
+            var page = 1
+            for (index, entry) in sections.enumerated() {
+                var previousY: CGFloat?
+                var reached = false
+                for _ in 0 ..< 7 {
+                    let heading = text(entry.0)
+                    if heading.exists {
+                        let y = heading.frame.midY / height
+                        print("guide heading \(entry.1) y=\(y)")
+                        if y > 0.105 && y < 0.88,
+                           y < 0.39 || previousY.map({ abs($0 - y) < 0.015 }) == true {
+                            reached = true
+                            break
+                        }
+                        previousY = y
+                        moveGuide(by: min(0.45, max(-0.28, y - 0.24)))
+                    } else if let previousY, previousY < 0.95 {
+                        // An overshot title can disappear from the lazy list.
+                        moveGuide(by: -0.18)
+                    } else {
+                        moveGuide(by: 0.44)
+                        if index > 0 {
+                            page += 1
+                            shot("G18", "guide", "\(sections[index - 1].1)-\(page)")
+                        }
                     }
-                    if entry.1 == "api" { openDisclosures() }
                 }
+                guard reached else {
+                    miss(entry.0, "section not reached")
+                    continue
+                }
+                page = 1
+                shot("G18", "guide", entry.1)
+                if entry.1 == "api" { openDisclosures() }
             }
         }
+    }
+
+    private func moveGuide(by delta: CGFloat) {
+        let y: CGFloat = delta > 0 ? 0.74 : 0.30
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y - delta))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: XCUIGestureVelocity(rawValue: 340),
+                    thenHoldForDuration: 0.50)
     }
 
     /// The three ways to translate, folded until tapped.
@@ -311,7 +347,8 @@ final class U6SettingsShotsUITests: U6ShotsCase {
         for (number, label) in ["方案一", "方案二", "方案三"].enumerated() {
             let row = button(beginning: label)
             guard tap(row, label) else { continue }
-            scroll()
+            let shift = min(0.36, row.frame.midY / app.frame.height - 0.21)
+            if shift > 0.06 { moveGuide(by: shift) }
             shot("G18", "guide", "api-open-\(number + 1)")
             if reveal(row, label) { row.tap() }
         }
