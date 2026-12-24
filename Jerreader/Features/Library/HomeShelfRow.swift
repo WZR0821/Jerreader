@@ -156,6 +156,17 @@ private struct ShelfViewport: View {
     @ScaledMetric(relativeTo: .caption) private var captionLine: CGFloat = 18
     private var titleSpace: CGFloat { enlarged ? ceil(captionLine) * 2 + 6 : 0 }
 
+    @ViewBuilder private var importCardFill: some View {
+        if appearance.dark {
+            let p = appearance.palette
+            let shape = RoundedRectangle(cornerRadius: p.radii.shelfLabel, style: .continuous)
+            shape.fill(p.homePaper.storeColor)
+                .overlay { shape.strokeBorder(p.separator.storeColor, lineWidth: 1) }
+        } else {
+            StorePanel(kind: .label)
+        }
+    }
+
     var body: some View {
         #if DEBUG
         let _ = ShelfRenderProbe.record(books.count, outer: false)
@@ -169,7 +180,10 @@ private struct ShelfViewport: View {
                     VStack(spacing: 8) {
                         Image(systemName: "plus.circle").font(.title2)
                         Text(kind.importTitle).font(.caption)
-                    }.frame(width: 94, height: height * 0.84).background(StorePanel(kind: .label))
+                    }.frame(width: 94, height: height * 0.84)
+                        // Dark: the label board stays pale in most themes, so the card is dark paper.
+                        .foregroundStyle((appearance.dark ? appearance.palette.paperText : appearance.palette.text).storeColor)
+                        .background { importCardFill }
                 }.buttonStyle(.plain).padding(.leading, 22).padding(.top, 34 + height * 0.16)
             } else {
                 GeometryReader { g in

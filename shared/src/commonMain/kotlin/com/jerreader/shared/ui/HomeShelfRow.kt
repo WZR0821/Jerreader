@@ -12,6 +12,8 @@ import kotlinx.coroutines.isActive
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -199,9 +201,14 @@ internal fun HomeShelfRow(
         if (flash) Spacer(Modifier.offset(y = (floor + caption).dp).fillMaxWidth().height(18.dp)
             .background(p.ribbon.copy(alpha = .32f)))
         if (books.isEmpty() || (books.size == 1 && books.first().id == desk)) {
+            // Dark: the label board stays pale in most themes, so the card is dark paper.
+            val dark = jerreaderPalette.isDark
+            val card = RoundedCornerShape(p.radii.shelfLabel.dp)
             Box(Modifier.offset(22.dp, (34 + height * .16f).dp).size(94.dp, (height * .84f).dp)
-                .storePanel(StorePanelKind.LABEL).clickable(onClick = add), contentAlignment = Alignment.Center) {
-                Text("＋\n" + kind.importTitle, fontSize = 13.sp, color = p.shelfLabelText,
+                .then(if (dark) Modifier.background(p.homePaper, card).border(1.dp, p.separator, card)
+                    else Modifier.storePanel(StorePanelKind.LABEL))
+                .clickable(onClick = add), contentAlignment = Alignment.Center) {
+                Text("＋\n" + kind.importTitle, fontSize = 13.sp, color = if (dark) p.paperText else p.shelfLabelText,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         } else {
