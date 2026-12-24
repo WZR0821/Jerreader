@@ -121,7 +121,7 @@ internal fun QuizReviewResult(
         val book = row.origin?.bookId ?: row.favorite?.bookId
         val locator = row.origin?.locatorJson ?: row.favorite?.locatorJson
         val page = row.origin?.pageIndex ?: row.favorite?.pageIndex
-        val key = row.entry?.let { LearningRecordRepository.wordKey(it) } ?: row.word?.lookupKey
+        val key = row.original?.lookupKey ?: row.entry?.let { LearningRecordRepository.wordKey(it) } ?: row.word?.lookupKey
         var record by remember(row.id) { mutableStateOf<WordLookupEntity?>(null) }
         var loaded by remember(row.id) { mutableStateOf(false) }
         LaunchedEffect(key) {

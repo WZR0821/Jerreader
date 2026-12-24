@@ -65,7 +65,7 @@ struct ReviewSessionView: View {
     @State private var horizontal: Bool?
     @State private var pastLine = false
     @GestureState private var touching = false
-    @Environment(\.verticalSizeClass) private var heightClass
+    @State private var viewport: CGFloat = 640
     private var appearance = StoreAppearance()
     @State private var moreRemain = false
     @State private var error: String?
@@ -114,6 +114,7 @@ struct ReviewSessionView: View {
                 manageSection
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
         .jerreaderFocusPage()
         .navigationTitle(bookTitle == nil ? mode.title : "练这本")
         .learningReaderCover($reader)
@@ -241,7 +242,7 @@ struct ReviewSessionView: View {
             .offset(reduceMotion ? .zero : shift)
             .opacity(leaving && (reduceMotion || shift.height > 0) ? 0 : 1)
         }
-        .frame(height: heightClass == .compact ? 215 : 372)
+        .frame(height: min(372, max(240, viewport - (bookTitle == nil ? 262 : 298))))
         .padding(.bottom, 14 * CGFloat(depth))
     }
 

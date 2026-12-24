@@ -550,7 +550,7 @@ struct QuizReviewDetail: View {
 
     var body: some View {
         let page = LearningLoop.detail(row.kind)
-        if page == "word", let word = row.entry.flatMap({ WordLookupStore.find(key: WordLookupRecord.makeLookupKey(for: $0), in: context) }) ?? row.originalWord {
+        if page == "word", let word = row.originalWord ?? row.entry.flatMap({ WordLookupStore.find(key: WordLookupRecord.makeLookupKey(for: $0), in: context) }) {
             WordRecordDetailView(record: word)
         } else {
             List {

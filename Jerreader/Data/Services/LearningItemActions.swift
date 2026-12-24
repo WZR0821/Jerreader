@@ -879,7 +879,9 @@ struct QuizReviewCandidate: Identifiable {
             let translation = favorite?.translatedText ?? origin?.translatedText ?? payload["translation"]?.stringValue ??
                 (kind == "m" && q.type == QuizTypes.wordMeaning ? meaning : payload["y"]?.stringValue ?? "")
             let target = LearningLoop.target(correct: answer.correct, hint: answer.usedHint, selected: true, kind: kind)
-            let entry = target == "word" ? await lookup(focus, language: language, source: source) : nil
+            let entry: WordExplanation?
+            if let word, word.isFavorite { entry = word.wordExplanation }
+            else { entry = target == "word" ? await lookup(focus, language: language, source: source) : nil }
             try Task.checkCancellation()
             rows.append(Self(question: q, correct: answer.correct, hint: answer.usedHint, kind: kind, focus: focus,
                         source: source, translation: translation, meaning: meaning, language: language, origin: origin,
@@ -926,7 +928,8 @@ extension QuizAnswering {
                 let book = candidate.origin?.bookID ?? candidate.originalFavorite?.bookID ?? location?.bookID ?? candidate.originalWord?.sourceBookID
                 let title = candidate.origin?.bookTitle ?? candidate.originalFavorite?.bookTitle ?? candidate.originalWord?.sourceBookTitle
                 if let explanation = candidate.entry {
-                    let key = WordLookupRecord.makeLookupKey(for: explanation)
+                    let key = candidate.originalWord.flatMap { $0.isFavorite ? $0.lookupKey : nil }
+                        ?? WordLookupRecord.makeLookupKey(for: explanation)
                     guard changed.insert("word|" + key).inserted else { continue }
                     let existing = WordLookupStore.find(key: key, in: context)
                     let row = existing ?? WordLookupRecord(explanation: explanation, sourceBookID: book, sourceBookTitle: title,

@@ -272,6 +272,7 @@ final class LearningTasksTests: XCTestCase {
         XCTAssertEqual(LearningStore.todayCounts(in: context).dueWords, 1)
         XCTAssertEqual(LearningStore.todayCounts(in: context).dueSentences, 0)
         try undo.undo(in: context)
+        XCTAssertNil(WordLookupStore.find(key: "ja|任せる", in: context))
         XCTAssertEqual(LearningStore.todayCounts(in: context).dueWords, 0)
         _ = try service.addToReview([candidates[1]])
         let sentence = try XCTUnwrap(context.fetch(FetchDescriptor<TranslationFavoriteRecord>()).first)

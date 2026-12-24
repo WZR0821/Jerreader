@@ -25,8 +25,8 @@ data class OpenQuiz(
 
 @Dao
 interface LearningSessionDao {
-    @Query("DELETE FROM word_lookup_records WHERE lookupKey=:key AND providerIdentifier='quiz' AND isInHistory=0")
-    suspend fun undoQuizWord(key: String)
+    @Query("DELETE FROM word_lookup_records WHERE lookupKey=:key AND isInHistory=0")
+    suspend fun undoQuizWord(key: String): Int
 
     @Query("SELECT * FROM translation_favorites WHERE sourceText=:text AND sourceLanguage=:language")
     suspend fun matchingQuizSentences(text: String, language: String): List<TranslationFavoriteEntity>

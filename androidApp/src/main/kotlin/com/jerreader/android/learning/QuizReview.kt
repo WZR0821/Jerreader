@@ -22,7 +22,8 @@ internal data class QuizReviewCandidate(
 ) {
     val id get() = question.id
     val label get() = if (kind == "w" || kind == "g") focus else source
-    val preview get() = entry?.lemma?.let { "收这个词：$it" } ?: "收这句：$source"
+    val original get() = word?.takeIf { it.isFavorite }
+    val preview get() = (original?.lemma ?: original?.surfaceForm ?: entry?.lemma)?.let { "收这个词：$it" } ?: "收这句：$source"
 }
 
 internal class QuizReviewUndo(private val db: JerreaderDatabase, private val actions: List<suspend () -> Unit>) {
@@ -58,7 +59,7 @@ internal class QuizReview(private val db: JerreaderDatabase, private val diction
         }
     }.map { row ->
         // Dictionary installation and queries must not hold a Room transaction.
-        if (LearningLoop.target(row.correct, row.hint, true, row.kind) != "word") return@map row
+        if (row.original != null || LearningLoop.target(row.correct, row.hint, true, row.kind) != "word") return@map row
         val hit = when (row.language) {
             "ja" -> dictionary.lookupJapanese(row.focus, row.source)
             "en" -> dictionary.lookupEnglish(row.focus, row.source)
@@ -90,17 +91,20 @@ internal class QuizReview(private val db: JerreaderDatabase, private val diction
             val book = row.origin?.bookId ?: row.favorite?.bookId ?: row.word?.sourceBookId
             val title = row.origin?.bookTitle ?: row.favorite?.bookTitle ?: row.word?.sourceBookTitle
             val hit = row.entry
-            if (hit != null) {
-                val key = LearningRecordRepository.wordKey(hit)
+            val original = row.original
+            if (original != null || hit != null) {
+                val key = original?.lookupKey ?: LearningRecordRepository.wordKey(checkNotNull(hit))
                 if (!changed.add("word|$key")) continue
                 val existing = store.word(key)
-                val word = existing ?: WordLookupEntity(
-                    lookupKey = key, surfaceForm = hit.surfaceForm, lemma = hit.lemma, reading = hit.reading, language = row.language,
-                    partOfSpeech = hit.partOfSpeech, definitionsText = hit.definitions.joinToString(LearningRecordRepository.DEFINITION_SEPARATOR),
-                    inflectionNote = hit.inflectionNote, usageNote = hit.usageNote, aiAnalysis = null,
-                    aiProviderIdentifier = null, sentenceContext = row.source, sourceBookId = book, sourceBookTitle = title,
-                    providerIdentifier = hit.providerIdentifier, lookupCount = 0, createdAtEpochMillis = now, lastLookedUpAtEpochMillis = now,
-                    isFavorite = true, isInHistory = false)
+                val word = existing ?: checkNotNull(hit).let { definition ->
+                    WordLookupEntity(
+                        lookupKey = key, surfaceForm = definition.surfaceForm, lemma = definition.lemma, reading = definition.reading, language = row.language,
+                        partOfSpeech = definition.partOfSpeech, definitionsText = definition.definitions.joinToString(LearningRecordRepository.DEFINITION_SEPARATOR),
+                        inflectionNote = definition.inflectionNote, usageNote = definition.usageNote, aiAnalysis = null,
+                        aiProviderIdentifier = null, sentenceContext = row.source, sourceBookId = book, sourceBookTitle = title,
+                        providerIdentifier = definition.providerIdentifier, lookupCount = 0, createdAtEpochMillis = now, lastLookedUpAtEpochMillis = now,
+                        isFavorite = true, isInHistory = false)
+                }
                 val saved = word.copy(isFavorite = true, reviewJson = advance(word.reviewJson, FsrsRows.WORD, key))
                 store.upsertWord(saved)
                 val encounter = if (existing == null && book != null) {
@@ -118,7 +122,7 @@ internal class QuizReview(private val db: JerreaderDatabase, private val diction
                         if (existing == null) {
                             if (encounter == null || store.encounterByKey(encounter.encounterKey) == encounter) {
                                 if (encounter != null) store.deleteEncounter(encounter.id)
-                                db.sessionDao().undoQuizWord(key)
+                                check(db.sessionDao().undoQuizWord(key) == 1) { "Quiz word was not removed" }
                             }
                         } else store.upsertWord(existing)
                     }

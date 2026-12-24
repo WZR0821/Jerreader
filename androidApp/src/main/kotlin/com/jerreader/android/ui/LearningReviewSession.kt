@@ -811,7 +811,7 @@ private fun ReviewDeck(
         }
     }
     LaunchedEffect(saveFailures) { if (saveFailures > 0) tracking = false }
-    val height = if (LocalConfiguration.current.screenHeightDp < 500) 215.dp else 372.dp
+    val height = (LocalConfiguration.current.screenHeightDp - 412).coerceIn(240, 372).dp
     Box(Modifier.fillMaxWidth().padding(bottom = (depth * 14).dp).height(height).then(touch)) {
         for (i in depth downTo 1) {
             Box(Modifier.graphicsLayer {
