@@ -75,6 +75,7 @@ struct AppSettingsView: View {
                     default: EmptyView()
                     }
                 }
+                .settingsTopFade()
                 .contentMargins(.bottom, dockInset > 0 ? 25 : nil, for: .scrollContent)
             }
         }
@@ -1436,5 +1437,18 @@ private struct StoreFontLicenses: View {
             }
         }
         .navigationTitle("招牌字体开源许可")
+    }
+}
+
+extension View {
+    func settingsTopFade() -> some View {
+        mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 16)
+                Color.black
+            }
+            .ignoresSafeArea(.container, edges: .bottom)
+        }
     }
 }

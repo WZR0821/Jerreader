@@ -3,6 +3,8 @@ package com.jerreader.android.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.jerreader.shared.ui.JerreaderGlyph
+import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.storePanel
 import com.jerreader.shared.ui.jerreaderPalette
 import androidx.compose.foundation.lazy.LazyColumn
@@ -83,7 +85,12 @@ internal fun ReviewPickerScreen(graph: AppGraph, start: (String?, List<ReviewCan
             item(key = "filters") {
                 Column(Modifier.fillMaxWidth().storePanel().padding(12.dp)) {
                     Box {
-                        TextButton({ expanded = true }) { Text(shelf.firstOrNull { it.first == book }?.second ?: "全部书籍") }
+                        TextButton({ expanded = true }) {
+                            Text(shelf.firstOrNull { it.first == book }?.second ?: "全部书籍",
+                                modifier = Modifier.weight(1f, fill = false))
+                            Spacer(Modifier.width(6.dp))
+                            JerreaderGlyph(JerreaderIcon.CHEVRON_DOWN, LocalContentColor.current, Modifier.size(14.dp))
+                        }
                         DropdownMenu(expanded, { expanded = false }) {
                             for ((id, title) in listOf("" to "全部书籍") + shelf)
                                 DropdownMenuItem({ Text(title) }, { book = id; expanded = false })

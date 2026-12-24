@@ -26,6 +26,7 @@ struct AppGuideView: View {
                 }
             }
         }
+        .modifier(GuideHeaderFade(learning: learning))
         .scrollContentBackground(.hidden)
         .background(JerreaderCanvasBackground())
         .navigationTitle("操作指南")
@@ -460,5 +461,13 @@ enum JerreaderFormatCopy {
         case .comics:
             return "支持 \(comicFormats)。在这里导入的 EPUB、PDF 都按漫画阅读；文字书请先切到“小说”再导入。不支持受 DRM 保护的漫画。"
         }
+    }
+}
+
+/// A guide opened from settings already has the destination mask.
+private struct GuideHeaderFade: ViewModifier {
+    let learning: Bool
+    func body(content: Content) -> some View {
+        if learning { content.settingsTopFade() } else { content }
     }
 }

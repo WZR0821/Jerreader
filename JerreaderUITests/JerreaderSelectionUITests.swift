@@ -1200,7 +1200,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         ]
         app.launch()
 
-        let learningTab = app.tabBars.buttons["学习"]
+        let learningTab = app.primaryDestination("学习")
         XCTAssertTrue(learningTab.waitForExistence(timeout: 20))
         learningTab.tap()
         XCTAssertTrue(app.navigationBars["学习"].waitForExistence(timeout: 8))
@@ -1251,7 +1251,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         ]
         app.launch()
 
-        let learningTab = app.tabBars.buttons["学习"]
+        let learningTab = app.primaryDestination("学习")
         XCTAssertTrue(learningTab.waitForExistence(timeout: 20))
         learningTab.tap()
         let translateSection = app.buttons["翻译"].firstMatch

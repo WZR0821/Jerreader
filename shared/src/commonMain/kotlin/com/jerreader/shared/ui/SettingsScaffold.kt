@@ -56,7 +56,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +71,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+
+// Fade only the scrolling layer, leaving the scene and navigation bar intact.
+internal fun Modifier.settingsTopFade() = graphicsLayer {
+    compositingStrategy = CompositingStrategy.Offscreen
+}.drawWithCache {
+    val edge = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = 16.dp.toPx())
+    onDrawWithContent {
+        drawContent()
+        drawRect(brush = edge, blendMode = BlendMode.DstIn)
+    }
+}
 
 /**
  * Settings pages follow the iOS hierarchy: a root list of navigation rows
@@ -105,6 +121,7 @@ fun SettingsPage(
         Column(
             modifier = Modifier
                 .widthIn(max = 800.dp).fillMaxSize()
+                .settingsTopFade()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(top = if (form) 16.dp else 20.dp, bottom = maxOf(24.dp, clearance)),

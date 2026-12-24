@@ -32,10 +32,7 @@ final class JerreaderLearningUIUITests: XCTestCase {
     }
 
     private func openLearningTab() {
-        let sidebar = app.cells["学习"].firstMatch
-        let tab = UIDevice.current.userInterfaceIdiom == .pad
-            ? (sidebar.exists ? sidebar : app.buttons["学习"].firstMatch)
-            : app.tabBars.buttons["学习"]
+        let tab = app.primaryDestination("学习")
         XCTAssertTrue(tab.waitForExistence(timeout: 20))
         tab.tap()
     }
@@ -258,7 +255,7 @@ final class JerreaderLearningUIUITests: XCTestCase {
     func testSettingsLearningAIPageAndTheCacheSection() {
         executionTimeAllowance = 150
         launch()
-        let tab = app.tabBars.buttons["设置"]
+        let tab = app.primaryDestination("设置")
         XCTAssertTrue(tab.waitForExistence(timeout: 20))
         tab.tap()
         // 翻译与 AI → 学习与 AI
@@ -492,5 +489,16 @@ extension JerreaderLearningUIUITests {
         XCTAssertTrue(app.buttons["收藏译文"].waitForExistence(timeout: 5))
         app.buttons["完成"].firstMatch.tap()
         XCTAssertTrue(review.waitForNonExistence(timeout: 6))
+    }
+}
+
+@MainActor
+extension XCUIApplication {
+    /// Compact windows use the storefront dock. Wide windows use the system tabs or sidebar.
+    func primaryDestination(_ title: String) -> XCUIElement {
+        let dock = buttons["dock-" + title].firstMatch
+        if frame.width < 600 || (frame.height < 540 && frame.width > frame.height) { return dock }
+        let sidebar = cells[title].firstMatch
+        return sidebar.exists ? sidebar : buttons[title].firstMatch
     }
 }

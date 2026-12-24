@@ -70,6 +70,7 @@ fun AppGuideScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = padding.calculateTopPadding())
+                .settingsTopFade()
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(PlainFormGroupSpacing),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 16.dp, bottom = maxOf(16.dp + padding.calculateBottomPadding(), LocalDockClearance.current))

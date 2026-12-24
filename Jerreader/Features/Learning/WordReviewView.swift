@@ -2,6 +2,39 @@ import SwiftData
 import SwiftUI
 import UIKit
 
+/// iOS 26 adds a pan anywhere on the page to go back. On a card that
+/// pan means “known”. Keep the leading-edge recognizer and back button.
+@available(iOS 26.0, *)
+private struct CardNavigation: UIViewControllerRepresentable {
+    final class Controller: UIViewController {
+        private weak var suspended: UIGestureRecognizer?
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard let pan = navigationController?.interactiveContentPopGestureRecognizer,
+                  pan.isEnabled else { return }
+            pan.isEnabled = false
+            suspended = pan
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            restore()
+            super.viewWillDisappear(animated)
+        }
+
+        func restore() {
+            suspended?.isEnabled = true
+            suspended = nil
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.restore()
+    }
+}
+
 /// What one review group is made of (2.7.0): the words and sentences of
 /// `LearningStore.reviewSession`, one card at a time, with each card's front
 /// taken from where the reader met it (SPEC §7.2 table).
@@ -116,6 +149,11 @@ struct ReviewSessionView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
+        .background {
+            if #available(iOS 26.0, *), phase == .running {
+                CardNavigation().allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
         .jerreaderFocusPage()
         .navigationTitle(bookTitle == nil ? mode.title : "练这本")
         .learningReaderCover($reader)
@@ -858,6 +896,8 @@ struct ReviewPickerView: View {
                     Text("全部书籍").tag("")
                     ForEach(shelf) { Text($0.title).tag($0.id.uuidString) }
                 }
+                .pickerStyle(.menu)
+                .menuIndicator(.visible)
                 Picker("内容", selection: $kind) {
                     Text("全部").tag("")
                     Text("词").tag("word")
