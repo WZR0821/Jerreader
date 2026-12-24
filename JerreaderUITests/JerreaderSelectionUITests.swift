@@ -3318,6 +3318,13 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         aiReading.tap()
 
         let page = checkAIReadingPageAnswers("AI 解读")
+        let answer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Mock 读懂")).firstMatch
+        answer.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.45)).press(forDuration: 1.2)
+        let copy = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", ["拷贝", "复制", "Copy"])).firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "AI answer supports partial selection")
+        XCTAssertTrue(page.exists)
+        attach("u5-answer-selection")
+        answer.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.45)).tap()
         let contextMeaning = app.buttons["ai_reading_lens_context_meaning"]
         XCTAssertTrue(contextMeaning.waitForExistence(timeout: 3), "the page offers 语境词义")
         contextMeaning.tap()

@@ -613,6 +613,75 @@ final class JerreaderWindowUITests: XCTestCase {
     // testCardTextSelectsPartOfItself in JerreaderSelectionUITests holds the
     // translation window's long press; the word window's is above.
 
+    func testCurlHorizontal() throws { try checkPageCurl(vertical: false) }
+    func testCurlVertical() throws { try checkPageCurl(vertical: true) }
+
+    private func checkPageCurl(vertical: Bool) throws {
+        executionTimeAllowance = 240
+        continueAfterFailure = false
+        launch(quickTranslation: true, vertical: vertical, extra: ["-reader.turnEffect", "2"])
+        defer { app.terminate() }
+        XCTAssertTrue(page.waitForExistence(timeout: 15))
+        Thread.sleep(forTimeInterval: 1.8)
+        let original = try XCTUnwrap(progress())
+        let width = page.frame.width
+        let sign: CGFloat = vertical ? 1 : -1
+        func drag(inset: CGFloat, distance: CGFloat) {
+            let from = page.coordinate(withNormalizedOffset: CGVector(dx: vertical ? 0 : 1, dy: 0.53))
+                .withOffset(CGVector(dx: inset * sign, dy: 0))
+            from.press(forDuration: 0.06, thenDragTo: from.withOffset(CGVector(dx: distance * sign, dy: 0)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        drag(inset: 10, distance: width * 0.32)
+        XCTAssertEqual(progress(), original, "A system-edge gesture turned the page")
+        drag(inset: 30, distance: width * 0.065)
+        XCTAssertEqual(progress(), original, "A short drag failed to return to its starting position")
+        drag(inset: 100, distance: width * 0.45)
+        let advanced = try XCTUnwrap(progress())
+        attach(vertical ? "u5-turn-vertical" : "u5-turn-horizontal")
+        XCTAssertNotEqual(advanced, original)
+        drag(inset: width - 100, distance: -width * 0.45)
+        XCTAssertEqual(progress(), original, "Previous page must recover original progress")
+    }
+
+    func testRulerOnTextPDFAndComic() throws {
+        executionTimeAllowance = 300
+        continueAfterFailure = false
+        for kind in ["text", "pdf", "comic"] {
+            switch kind {
+            case "text": launch(quickTranslation: true)
+            case "pdf": try launchPaperPDF()
+            default:
+                openPaperFixture(["--jerreader-sample-book-ui-test", "--jerreader-comic-ui-test", "--jerreader-comic-turn-test"])
+            }
+            let slider = app.sliders.matching(NSPredicate(format: "label == %@", "快速调整阅读进度")).firstMatch
+            guard slider.waitForExistence(timeout: 24) else {
+                attach("u5-missing-ruler-" + kind)
+                return XCTFail("Ruler missing in " + kind)
+            }
+            Thread.sleep(forTimeInterval: 1.5)
+            let initial = try XCTUnwrap(progress())
+            let percent = try XCTUnwrap(Int(initial.dropLast()))
+            let fraction = CGFloat(percent) / 100
+            let mirrored = kind == "comic"
+            let width = slider.frame.width
+            let thumbX = 11 + (width - 22) * (mirrored ? 1 - fraction : fraction)
+            let left = slider.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            let start = left.withOffset(CGVector(dx: thumbX, dy: 0))
+            let end = left.withOffset(CGVector(dx: thumbX < width * 0.5 ? width * 0.89 : width * 0.11, dy: 0))
+            start.press(forDuration: 0.12, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.75)
+            let origin = element("reader-return-origin")
+            XCTAssertTrue(origin.waitForExistence(timeout: 10), kind)
+            attach("u5-ruler-" + kind)
+            origin.tap()
+            Thread.sleep(forTimeInterval: 2)
+            let restored = try XCTUnwrap(progress())
+            XCTAssertLessThanOrEqual(abs(try XCTUnwrap(Int(restored.dropLast())) - percent), 2)
+            app.terminate()
+        }
+    }
+
     // The gesture starts outside the visible paper. Taking coordinates from the
     // screen avoids XCTest moving them back inside the element's hit rectangle.
     func testTranslationAndWordCornerTouches() throws {

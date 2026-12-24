@@ -894,6 +894,38 @@ final class JerreaderParityShotsUITests: XCTestCase {
         XCTAssertFalse(app.switches["背景质感"].exists)
     }
 
+    func testNativeCoverPickerCanCancelBackToEditor() {
+        executionTimeAllowance = 145
+        continueAfterFailure = false
+        shelfLaunch("native")
+        defer { app.terminate() }
+        let spine = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "银河铁道之夜，还没读")).firstMatch
+        XCTAssertTrue(spine.waitForExistence(timeout: 8))
+        spine.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.1)
+        app.buttons["编辑书籍信息"].firstMatch.tap()
+        let editor = app.navigationBars["管理书籍"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        let choose = app.buttons["更换封面"].firstMatch
+        choose.tap()
+        let predicate = NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close", "完成", "Done"])
+        var close: XCUIElement?
+        for _ in 0..<15 {
+            Thread.sleep(forTimeInterval: 0.4)
+            if choose.exists && choose.isHittable { continue }
+            close = app.buttons.matching(predicate).allElementsBoundByIndex.first { $0.isHittable }
+            if close != nil { break }
+        }
+        guard let close else { return XCTFail("No dismissal control in the system image picker") }
+        close.tap()
+        XCTAssertTrue(choose.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(editor.exists)
+        XCTAssertFalse(app.buttons["撤销新封面"].exists)
+        editor.buttons["取消"].firstMatch.tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(element("home-primary").exists)
+    }
+
     func testNativeThemeChoicesPersist() throws {
         executionTimeAllowance = 300
         continueAfterFailure = false
