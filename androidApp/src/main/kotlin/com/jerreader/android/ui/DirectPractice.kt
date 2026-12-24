@@ -31,7 +31,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.room.withTransaction
 import com.jerreader.android.AppGraph
@@ -40,6 +39,7 @@ import com.jerreader.android.learning.*
 import com.jerreader.android.translation.StructuredModelChoice
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.ui.jerreaderPalette
+import com.jerreader.shared.ui.JerreaderSheetDialog
 import com.jerreader.shared.learning.ReaderPracticeRules
 import com.jerreader.shared.review.Fsrs
 import com.jerreader.shared.review.FsrsScheduler
@@ -211,37 +211,47 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
             }, modifier = Modifier.testTag("practice-try")) { Text("试一题") }
         }
     }
-    if (listing) Dialog({ listing = false }) {
-        Surface(shape = MaterialTheme.shapes.large) {
-            Column(Modifier.padding(16.dp)) {
-                TextButton({ listing = false }) { Text("完成") }
-                androidx.compose.foundation.lazy.LazyColumn {
+    // 已译句: a picked line is practised inside the same sheet, and 完成 there returns to the list (iOS pushes it).
+    if (listing) {
+        var picked by remember { mutableStateOf<PracticeLine?>(null) }
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        PracticeDialog(graph, listOfNotNull(picked), false, locations,
+            onDone = picked?.let { { picked = null } },
+            list = {
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), state = listState) {
                     items(listed.size) { i ->
                         val item = listed[i]
-                        TextButton({ start(listOf(item)) }, enabled = item in filtered) { Text(item.source + "\n" + (item.title ?: "来源未知"), maxLines = 3) }
+                        TextButton({ picked = item }, enabled = item in filtered, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(item.source, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(item.title ?: "来源未知", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
                     }
                 }
-            }
-        }
+            }) { listing = false }
     }
     if (playing.isNotEmpty()) PracticeDialog(graph, playing, reviewing, locations) { playing = emptyList() }
 }
 
+/** The practice sheet; with no [lines] it holds [list] under the title 已译句. */
 @Composable
 private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: Boolean,
-                           locations: Map<String, List<PracticeLine>> = emptyMap(), close: () -> Unit) {
-    val outcomes = remember { mutableStateListOf<String>() }
-    var showingResult by remember { mutableStateOf(false) }
-    var index by remember { mutableStateOf(0) }
+                           locations: Map<String, List<PracticeLine>> = emptyMap(), onDone: (() -> Unit)? = null,
+                           list: @Composable () -> Unit = {}, close: () -> Unit) {
+    val outcomes = remember(lines) { mutableStateListOf<String>() }
+    var showingResult by remember(lines) { mutableStateOf(false) }
+    var index by remember(lines) { mutableStateOf(0) }
     val context = LocalContext.current
-    if (showingResult) AlertDialog(onDismissRequest = { showingResult = false }, title = { Text("本次结果") },
-        text = { Column {
-            for (category in listOf("与原句一致", "提示后还原", "与原句不同", "只看答案后自评")) {
-                Text(category + "  " + outcomes.count { it == category })
-            }
-        } }, confirmButton = { TextButton({ showingResult = false }) { Text("返回") } })
-    Dialog(close) {
-        key(index) {
+    JerreaderSheetDialog(
+        title = if (lines.isEmpty()) "已译句" else (if (review) "今天复习 " else "练习 ") + "${index + 1} / ${lines.size}",
+        onDismiss = close,
+        allowMedium = false,
+        onAction = onDone
+    ) {
+        if (onDone != null) androidx.activity.compose.BackHandler(onBack = onDone)
+        if (lines.isEmpty()) list()
+        else key(index) {
             val line = lines[index]
             val alternatives = remember(line, locations) {
                 if (line.bookId != null) emptyList() else locations[line.source].orEmpty().filter {
@@ -278,12 +288,8 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                     catch (_: Exception) { note = "操作未完成，请重试。" } finally { busy = false }
                 }
             }
-            Surface(shape = MaterialTheme.shapes.large) {
-                Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text((if (review) "今天复习 " else "练习 ") + "${index + 1} / ${lines.size}")
-                        TextButton(close) { Text("完成") }
-                    }
+            Surface(Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface) {
+                Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(line.title ?: "来源未知", style = MaterialTheme.typography.labelMedium)
                     if (revealed || (pieces.isEmpty() && term.isEmpty())) Text(line.source, style = MaterialTheme.typography.titleLarge)
                     if (!revealed) {
@@ -405,6 +411,17 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                         else if (graded) Button({ showingResult = true }) { Text("看结果") }
                     }
                     if (note.isNotEmpty()) Text(note)
+                }
+            }
+        }
+    }
+    // After the sheet above so it opens on top of it.
+    if (showingResult) JerreaderSheetDialog(title = "本次结果", onDismiss = { showingResult = false }, allowMedium = false, actionLabel = "返回") {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            for (category in listOf("与原句一致", "提示后还原", "与原句不同", "只看答案后自评")) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(category)
+                    Text(outcomes.count { it == category }.toString())
                 }
             }
         }
