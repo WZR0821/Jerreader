@@ -74,7 +74,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 
 // Fade only the scrolling layer, leaving the scene and navigation bar intact.
-internal fun Modifier.settingsTopFade() = graphicsLayer {
+fun Modifier.settingsTopFade() = graphicsLayer {
     compositingStrategy = CompositingStrategy.Offscreen
 }.drawWithCache {
     val edge = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = 16.dp.toPx())

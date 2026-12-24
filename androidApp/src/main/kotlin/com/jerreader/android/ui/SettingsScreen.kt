@@ -134,6 +134,7 @@ import com.jerreader.shared.ui.SettingsWarningNote
 import com.jerreader.shared.ui.StoreLintel
 import com.jerreader.shared.ui.StoreTitle
 import com.jerreader.shared.ui.jerreaderCanvasBackground
+import com.jerreader.shared.ui.settingsTopFade
 import com.jerreader.shared.ui.jerreaderColors
 import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.storePanel
@@ -491,10 +492,13 @@ fun SettingsScreen(
         )
 
         SettingsRoute.OFFLINE -> Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
+            modifier = Modifier.jerreaderCanvasBackground(),
+            containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = { com.jerreader.shared.ui.JerreaderNavigationBar("离线资源", "翻译与 AI", { onRouteChanged(SettingsRoute.TRANSLATION) }) },
             bottomBar = bottomBar
-        ) { padding -> OfflineDictionaryScreen(graph.offlineDictionary, graph.localTranslationService, Modifier.padding(top = padding.calculateTopPadding())) }
+        ) { padding -> OfflineDictionaryScreen(graph.offlineDictionary, graph.localTranslationService,
+            Modifier.padding(top = padding.calculateTopPadding()).settingsTopFade()) }
 
         SettingsRoute.BACKUP -> BackupCenterScreen(graph = graph, onBack = back, bottomBar = bottomBar)
 
