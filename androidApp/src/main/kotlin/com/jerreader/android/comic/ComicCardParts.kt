@@ -225,14 +225,14 @@ internal fun ComicSourceRevisionDialog(
                         isManualEntry -> "输入的原文会记在这本书里，下次点到这里直接用。"
                         isPartial -> "只读到部分，把缺的字补上。改好的原文会记在这本书里。"
                         else -> "改好的原文会记在这本书里，下次点到这里直接用。"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = jerreaderPalette.secondaryText
+                    }
                 )
+                // iOS: the alert's own one-line field.
                 OutlinedTextField(
                     value = text,
                     onValueChange = onTextChange,
-                    singleLine = false,
+                    singleLine = true,
+                    placeholder = { Text("原文") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focus)
