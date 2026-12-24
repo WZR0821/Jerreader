@@ -251,17 +251,25 @@ fun TranslationCardSurface(
     sized: ReaderWindowSized? = null,
     /** Drawn over the card and not clipped by it: the corners that resize the window. */
     corners: (@Composable BoxScope.() -> Unit)? = null,
+    /**
+     * 3.0.0 SPEC 9.3: the tapped character, px in the root of this composition. Given, the window
+     * grows out of it in place of the plain reveal.
+     */
+    origin: (() -> Offset?)? = null,
     content: @Composable () -> Unit
 ) {
     val palette = jerreaderPalette
-    val shape = RoundedCornerShape(JerreaderRadius.card)
+    val appear = if (origin != null) rememberReaderWindowAppear() else null
+    val shape = RoundedCornerShape(appear?.corner(JerreaderRadius.card) ?: JerreaderRadius.card)
+    val row = remember(appear) { { index: Int -> appear?.row(index) ?: 1f } }
     val blurred = blurLevel > 0 && surfaceHasBlur()
     val paper = translationCardPaper(palette)
     val alpha = ReaderWindowSettings.resolvedOpacity(windowOpacity, blurred).toFloat()
     val edge = if (blurred || alpha >= 0.75f) Color.Transparent
         else paper.copy(alpha = 1f - alpha / 0.75f)
     Box(
-        modifier = modifier.jerreaderReveal(order = 0, rise = rise),
+        modifier = if (appear != null && origin != null) modifier.readerWindowAppear(appear, origin)
+            else modifier.jerreaderReveal(order = 0, rise = rise),
         propagateMinConstraints = true
     ) {
         // dropShadow also paints the inside of the shape. With a clear
@@ -295,7 +303,8 @@ fun TranslationCardSurface(
             contentColor = MaterialTheme.colorScheme.onSurface
         ) {
             CompositionLocalProvider(
-                LocalCardInkEdge provides edge, LocalReaderWindowSized provides sized, content = content
+                LocalCardInkEdge provides edge, LocalReaderWindowSized provides sized,
+                LocalReaderWindowRow provides row, content = content
             )
         }
         corners?.invoke(this)

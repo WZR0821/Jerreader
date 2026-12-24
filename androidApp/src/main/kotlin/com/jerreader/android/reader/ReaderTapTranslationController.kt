@@ -79,7 +79,9 @@ class ReaderTapTranslationController(
     private val timeSource: () -> Long = System::currentTimeMillis,
     /** Where the reader is, for 读过的句子 (2.10.0): the book and its position; null in tests without a reader. */
     private val readingOrigin: (() -> ReadingOrigin?)? = null,
-    private val onTranslationStarted: () -> Unit = {}
+    private val onTranslationStarted: () -> Unit = {},
+    /** 减弱动态效果: a tapped sentence takes its colour at once. */
+    private val reducesMotion: () -> Boolean = { false }
 ) {
     private var navigator: EpubNavigatorFragment? = null
     private var translationJob: Job? = null
@@ -123,6 +125,8 @@ class ReaderTapTranslationController(
             // during attach, because a selection can be created by a long
             // press before the Readium page finishes settling.
             installNativeSelectionBridge()
+            // A selection by hand: the wash of an earlier tap must not lie over it (SPEC 9.4).
+            navigator?.let { reader -> scope.launch { reader.evaluateJavascript(ReaderTapEffect.STOP_SCRIPT) } }
             tapGate?.noteLongPress()
             selectionMenusOpened += 1
             openSelectionMenu = mode
@@ -758,9 +762,13 @@ class ReaderTapTranslationController(
         val palette = ReaderSelectionVisualStyle.palette(appearance())
         val paint = selectionOutlinePaintScript(fill = palette.fillCss, stroke = palette.strokeCss)
         val configuredVertical = appearance().orientation == ReaderTextOrientation.VERTICAL
+        // 3.0.0 SPEC 9.4: what jerreaderTapEffect needs besides the marker itself.
+        val effect = "{x: ${point.x}, y: ${point.y}, characters: ${end - start}, " +
+            "fill: '${palette.fillCss}', stroke: '${palette.strokeCss}', reduced: ${reducesMotion()}}"
         return """
         (() => {
               ${ReaderSelectionTileScript.ALL}
+              ${ReaderTapEffect.SCRIPT}
               ${ReaderBlockScript.FUNCTION}
               const textNodes = (root) => {
                 const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
@@ -958,6 +966,9 @@ class ReaderTapTranslationController(
           const tiles = shapes.tiles;
           if (!jerreaderPaintSelectionOutline(overlay, shapes.outline.rings, $paint)) {
             overlay.remove();
+          } else {
+            jerreaderTapEffect(overlay, shapes.outline.rings, tiles,
+              Object.assign($effect, {vertical: vertical}));
           }
 
           // Keep the native range for handles and accessibility, but make its
@@ -1268,6 +1279,7 @@ class ReaderTapTranslationController(
     private fun clearHighlightScript(): String = """
         (() => {
           globalThis.__jerreaderQuickSelectionActive = false;
+          ${ReaderTapEffect.STOP_SCRIPT}
           document.getElementById('jerreader-selection-style')?.remove();
           document.getElementById('jerreader-quick-selection-highlight')?.remove();
           document.getElementById('jerreader-native-selection-highlight')?.remove();
@@ -1317,6 +1329,8 @@ class ReaderTapTranslationController(
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         val sourceText = page?.text ?: highlight
         if (onShortTapWordRequested != null && isSingleWord(sourceText)) {
+            // A single word gets the word window, not a washed page.
+            navigator?.evaluateJavascript(ReaderTapEffect.STOP_SCRIPT)
             // The word lookup card takes over this selection. Invalidate any
             // previous translation identity so a late retry cannot resurrect
             // the dismissed translation card.

@@ -169,7 +169,8 @@ fun ReaderWordWindowCard(
             onDismiss = onDismiss,
             onDrag = onDrag,
             onDraggingChange = onDraggingChange,
-            onDragEnd = onDragEnd
+            onDragEnd = onDragEnd,
+            modifier = Modifier.readerWindowRow(0)
         )
         val scrollState = key(phase, state.analysis.surfaceForm) { rememberScrollState() }
         if (scrollProbe != null) SideEffect { scrollProbe.state = scrollState }
@@ -179,6 +180,7 @@ fun ReaderWordWindowCard(
             Column(
                 modifier = Modifier
                     .weight(1f, fill = sized != null)
+                    .readerWindowRow(1)
                     .fillMaxWidth()
                     .windowFootFade(scrollState)
                     .verticalScroll(scrollState)
@@ -208,14 +210,14 @@ fun ReaderWordWindowCard(
             // window's footer: a long meaning scrolls above them and 详细 is never pushed below the fold.
             // While the dictionary is still asked there is nothing to act on, so no row.
             if (ReaderWordWindowFooter.isOffered(phase)) {
-                WordWindowFooter(
+                Box(Modifier.fillMaxWidth().readerWindowRow(2)) { WordWindowFooter(
                     phase = phase,
                     isInVocabulary = isInVocabulary,
                     isSpeaking = isSpeaking,
                     onSpeak = onSpeak,
                     onAddToVocabulary = onAddToVocabulary,
                     onDetail = onDetail
-                )
+                ) }
             }
         }
     }

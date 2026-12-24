@@ -126,6 +126,9 @@ data class ComicHighlight(
     val block: MangaReadBlock? = null
 )
 
+/** 3.0.0 SPEC 9.4: the [highlight] a tap just made, spreading from [tap] (0 to 1 of the page). */
+data class ComicTapEffect(val highlight: ComicHighlight, val tap: Offset, val characters: Int)
+
 /**
  * Where a tap landed, drawn as dashed lines before the text is read (2.2.3
  * §4.4); it belongs to request [serial] and goes when that request ends.
@@ -254,6 +257,15 @@ class ComicReaderSession(
     /** The card's block, line by line (2.2.3): what the page highlights and the card avoids. */
     var highlight by mutableStateOf<ComicHighlight?>(null)
         private set
+
+    /** 3.0.0 SPEC 9.4: set by a tap's reading, gone once the colour has spread. */
+    var tapEffect by mutableStateOf<ComicTapEffect?>(null)
+        private set
+    private var tapOrigin: Offset? = null
+
+    fun finishTapEffect(effect: ComicTapEffect) {
+        if (tapEffect === effect) tapEffect = null
+    }
 
     /**
      * 正在识字… with 取消 / 框选 / 手输 (2.2.3 §4.4): the serial of the request
@@ -951,6 +963,7 @@ class ComicReaderSession(
         }
         val x = unit.x.toDouble()
         val y = unit.y.toDouble()
+        tapOrigin = unit
         startReading(
             page = page,
             kind = ComicReadRequests.Kind.TAP,
@@ -1477,6 +1490,9 @@ class ComicReaderSession(
                     isRevised = corrected != null,
                     recognizedBlock = outcome.block
                 )
+                if (kind == ComicReadRequests.Kind.TAP) tapOrigin?.let { at ->
+                    highlight?.takeIf { it.page == page }?.let { tapEffect = ComicTapEffect(it, at, block.text.length) }
+                }
             }
             is MangaReadOutcome.Unreadable -> {
                 if (!manual && state.isNotText(page, outcome.bounds)) {

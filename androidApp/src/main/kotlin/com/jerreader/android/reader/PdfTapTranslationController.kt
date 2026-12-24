@@ -99,7 +99,9 @@ class PdfTapTranslationController(
      * shows or hides the bars, as before.
      */
     private val tapWords: TapWordService? = null,
-    private val onWordTap: (suspend (word: String, sentence: String?, language: LanguageCode?) -> Boolean)? = null
+    private val onWordTap: (suspend (word: String, sentence: String?, language: LanguageCode?) -> Boolean)? = null,
+    /** 3.0.0 SPEC 9.4: a tap marked a sentence: the tap, its line boxes, its page and its length (view px). */
+    private val onSentenceTapped: ((PointF, List<RectF>, RectF, Int) -> Unit)? = null
 ) : Closeable {
     private val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     private val renderer = PdfRenderer(descriptor)
@@ -294,7 +296,9 @@ class PdfTapTranslationController(
         lastSelectionPageIndex = pageIndex
         lastSelectionAtPageEdge = extracted.atPageEdge
         // Line by line (2.5.0): the reader draws them as one outline.
-        onHighlightChanged?.invoke(extracted.lines.ifEmpty { listOf(extracted.bounds) })
+        val lines = extracted.lines.ifEmpty { listOf(extracted.bounds) }
+        onHighlightChanged?.invoke(lines)
+        onSentenceTapped?.invoke(PointF(point.x, point.y), lines, RectF(pageRect), extracted.text.length)
         val preferences = settings.preferences.value
         val request = TranslationRequest(
             text = extracted.text,

@@ -12,6 +12,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -135,7 +138,10 @@ import com.jerreader.android.reader.PreviousEncounterRow
 import com.jerreader.android.reader.PreviousEncounterWordDetail
 import com.jerreader.android.reader.ReaderAIActions
 import com.jerreader.android.reader.ReaderSettingsSheet
+import com.jerreader.android.reader.ReaderTapEffect
 import com.jerreader.android.reader.ReaderWindowCorners
+import com.jerreader.android.reader.drawTapRipple
+import com.jerreader.android.reader.drawTapSpread
 import com.jerreader.android.reader.ReaderWindowLayoutRequest
 import com.jerreader.android.reader.ReaderWindowUserSize
 import com.jerreader.android.reader.ReaderWindowLayoutState
@@ -203,6 +209,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.jerreader.shared.ui.LocalJerreaderReduceMotion
+import com.jerreader.shared.ui.ReaderWindowClosing
+import com.jerreader.shared.ui.ReaderWindowClosingShell
 import com.jerreader.shared.ui.TranslationCardLanguages
 import com.jerreader.shared.ui.TranslationCardSource
 import com.jerreader.shared.ui.TranslationCardHeaderMetrics
@@ -1511,6 +1519,42 @@ internal fun ComicPage(
                     }
                 }
 
+                // 3.0.0 SPEC 9.4: a tapped balloon takes its colour outwards from the
+                // finger; the picture is never washed.
+                val tapped = session.tapEffect?.takeIf { it.highlight === highlight }
+                fun inView(x: Double, y: Double) =
+                    Offset(origin.x + x.toFloat() * drawn.width, origin.y + y.toFloat() * drawn.height)
+                val tapPoint = tapped?.let { inView(it.tap.x.toDouble(), it.tap.y.toDouble()) } ?: Offset.Zero
+                val tapCells = remember(tapped, frame, translatedHighlight) {
+                    tapped?.let { effect ->
+                        val block = effect.highlight.block
+                        // The boxes the outline is drawn from: the translation's, a slanted
+                        // block's one box, else its lines.
+                        val lines = translatedHighlight?.let { listOf(it) }
+                            ?: block?.takeIf { ComicSelectionOutline.isBoxed(it) }?.let { listOf(it.textBounds) }
+                            ?: effect.highlight.rects
+                        ReaderTapEffect.cells(
+                            lines.map { line ->
+                                androidx.compose.ui.geometry.Rect(
+                                    inView(line.x, line.y),
+                                    inView(line.x + line.width, line.y + line.height)
+                                )
+                            },
+                            tapPoint,
+                            vertical = translatedHighlight == null && block?.isVertical == true,
+                            characters = effect.characters
+                        )
+                    }.orEmpty()
+                }
+                val tapEnd = ReaderTapEffect.durationMillis(tapCells).toFloat()
+                val reduceMotion = LocalJerreaderReduceMotion.current
+                val tapClock = remember(tapped) { Animatable(if (tapped == null || reduceMotion) tapEnd else 0f) }
+                LaunchedEffect(tapClock) {
+                    if (tapped == null) return@LaunchedEffect
+                    if (tapClock.value < tapEnd) tapClock.animateTo(tapEnd, tween(tapEnd.toInt(), easing = LinearEasing))
+                    session.finishTapEffect(tapped)
+                }
+
                 Canvas(Modifier.fillMaxSize()) {
                     val blockPad = 3.dp.toPx() / scale
                     fun place(rect: ComicUnitRect, pad: Float = blockPad) = Pair(
@@ -1589,8 +1633,13 @@ internal fun ComicPage(
                     // its outer edge (2.5.0; one box per line in 2.2.3).
                     if (selectedRects.isEmpty()) {
                         highlightPath?.let { path ->
-                            drawPath(path, selectionFill)
-                            drawPath(path, selectionStroke, style = outline)
+                            if (tapped != null && tapClock.value < tapEnd) {
+                                drawTapSpread(path, tapCells, tapClock.value, selectionFill)
+                                drawTapRipple(tapPoint, tapClock.value, selectionFill, selectionStroke, 28.dp.toPx() / scale)
+                            } else {
+                                drawPath(path, selectionFill)
+                                drawPath(path, selectionStroke, style = outline)
+                            }
                         }
                     }
                     // A box being dragged (框选), as iOS's selection layer.
@@ -1695,6 +1744,13 @@ private fun ComicSelectionKnob(
                 .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape)
         )
     }
+}
+
+/** Where the comic's card was last placed, for the way it leaves. */
+private class ComicLastWindow {
+    var frame: androidx.compose.ui.geometry.Rect? = null
+    var anchor: Offset? = null
+    var page = 0
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -1915,6 +1971,22 @@ private fun ComicFloatingTranslationLayer(
         )
     }
 
+    // 3.0.0 SPEC 9.3: the closed card's paper goes back into its balloon.
+    val lastWindow = remember { ComicLastWindow() }
+    var closedWindow by remember { mutableStateOf<ReaderWindowClosing?>(null) }
+    val closingWindow = remember(cardState == null) {
+        val frame = lastWindow.frame.takeIf { cardState == null }
+        lastWindow.frame = null
+        frame?.let {
+            ReaderWindowClosing(it, lastWindow.anchor.takeIf { lastWindow.page == session.currentPage })
+        }
+    }
+    if (closingWindow != null && closingWindow !== closedWindow) {
+        Box(Modifier.fillMaxSize()) {
+            ReaderWindowClosingShell(closingWindow) { closedWindow = closingWindow }
+        }
+    }
+
     if (cardState == null) return
     // 手输 before anything is typed, in the dialog: no card yet, as iOS's 输入原文.
     if (editsInDialog && cardState.isManualEntry && cardState.block.text.isEmpty()) return
@@ -2077,6 +2149,11 @@ private fun ComicFloatingTranslationLayer(
             onPlaced = { x, y, width, height ->
                 floatingCardSizePx[0] = width
                 floatingCardSizePx[1] = height
+                lastWindow.frame = androidx.compose.ui.geometry.Rect(
+                    x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat()
+                )
+                lastWindow.anchor = anchorBounds?.let { Offset(it.centerX(), it.centerY()) }
+                lastWindow.page = cardState.page
                 // Expansion can nudge a dragged card clear of the balloon. Use that
                 // settled position on the next resize and at the start of a new drag.
                 // The keyboard only moves it temporarily.
@@ -2124,6 +2201,8 @@ private fun ComicFloatingTranslationLayer(
 
         TranslationCardSurface(
             modifier = cardModifier.testTag("comic_floating_translation_card"),
+            // 3.0.0 SPEC 9.3: out of the tapped balloon.
+            origin = { anchorBounds?.let { Offset(it.centerX(), it.centerY()) } },
             dragging = floatingCardDragging || userWindow.resizing,
             sized = userWindow.shown,
             corners = {

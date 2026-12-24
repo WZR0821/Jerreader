@@ -27,6 +27,12 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -816,6 +822,12 @@ class ReaderActivity : AppCompatActivity() {
 
     /** The size, in pixels, the floating window was last laid out at; what a throw measures its 40% by. */
     private var floatingCardSizePx: Pair<Int, Int> = 0 to 0
+    /** 3.0.0 SPEC 9.3: where the window on screen was last placed (layer px), for its closing. */
+    private var windowFramePx: RectF? = null
+    private var closingWindow by mutableStateOf<com.jerreader.shared.ui.ReaderWindowClosing?>(null)
+    /** 3.0.0 SPEC 9.4: the sentence a tap just marked on a PDF page, in the PDF view's pixels. */
+    private var pdfTapEffect by mutableStateOf<PdfTapEffect?>(null)
+    private class PdfTapEffect(val rects: List<RectF>, val tap: PointF, val page: RectF, val characters: Int)
 
     private data class PendingAnnotation(
         val selectedText: String,
@@ -1909,7 +1921,8 @@ class ReaderActivity : AppCompatActivity() {
                     onBlankTap = ::handleContentTap,
                     tapGate = tapGate,
                     longPressPoint = { longPressAim.lastDownPoint },
-                    readingOrigin = ::currentReadingOrigin
+                    readingOrigin = ::currentReadingOrigin,
+                    reducesMotion = ::systemReducesMotion
                 )
                 tapTranslationController = tapController
                 val navigatorFactory = EpubNavigatorFactory(openedPublication)
@@ -2260,6 +2273,9 @@ class ReaderActivity : AppCompatActivity() {
             onStateChanged = ::showTranslation,
             onHapticFeedback = ::performTranslationHaptic,
             onHighlightChanged = ::updateSelectionHighlight,
+            onSentenceTapped = { tap, lines, page, characters ->
+                pdfTapEffect = PdfTapEffect(lines, tap, page, characters)
+            },
             onSelectionInvalidated = ::clearTransientCardPresentation,
             onBlankTap = ::handleContentTap,
             tapGate = pdfTapGate,
@@ -3354,6 +3370,12 @@ class ReaderActivity : AppCompatActivity() {
             if (controller !== pdfTranslationController || selectionRects.isEmpty() ||
                 controller.selectionGeometry() != geometry || controller.selectionPageIndex() != pageIndex ||
                 controller.viewportSignature() != viewport) return@launch
+            // The page moved: the wash and the spreading colour do not follow it (SPEC 9.4).
+            pdfTapEffect?.let { effect ->
+                if (effect.rects.size != mapped.size || effect.rects.zip(mapped).any { (old, new) ->
+                        kotlin.math.abs(old.left - new.left) > 1f || kotlin.math.abs(old.top - new.top) > 1f
+                    }) pdfTapEffect = null
+            }
             if (floatingCardDragging || userWindow.size != null || cardDragX != 0f || cardDragY != 0f) {
                 selectionRects = mapped
             } else {
@@ -3642,6 +3664,7 @@ class ReaderActivity : AppCompatActivity() {
                 probe = if (translation != null || lookup != null) scrollProbe else null,
                 onPlaced = { x, y, width, height ->
                     floatingCardSizePx = width to height
+                    windowFramePx = RectF(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat())
                     val placement = floatingCardPlacement
                     // The corner the window would have with no drag: what a drag starts from and adds to.
                     if (userWindow.size == null && cardDragX == 0f && cardDragY == 0f) {
@@ -4062,7 +4085,35 @@ class ReaderActivity : AppCompatActivity() {
                 )
             },
             windowOpacity = opacity, blurLevel = 0,
+            origin = ::readerWindowOrigin,
             content = content
+        )
+    }
+
+    /** The tapped character in the floating layers' content (px), null when nothing is anchored. */
+    private fun readerWindowOrigin(): Offset? {
+        if (!hasSelectionAnchor) return null
+        val box = focusRectPx ?: RectF(
+            minOf(anchorLeftPx, anchorRightPx).toFloat(), minOf(anchorTopPx, anchorBottomPx).toFloat(),
+            maxOf(anchorLeftPx, anchorRightPx).toFloat(), maxOf(anchorTopPx, anchorBottomPx).toFloat()
+        )
+        // A PDF tap is in its view's pixels, an EPUB tap in the page's CSS pixels.
+        val scale = if (pdfPublicationOpen) 1f else resources.displayMetrics.density
+        val tap = if (pdfPublicationOpen) pdfTranslationController?.focusPoint()
+            else tapTranslationController?.focusPoint()
+        val x = tap?.let { it.x * scale + readerContentLeftPx } ?: box.centerX()
+        val y = tap?.let { it.y * scale + readerContentTopPx } ?: box.centerY()
+        return Offset(x.coerceIn(box.left, box.right), y.coerceIn(box.top, box.bottom))
+    }
+
+    /** Before a window goes: what draws its paper back into the character, or fades it where it is. */
+    private fun beginWindowClosing(intoCharacter: Boolean) {
+        val frame = windowFramePx ?: return
+        windowFramePx = null
+        if (floatingLayer?.visibility != View.VISIBLE) return
+        closingWindow = com.jerreader.shared.ui.ReaderWindowClosing(
+            androidx.compose.ui.geometry.Rect(frame.left, frame.top, frame.right, frame.bottom),
+            if (intoCharacter) readerWindowOrigin() else null
         )
     }
 
@@ -4191,6 +4242,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun dismissTranslation() {
+        if (currentTranslationState != null) beginWindowClosing(intoCharacter = true)
         windowTrigger = null
         if (currentTranslationState != null) readerTapGate?.noteWindowClosed()
         graph.speechService.stop()
@@ -4274,6 +4326,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun resetTransientReaderState() {
+        if (isReaderWindowOpen()) beginWindowClosing(intoCharacter = false)
         selectionRects = emptyList()
         hasSelectionAnchor = false
         tapTranslationController?.clearSelection()
@@ -4881,6 +4934,11 @@ class ReaderActivity : AppCompatActivity() {
 
     @androidx.compose.runtime.Composable
     private fun SelectionHighlightLayer() {
+        closingWindow?.let { closing ->
+            com.jerreader.shared.ui.ReaderWindowClosingShell(closing) {
+                if (closingWindow === closing) closingWindow = null
+            }
+        }
         val rects = selectionRects
         val persistedRects = pdfAnnotationRects
         if (rects.isEmpty() && persistedRects.isEmpty()) return
@@ -4889,6 +4947,29 @@ class ReaderActivity : AppCompatActivity() {
         val stroke = selectionPalette.strokeArgb.toComposeColor()
         val persistedTint = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f)
         val top = readerContentTopPx.toFloat()
+        // 3.0.0 SPEC 9.4: only the sentence a tap just marked spreads its colour and washes the page.
+        val effect = pdfTapEffect?.takeIf { it.rects == rects }
+        val reduceMotion = com.jerreader.shared.ui.LocalJerreaderReduceMotion.current
+        val cells = androidx.compose.runtime.remember(effect) {
+            effect?.let { tapped ->
+                ReaderTapEffect.cells(
+                    tapped.rects.map { androidx.compose.ui.geometry.Rect(it.left, it.top, it.right, it.bottom) },
+                    Offset(tapped.tap.x, tapped.tap.y),
+                    // As the outline decides: most lines clearly taller than wide.
+                    vertical = tapped.rects.count { it.height() > it.width() * 1.5f } * 2 > tapped.rects.size,
+                    characters = tapped.characters
+                )
+            }.orEmpty()
+        }
+        val end = ReaderTapEffect.durationMillis(cells).toFloat()
+        val clock = androidx.compose.runtime.remember(effect) {
+            Animatable(if (effect == null || reduceMotion) end else 0f)
+        }
+        LaunchedEffect(clock) {
+            if (clock.value < end) clock.animateTo(end, tween(end.toInt(), easing = LinearEasing))
+        }
+        val barsTop = if (isChromeVisible) (topChromeHeightPx - systemBarTopPx).coerceAtLeast(0) else 0
+        val barsBottom = if (isChromeVisible) (bottomChromeHeightPx - systemBarBottomPx).coerceAtLeast(0) else 0
         Canvas(modifier = Modifier.fillMaxSize()) {
             persistedRects.forEach { rect ->
                 drawRoundRect(
@@ -4908,8 +4989,30 @@ class ReaderActivity : AppCompatActivity() {
                     dx = readerContentLeftPx.toFloat(),
                     dy = top
                 )
-                drawPath(outline, tint)
-                drawPath(outline, stroke, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1f))
+                val elapsed = if (effect == null) end else clock.value
+                if (effect != null) {
+                    // The rest of the page under 70% of its own white paper, the sentence cut out.
+                    val wash = if (reduceMotion) 1f else (elapsed / ReaderTapEffect.DIM_MILLIS).coerceIn(0f, 1f)
+                    val washTop = maxOf(effect.page.top + top, barsTop.toFloat())
+                    val washBottom = minOf(effect.page.bottom + top, size.height - barsBottom)
+                    clipPath(outline, ClipOp.Difference) {
+                        drawRect(
+                            androidx.compose.ui.graphics.Color.White.copy(alpha = ReaderTapEffect.DIM_ALPHA * wash),
+                            Offset(effect.page.left + readerContentLeftPx, washTop),
+                            Size(effect.page.width(), (washBottom - washTop).coerceAtLeast(0f))
+                        )
+                    }
+                }
+                if (effect != null && elapsed < end) {
+                    val local = selectionOutlinePath(rects, density = density)
+                    translate(readerContentLeftPx.toFloat(), top) {
+                        drawTapSpread(local, cells, elapsed, tint)
+                        drawTapRipple(Offset(effect.tap.x, effect.tap.y), elapsed, tint, stroke, 28.dp.toPx())
+                    }
+                } else {
+                    drawPath(outline, tint)
+                    drawPath(outline, stroke, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1f))
+                }
             }
         }
     }
@@ -5502,6 +5605,7 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun dismissWordLookup() {
         if (currentWordLookupState != null) {
+            beginWindowClosing(intoCharacter = true)
             readerTapGate?.noteWindowClosed()
             graph.speechService.stop()
         }

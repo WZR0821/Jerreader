@@ -409,7 +409,8 @@ fun TranslationCard(
                 onDismiss = onDismiss,
                 onDrag = onDrag,
                 onDraggingChange = onDraggingChange,
-                onDragEnd = onDragEnd
+                onDragEnd = onDragEnd,
+                modifier = Modifier.readerWindowRow(0)
             )
             TranslationCardBody(
                 state = state,
@@ -434,9 +435,9 @@ fun TranslationCard(
                 // The header keeps its 44dp; the body scrolls in what is
                 // left, so a long card fills its maximum.
                 scrollProbe = scrollProbe,
-                modifier = if (boundedHeight) Modifier.weight(1f, fill = fills) else Modifier
+                modifier = (if (boundedHeight) Modifier.weight(1f, fill = fills) else Modifier).readerWindowRow(1)
             )
-            footer?.invoke()
+            footer?.let { actions -> Box(Modifier.fillMaxWidth().readerWindowRow(2)) { actions() } }
         }
     }
 }
