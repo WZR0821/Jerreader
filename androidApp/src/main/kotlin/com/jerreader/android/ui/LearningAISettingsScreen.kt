@@ -252,6 +252,9 @@ internal fun LearningAISettingsPage(
                     } else if (reminder.needsPermissionRequest() && Build.VERSION.SDK_INT >= 33) {
                         pendingAction = "reminder"
                         permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    } else if (!reminder.notificationsAllowed()) {
+                        // Switched off in the system settings: iOS leaves the toggle off and says where.
+                        notice = "通知没有开启。请到 系统设置 › 通知 › Jerreader 允许后再打开。"
                     } else {
                         setSettings { it.copy(reminderEnabled = true) }
                         notice = null
@@ -310,7 +313,9 @@ internal fun LearningAISettingsPage(
                     selected = "",
                     onSelect = { id -> clearBook = books.firstOrNull { it.first == id } },
                     modifier = Modifier.testTag("learningAI-clearBook"),
-                    showDivider = false
+                    showDivider = false,
+                    // iOS `Menu("按书清空")`: an accent label, no value or chevron.
+                    menuLabel = true
                 )
             }
         }
