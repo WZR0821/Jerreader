@@ -71,7 +71,6 @@ import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.jerreaderPaperCard
 import com.jerreader.shared.ui.jerreaderQuoteBar
 import com.jerreader.shared.ui.plainSecondary
-import com.jerreader.shared.ui.plainTertiary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -808,21 +807,23 @@ private fun QuizQuestionPage(
             item(key = "pre-actions") {
                 LearningActions {
                     LearningButton(
-                        onClick = {
+                        // A used hint only stops taking taps; its words stay readable.
+                        onClick = hint@{
+                            if (hinted) return@hint
                             hinted = true
                             when (view) {
                                 is QuizQuestionView.Choice -> hidden = view.options.indices.filter { it != view.answer }.shuffled().take(2).toSet()
                                 is QuizQuestionView.Order -> if (ordered.isEmpty()) ordered = listOf(view.order.first())
                             }
                         },
-                        enabled = !hinted && !submitting, kind = LearningButtonKind.PLAIN, modifier = Modifier.testTag("quiz-hint")
-                    ) { Text(if (hinted) "已看提示" else "看提示") }
+                        enabled = !submitting, kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("quiz-hint")
+                    ) { Text(if (hinted) "已看提示" else "看提示", color = if (hinted) secondary else Color.Unspecified) }
                 }
             }
         } else {
             item(key = "result") {
                 val right = given.correct
-                Column(Modifier.testTag("quiz-feedback").fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LearningCard(Modifier.testTag("quiz-feedback")) {
                     Text(
                         if (right) (if (hinted) "答对了（使用了提示）" else "答对了") else "答错了",
                         style = JerreaderLearningType.headline, color = if (right) jerreaderPalette.jade else jerreaderPalette.vermilion
@@ -908,11 +909,17 @@ private enum class OptionMark { IDLE, CORRECT, WRONG, DIM }
 private fun QuizOption(text: String, mark: OptionMark, tag: String, onClick: () -> Unit) {
     // iOS: a mutedSurface tile of radius 14 without an edge; once answered a check or an x closes the row.
     val shape = RoundedCornerShape(JerreaderRadius.control)
+    val wash = when (mark) {
+        OptionMark.CORRECT -> jerreaderPalette.jade.copy(alpha = 0.14f)
+        OptionMark.WRONG -> jerreaderPalette.vermilion.copy(alpha = 0.14f)
+        else -> Color.Transparent
+    }
     Row(
         Modifier
             .testTag(tag)
             .fillMaxWidth()
             .background(LocalJerreaderColors.current.mutedSurface, shape)
+            .background(wash, shape)
             .clip(shape)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onClick)
             .heightIn(min = 48.dp)
@@ -922,7 +929,7 @@ private fun QuizOption(text: String, mark: OptionMark, tag: String, onClick: () 
     ) {
         Text(
             text, modifier = Modifier.weight(1f), style = JerreaderLearningType.body,
-            color = if (mark == OptionMark.DIM) MaterialTheme.colorScheme.plainTertiary else MaterialTheme.colorScheme.onSurface
+            color = if (mark == OptionMark.DIM) MaterialTheme.colorScheme.plainSecondary else MaterialTheme.colorScheme.onSurface
         )
         when (mark) {
             OptionMark.CORRECT -> JerreaderGlyph(JerreaderIcon.CHECK_CIRCLE_FILLED, jerreaderPalette.jade, Modifier.size(20.dp))
@@ -937,7 +944,7 @@ private fun LazyListScope.orderItems(
     onPick: (Int) -> Unit, onUndo: (Int) -> Unit, onConfirm: () -> Unit
 ) {
     item(key = "order") {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LearningCard {
             Text(
                 if (ordered.isEmpty()) "点下面的小段，按原句顺序排。" else ordered.joinToString("") { view.parts[it] },
                 style = JerreaderLearningType.body,
