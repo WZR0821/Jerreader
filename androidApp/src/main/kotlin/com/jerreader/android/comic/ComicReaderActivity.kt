@@ -194,6 +194,7 @@ import com.jerreader.shared.ui.ReaderPageTranslationToggle
 import com.jerreader.shared.ui.ReaderRulerOverlay
 import com.jerreader.shared.ui.ReaderRulerSheets
 import com.jerreader.shared.ui.ReaderRulerState
+import com.jerreader.shared.ui.ReaderActivityPill
 import com.jerreader.shared.ui.ReaderToastHost
 import com.jerreader.shared.ui.ReaderTopChrome
 import com.jerreader.shared.ui.TranslationMenuEntry
@@ -668,13 +669,16 @@ private fun ComicReaderScreen(
             (if (chromeShown) maxOf(topChromeHeightPx, statusBarTopPx) else statusBarTopPx).toDp() + 10.dp
         }
         // iOS `ReaderCardAIToastView` of the card (已复制译文 …), 8dp under the top bar.
+        val rereading = session.rereadActivity?.takeIf { session.readingIndicator == null && !session.boxSelectionMode }
         ReaderToastHost(
-            toast = session.toast,
+            toast = session.toast.takeIf { rereading == null },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = topPad - 2.dp)
         )
         session.alertMessage?.let { message -> ReaderAlert(message, onDismiss = session::dismissAlert) }
+        // iOS `readerActivityIndicator`, 8dp under the top bar, in the other bars' place.
+        rereading?.let { ReaderActivityPill(it, Modifier.align(Alignment.TopCenter).padding(top = topPad - 2.dp)) }
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -705,6 +709,7 @@ private fun ComicReaderScreen(
                     actions = listOf(ComicPillAction("取消", session::endBoxSelection)),
                     modifier = Modifier.testTag("comic_box_mode_hint")
                 )
+                rereading != null -> Unit
                 // 这里没认出字 offers 手输 for that block (2.6.0).
                 notice != null -> ComicNoticePill(
                     message = notice,
@@ -733,7 +738,7 @@ private fun ComicReaderScreen(
             }
 
             val stateNotice = session.stateNotice
-            if (stateNotice != null && notice == null) {
+            if (stateNotice != null && notice == null && rereading == null) {
                 val pillShape = CircleShape
                 val action = stateNotice.notice.action
                 Surface(

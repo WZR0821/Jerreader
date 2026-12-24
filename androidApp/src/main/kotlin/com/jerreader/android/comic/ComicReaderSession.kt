@@ -273,6 +273,11 @@ class ComicReaderSession(
      * when nothing is shown. Only that request's end clears it.
      */
     var readingIndicator by mutableStateOf<Long?>(null)
+
+    /** iOS `readerActivityMessage` while a card's block is read again in another language. */
+    var rereadActivity by mutableStateOf<String?>(null)
+        private set
+    private var rereadSerial = 0
         private set
 
     /** Where the request under way landed, before its text is read (2.2.3 §4.4). */
@@ -1640,9 +1645,18 @@ class ComicReaderSession(
         readAgainWith: MangaPageTextReader? = null
     ) {
         translateJob?.cancel()
+        // Only the latest request's line is up; an older one cancelled here must not clear a newer one.
+        val serial = ++rereadSerial
+        rereadActivity = readAgainWith?.let {
+            "正在按${initial.sourceChoice?.let { choice -> TranslationCardLanguagePolicy.name(choice) } ?: "原来的"}重新识字…"
+        }
         translateJob = scope.launch {
             val target = if (readAgainWith != null) {
-                readAgain(initial, readAgainWith) ?: return@launch
+                try {
+                    readAgain(initial, readAgainWith)
+                } finally {
+                    if (rereadSerial == serial) rereadActivity = null
+                } ?: return@launch
             } else {
                 initial
             }
@@ -1951,6 +1965,7 @@ class ComicReaderSession(
         cancelReading()
         if (!keepSelection) clearSelection()
         translateJob?.cancel()
+        rereadActivity = null
         visionJob?.cancel()
         aiActions.reset()
         readingLens.dismiss()
