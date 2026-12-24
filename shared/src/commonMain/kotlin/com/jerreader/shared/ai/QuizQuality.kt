@@ -20,7 +20,12 @@ object QuizTextGate {
 
     private fun isLetter(point: Int) = if (point <= 0xffff) point.toChar().isLetter() else point in 0x20000..0x323af
 
-    fun admits(source: String, translation: String, language: String): Boolean {
+    private val whitespace = Regex("[\\s\\p{Z}]+")
+    fun line(text: String): String = text.trim().replace(whitespace, " ")
+
+    fun admits(raw: String, translated: String, language: String): Boolean {
+        val source = line(raw)
+        val translation = line(translated)
         return admitsSource(source, language) && clean(translation) && source.trim() != translation.trim() &&
             MangaUnicode.codePoints(translation).any(::isLetter)
     }
@@ -35,10 +40,46 @@ object QuizTextGate {
     }
 
     fun key(text: String): String = compatibilityComposed(text)
-        .filterNot { it.isWhitespace() || it.category in punctuation }.trimEnd { it in STOPS }
+        .filterNot { it.isWhitespace() || it.category in punctuation }
+        .let { original -> original.trimEnd { it in STOPS }.ifEmpty { original } }
 
     fun distinct(options: List<String>): Boolean = options.size == 4 && options.all(::clean) &&
         options.map(::key).toSet().let { it.size == 4 && "" !in it }
+
+    private val pairs = mapOf('（' to '）', '(' to ')', '「' to '」', '『' to '』', '“' to '”', '‘' to '’', '"' to '"', '\'' to '\'')
+    private val explanation = Regex("""(?:（[^（）]*）|\([^()]*\))$""")
+
+    private fun paired(text: String): String {
+        val stack = mutableListOf<Pair<Char, Int>>()
+        val discard = mutableSetOf<Int>()
+        fun latin(i: Int) = text.getOrNull(i)?.let { it.code < 128 && it.isLetter() } == true
+        text.forEachIndexed { i, char ->
+            if ((char == '\'' || char == '’') && latin(i - 1) && latin(i + 1)) return@forEachIndexed
+            when {
+                stack.lastOrNull()?.first == char -> stack.removeAt(stack.lastIndex)
+                char in pairs -> stack.add(pairs.getValue(char) to i)
+                char in pairs.values -> discard.add(i)
+            }
+        }
+        stack.forEach { discard.add(it.second) }
+        return text.filterIndexed { i, _ -> i !in discard }.trim()
+    }
+
+    fun choices(answer: String, distractors: List<String>): List<String>? {
+        val choices = mutableListOf(paired(answer))
+        val seen = mutableSetOf(key(choices.first()))
+        for (raw in distractors) {
+            if (!clean(raw)) continue
+            val text = paired(raw)
+            val normalized = key(text)
+            if (normalized.isNotEmpty() && seen.add(normalized)) choices.add(text)
+            if (choices.size == 4) break
+        }
+        if (choices.size != 4) return null
+        val stripped = choices.map { it.replace(explanation, "").trim() }
+        val result = if (choices.indices.any { choices[it] == stripped[it] }) stripped else choices
+        return result.takeIf(::distinct)
+    }
 
     fun contains(source: String, focus: String): Boolean {
         val pieces = focus.split('…', '～').filter(String::isNotEmpty)
@@ -67,7 +108,7 @@ object QuizTextGate {
     }
 
     fun blockedKey(source: String) =
-        "quizBlocked:" + com.jerreader.shared.learning.Sha256.hex(source.trim().encodeToByteArray())
+        "quizBlocked:" + com.jerreader.shared.learning.Sha256.hex(line(source).encodeToByteArray())
 
     fun original(payload: JsonValue.Obj): String? {
         payload.string("source")?.let { return it }
@@ -96,7 +137,7 @@ object QuizTextGate {
         val source = original(payload) ?: return false
         if (payload.string("y") != null) return true
         val language = if (source.all { !it.isLetter() || it.code < 128 }) "en" else "ja"
-        if (!admitsSource(source, language)) return false
+        if (!admitsSource(line(source), language)) return false
         if (payload.string("type") == "sentence_order") return true
         val choices = payload.array("options")?.map { (it as? JsonValue.Str)?.value ?: return false } ?: return false
         val answer = (payload["answer"] as? JsonValue.Num)?.raw?.toIntOrNull() ?: return false

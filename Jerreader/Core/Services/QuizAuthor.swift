@@ -22,9 +22,9 @@ enum QuizAuthor {
     }
 
     static func system(_ rows: [QuizMaterial]) -> String {
-        var system = QuizAuthorPrompt.system
+        var system = QuizAuthorPrompt.system + "\n原句是日语、英语或别的外语都照样出，不因为语种跳过。"
         if let type = rows.first?.type, let code = codes[type] { system += "\n这组只出 " + code + "。" }
-        if rows.contains(where: { !$0.fragment.isEmpty }) { system += "\n给了考点的只考它。" }
+        if rows.contains(where: { !$0.fragment.isEmpty }) { system += "\n每行第四列是指定的考点：f必须和第四列一字不差，只考它在这句里的意思或用法，不许另挑，也不许加长、缩短；这样的行只出w、g、c。" }
         return system
     }
 
@@ -58,9 +58,10 @@ struct AuthoredQuizValidator: JerreaderStructuredValidator, Sendable {
     private func draft(_ source: QuizMaterial, _ row: JerreaderJSONValue) -> QuizDraft? {
         guard let code = row["t"]?.stringValue, source.type == "auto" || QuizAuthor.codes[source.type] == code,
               let focus = row["f"]?.stringValue, source.fragment.isEmpty || source.fragment == focus,
-              let answer = row["a"]?.stringValue, let distractors = row["d"]?.arrayValue, distractors.count == 3,
-              let why = row["y"]?.stringValue, !LearningText.isBlank(why), why.utf16.count <= 500,
-              QuizTextGate.distinct([answer] + distractors.compactMap(\.stringValue)) else { return nil }
+              let answer = row["a"]?.stringValue, let distractors = row["d"]?.arrayValue,
+              let why = row["y"]?.stringValue, !LearningText.isBlank(why), why.utf16.count <= 500 else { return nil }
+        guard let cleaned = QuizTextGate.choices(answer, distractors.compactMap(\.stringValue)) else { return nil }
+        let options = Array(cleaned.dropFirst())
         var material = source
         var shown = source.sentence
         let prompt: String
@@ -73,7 +74,7 @@ struct AuthoredQuizValidator: JerreaderStructuredValidator, Sendable {
             material.type = QuizTypes.grammarChoice
             prompt = "这句里的「\(focus)」表示什么？"
         case "c":
-            guard answer == focus, let gap = LearningText.replacingFirst(of: focus, in: shown, with: "＿＿") else { return nil }
+            guard answer == focus, cleaned[0] == focus, let gap = LearningText.replacingFirst(of: focus, in: shown, with: "＿＿") else { return nil }
             material.type = QuizTypes.cloze
             shown = gap
             prompt = "选出填入空格的词"
@@ -84,8 +85,7 @@ struct AuthoredQuizValidator: JerreaderStructuredValidator, Sendable {
         default: return nil
         }
         material.fragment = code == "m" ? source.sentence : focus
-        let options = distractors.compactMap(\.stringValue)
-        guard let base = QuizValidator(materials: [material], random: random).choice(material, correct: answer,
+        guard let base = QuizValidator(materials: [material], random: random).choice(material, correct: cleaned[0],
               distractors: options, prompt: prompt, shown: shown, blank: code == "c" ? focus : nil),
               case .object(var fields) = JerreaderStrictJSON.parse(base.payloadJson) else { return nil }
         fields["y"] = .string(why)
@@ -130,6 +130,6 @@ struct QuizAudit: JerreaderStructuredValidator, Sendable {
 
 extension QuizTextGate {
     static func blockedKey(_ source: String) -> String {
-        "quizBlocked:" + LearningText.sha256Hex(source.trimmingCharacters(in: .whitespacesAndNewlines))
+        "quizBlocked:" + LearningText.sha256Hex(line(source))
     }
 }

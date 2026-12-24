@@ -124,7 +124,7 @@ struct QuizSessionView: View {
         var start = text.startIndex
         for part in (focus ?? "").split(whereSeparator: { $0 == "…" || $0 == "～" }) {
             guard let range = text[start...].range(of: String(part)) else { break }
-            text[range].backgroundColor = JerreaderTheme.accent.opacity(0.17)
+            text[range].backgroundColor = JerreaderTheme.color(\.highlight)
             start = range.upperBound
         }
         return text

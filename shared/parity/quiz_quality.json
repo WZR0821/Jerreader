@@ -2,6 +2,8 @@
   "system": "你给中文读者出外语选择题。每行是：行号、原句、译文。每行最多出一道，只输出JSON：{\"x\":[...]}。\n原句是乱码、识别错误、残缺，或只是应声、寒暄、玩笑短句，没有值得学的词或语法，就输出{\"i\":行号,\"skip\":\"原因\"}，不要硬出。\n能出就先挑这句里最值得学的一处，再选最合适的题型，输出{\"i\":行号,\"t\":题型,\"f\":\"考点\",\"a\":\"正确答案\",\"d\":[\"错1\",\"错2\",\"错3\"],\"y\":\"一句话讲为什么\"}：\nw 问词义：f是原句里的词，a和d是中文意思。\ng 问语法：f是原句里的语法形式，a和d是中文说明。\nc 挖空：f是原句里的词，a等于f，d是同类的外语词，填进去意思或语法明显不对。\nm 选译文：f留空，a用给出的译文，d每个只改一处事实（人物、时间、否定、动作、原因、先后），三处各不同。\nf是原句里连着的一段，一字不差，不能带“…”或“～”；前后呼应的语法只写其中一段，在a里说明和什么呼应。先用w、g、c，整句没有突出考点时才用m。\n错误选项要像学习者真会犯的错，但放进这句里必须不成立；近义词、换语气、换标点都不行，也不能和正确答案一样。四个选项长度、写法相近，只写意思本身，不超过15个字，不带原句里别的词的意思。\n文字里需要引号时用「」，不用英文双引号。",
   "audit": "每行是一道选择题：题目、原句、四个选项。你来做题，不计较语气和说法，列出每题说得通的选项编号，可以不止一个，也可以没有；题目本身读不懂就给空。只输出JSON：{\"x\":[{\"i\":题号,\"ok\":[编号]}]}",
   "gate": [
+    {"source": "朝から晴れた。", "translation": "早上\n就放晴了", "language": "ja", "allowed": true},
+    {"source": "朝から晴れた。", "translation": "早上\u0000就放晴了", "language": "ja", "allowed": false},
     {"source": "明日は晴れる。", "translation": "这是译文", "language": "ja", "allowed": true},
     {"source": "春の雨です！", "translation": "这是译文", "language": "ja", "allowed": true},
     {"source": "漫画を読む", "translation": "这是译文", "language": "ja", "allowed": true},
@@ -24,8 +26,8 @@
     {"source": "そう？ｗ笑", "translation": "这是译文", "language": "ja", "allowed": false},
     {"source": "！？…・・・", "translation": "这是译文", "language": "ja", "allowed": false},
     {"source": "１２３４", "translation": "这是译文", "language": "ja", "allowed": false},
-    {"source": "今朝です\tよ", "translation": "这是译文", "language": "ja", "allowed": false},
-    {"source": "午前\n七時です", "translation": "这是译文", "language": "ja", "allowed": false},
+    {"source": "今朝です\tよ", "translation": "这是译文", "language": "ja", "allowed": true},
+    {"source": "午前\n七時です", "translation": "这是译文", "language": "ja", "allowed": true},
     {"source": "話の途\u0000中です", "translation": "这是译文", "language": "ja", "allowed": false},
     {"source": "おは�ようございます", "translation": "这是译文", "language": "ja", "allowed": false},
     {"source": "夕飯はカレー", "translation": "这是译文", "language": "ja", "allowed": false},
@@ -85,6 +87,7 @@
     {"source": "彼は昨日来た。", "part": "彼…明日", "valid": false}
   ],
   "choices": [
+    {"options": ["笑", "跑", "坐", "站"], "valid": true},
     {"options": ["真的呢", "真的啊", "真的吧", "真的吗"], "valid": false},
     {"options": ["我也迟到了呀w", "我也迟到了w", "我也迟到了吗", "他先到了"], "valid": false},
     {"options": ["冬天", "夏天", "春天", "秋天"], "valid": true},

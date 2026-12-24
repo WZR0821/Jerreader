@@ -60,6 +60,40 @@ import org.json.JSONObject
  * does not make fails one of the two.
  */
 class ParityFixturesTest {
+    @Test fun replayAuthoredQuestions() {
+        val replay = fixture("quiz_replay.json")
+        val tests = replay.getJSONArray("choices")
+        repeat(tests.length()) { i ->
+            val example = tests.getJSONArray(i)
+            val raw = example.getJSONArray(0).strings()
+            assertEquals(example.optJSONArray(1)?.strings(), com.jerreader.shared.ai.QuizTextGate.choices(raw[0], raw.drop(1)))
+        }
+        for (sample in replay.getJSONArray("cases").objects()) {
+            val raw = sample.getString("raw")
+            val input = sample.optJSONArray("rows")
+            if (input == null) {
+                val rows = JSONObject(raw).getJSONArray("x")
+                assertEquals(20, rows.length())
+                for (i in 1 until rows.length()) assertEquals(4, rows.getJSONObject(i).getJSONArray("d").length())
+                continue
+            }
+            val type = when (sample.getString("only")) { "g" -> "grammar_choice"; "w" -> "word_meaning"; else -> "auto" }
+            val rows = List(input.length()) { i ->
+                val line = input.getJSONObject(i)
+                com.jerreader.shared.ai.QuizMaterial(i, type, "sentence|$i", "key$i", line.getString("source"),
+                    fragment = line.getString("focus"), meaning = line.getString("translation"))
+            }
+            assertEquals(sample.getString("system"), com.jerreader.shared.ai.QuizAuthor.system(rows))
+            val validator = com.jerreader.shared.ai.AuthoredQuizValidator(rows, kotlin.random.Random(3))
+            val body = JsonValue.obj("choices" to JsonValue.arr(JsonValue.obj("message" to JsonValue.obj("content" to JsonValue.str(raw)))))
+            val result = com.jerreader.shared.ai.StructuredCall.check(com.jerreader.shared.ai.StructuredFormat.ChatCompletions, body.toJson(), validator) as ValidationResult.Valid
+            val kept = result.items
+            val ids = sample.getJSONArray("accepted")
+            assertEquals(List(ids.length()) { ids.getInt(it) }, kept.map { it.material.index }, sample.getString("name"))
+            assertEquals(false, kept.any { it.material.sentence == "オレも遅刻w" })
+        }
+    }
+
     @Test fun authoredQuestionsAndBlindAudit() {
         val sample = fixture("quiz_author.json")
         val list = sample.getJSONArray("rows")
@@ -71,6 +105,13 @@ class ParityFixturesTest {
         val result = validator.validate(JsonValue.obj("x" to StrictJson.parse(list.toString())!!)) as ValidationResult.Valid
         val expected = sample.getJSONArray("accepted")
         assertEquals(List(expected.length()) { expected.getInt(it) }, result.items.map { it.material.index })
+        result.items.takeLast(3).forEach { item ->
+            val options = JSONObject(item.payloadJson).getJSONArray("options").strings()
+            assertEquals(setOf("昨天", "今天", "明天", "后天"), options.toSet())
+        }
+        val restricted = rows.first().copy(fragment = "明日", type = com.jerreader.shared.ai.QuizTypes.WORD_MEANING)
+        assertEquals(listOf(com.jerreader.shared.ai.QuizAuthorPrompt.SYSTEM, sample.getString("languageRule"),
+            "这组只出 w。", sample.getString("focusRule")).joinToString("\n"), com.jerreader.shared.ai.QuizAuthor.system(listOf(restricted)))
         val first = result.items.first()
         val audit = com.jerreader.shared.ai.QuizAudit(result.items)
         val correct = JSONObject(first.payloadJson).getInt("answer") + 1

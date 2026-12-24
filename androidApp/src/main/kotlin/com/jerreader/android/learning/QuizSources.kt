@@ -25,8 +25,11 @@ class QuizSources(private val database: JerreaderDatabase) {
         val items = ai.allItems()
         val tags = items.filter { it.kind == "word" }.associateBy { it.lookupKey }
         val out = linkedMapOf<String, QuizSeed>()
-        fun add(id: String, kind: String, language: String, text: String, fragment: String, meaning: String,
+        fun add(id: String, kind: String, language: String, raw: String, focus: String, translated: String,
                 origin: String?, at: Long, sentenceKey: String, reading: String? = null, level: String? = null) {
+            val text = QuizTextGate.line(raw)
+            val fragment = QuizTextGate.line(focus)
+            val meaning = QuizTextGate.line(translated)
             if (!LearningSessionRules.admits(book, origin, false) || !QuizTextGate.admits(text, meaning, language) ||
                 QuizTextGate.blockedKey(text) in blocked ||
                 fragment.isBlank() || !text.contains(fragment)) return

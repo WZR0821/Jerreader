@@ -497,8 +497,9 @@ enum QuizSources {
         let tags = items.filter { $0.kind == "word" }
         var out: [QuizSeed] = []
         var seen: [String: Int] = [:]
-        func add(_ id: String, _ kind: String, _ language: String, _ text: String, _ fragment: String, _ meaning: String,
+        func add(_ id: String, _ kind: String, _ language: String, _ raw: String, _ focus: String, _ translated: String,
                  _ origin: UUID?, _ at: Date, _ sentenceKey: String, reading: String? = nil, level: String? = nil) {
+            let text = QuizTextGate.line(raw), fragment = QuizTextGate.line(focus), meaning = QuizTextGate.line(translated)
             guard LearningSessionRules.admits(book, origin?.uuidString, false), QuizTextGate.admits(text, meaning, language),
                   !blocked.contains(QuizTextGate.blockedKey(text)), !fragment.isEmpty, text.contains(fragment),
                   scope.language == nil || scope.language == language else { return }

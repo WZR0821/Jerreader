@@ -23,8 +23,9 @@ object QuizAuthor {
 
     fun system(rows: List<QuizMaterial>): String = buildString {
         append(QuizAuthorPrompt.SYSTEM)
+        append("\n原句是日语、英语或别的外语都照样出，不因为语种跳过。")
         codes[rows.firstOrNull()?.type]?.let { append("\n这组只出 " + it + "。") }
-        if (rows.any { it.fragment.isNotEmpty() }) append("\n给了考点的只考它。")
+        if (rows.any { it.fragment.isNotEmpty() }) append("\n每行第四列是指定的考点：f必须和第四列一字不差，只考它在这句里的意思或用法，不许另挑，也不许加长、缩短；这样的行只出w、g、c。")
     }
 
     fun user(rows: List<QuizMaterial>): String = rows.mapIndexed { i, m ->
@@ -56,16 +57,17 @@ class AuthoredQuizValidator(private val rows: List<QuizMaterial>, private val ra
         val focus = row.string("f") ?: return null
         if (source.fragment.isNotEmpty() && focus != source.fragment) return null
         val answer = row.string("a") ?: return null
-        val options = row.array("d")?.map { (it as? JsonValue.Str)?.value ?: return null } ?: return null
+        val distractors = row.array("d")?.mapNotNull { (it as? JsonValue.Str)?.value } ?: return null
+        val cleaned = QuizTextGate.choices(answer, distractors) ?: return null
+        val options = cleaned.drop(1)
         val why = row.string("y")?.takeIf { it.isNotBlank() && it.length <= 500 } ?: return null
-        if (!QuizTextGate.distinct(options + answer)) return null
         if (code != "m" && !QuizTextGate.contains(source.sentence, focus)) return null
         var shown = source.sentence
         val (type, prompt) = when (code) {
             "w" -> QuizTypes.WORD_MEANING to "「$focus」在这句里是什么意思？"
             "g" -> QuizTypes.GRAMMAR_CHOICE to "这句里的「$focus」表示什么？"
             "c" -> {
-                if (answer != focus || !shown.contains(focus)) return null
+                if (answer != focus || cleaned[0] != focus || !shown.contains(focus)) return null
                 shown = shown.replaceFirst(focus, "＿＿")
                 QuizTypes.CLOZE to "选出填入空格的词"
             }
@@ -76,7 +78,7 @@ class AuthoredQuizValidator(private val rows: List<QuizMaterial>, private val ra
             else -> return null
         }
         val m = source.copy(type = type, fragment = if (code == "m") source.sentence else focus)
-        val base = QuizValidator(listOf(m), random).choice(m, answer, options, prompt, shown, if (code == "c") focus else null) ?: return null
+        val base = QuizValidator(listOf(m), random).choice(m, cleaned[0], options, prompt, shown, if (code == "c") focus else null) ?: return null
         val fields = (StrictJson.parse(base.payloadJson) as? JsonValue.Obj)?.fields?.toMutableMap() ?: return null
         fields["y"] = JsonValue.Str(why)
         fields["focus"] = JsonValue.Str(focus)

@@ -300,7 +300,7 @@ final class LearningTasksTests: XCTestCase {
         await fulfillment(of: [refreshed], timeout: 2)
         XCTAssertEqual(task.state, "succeeded")
         XCTAssertEqual(ai.requests.count, 2)
-        XCTAssertEqual(ai.requests[0].system, QuizAuthorPrompt.system)
+        XCTAssertEqual(ai.requests[0].system, QuizAuthor.system([]))
         XCTAssertEqual(ai.requests[1].system, QuizAuthorPrompt.audit)
         XCTAssertFalse(ai.requests[1].user.contains("核对解释"))
         let sets = try context.fetch(FetchDescriptor<QuizSetRecord>())

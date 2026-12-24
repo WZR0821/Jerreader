@@ -17,8 +17,13 @@ enum QuizTextGate {
         return mojibake.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) == nil
     }
 
-    static func admits(_ source: String, _ translation: String, _ language: String) -> Bool {
-        admitsSource(source, language) && clean(translation) && translation.contains(where: { $0.isLetter }) &&
+    static func line(_ text: String) -> String {
+        text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    static func admits(_ raw: String, _ translated: String, _ language: String) -> Bool {
+        let source = line(raw), translation = line(translated)
+        return admitsSource(source, language) && clean(translation) && translation.contains(where: { $0.isLetter }) &&
             source.trimmingCharacters(in: .whitespaces) != translation.trimmingCharacters(in: .whitespaces)
     }
 
@@ -35,13 +40,49 @@ enum QuizTextGate {
 
     static func key(_ text: String) -> String {
         var s = text.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace && !$0.isPunctuation }
+        let original = s
         while let last = s.last, stops.contains(last) { s.removeLast() }
-        return s
+        return s.isEmpty ? original : s
     }
 
     static func distinct(_ options: [String]) -> Bool {
         let keys = options.map(key)
         return keys.count == 4 && !keys.contains("") && Set(keys).count == 4 && options.allSatisfy(clean)
+    }
+
+    /// Remove unpaired marks without disturbing a matched quote, or an apostrophe inside a word.
+    private static func paired(_ text: String) -> String {
+        let pairs: [Character: Character] = ["（": "）", "(": ")", "「": "」", "『": "』", "“": "”", "‘": "’", "\"": "\"", "'": "'"]
+        let chars = Array(text)
+        var open: [(Character, Int)] = []
+        var discard = Set<Int>()
+        for (i, char) in chars.enumerated() {
+            if (char == "'" || char == "’") && i > 0 && i + 1 < chars.count &&
+                chars[i - 1].isASCII && chars[i - 1].isLetter && chars[i + 1].isASCII && chars[i + 1].isLetter { continue }
+            if let top = open.last, top.0 == char { open.removeLast() }
+            else if let closing = pairs[char] { open.append((closing, i)) }
+            else if pairs.values.contains(char) { discard.insert(i) }
+        }
+        discard.formUnion(open.map { $0.1 })
+        return String(chars.indices.filter { !discard.contains($0) }.map { chars[$0] }).trimmingCharacters(in: .whitespaces)
+    }
+
+    static func choices(_ answer: String, _ distractors: [String]) -> [String]? {
+        var choices = [paired(answer)]
+        var seen = Set([key(choices[0])])
+        for raw in distractors where clean(raw) {
+            let text = paired(raw)
+            let normalized = key(text)
+            if !normalized.isEmpty && seen.insert(normalized).inserted { choices.append(text) }
+            if choices.count == 4 { break }
+        }
+        guard choices.count == 4 else { return nil }
+        let stripped = choices.map { text in
+            text.replacingOccurrences(of: #"(?:（[^（）]*）|\([^()]*\))$"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+        }
+        if zip(choices, stripped).contains(where: { $0 == $1 }) { choices = stripped }
+        return distinct(choices) ? choices : nil
     }
 
     static func contains(_ source: String, _ focus: String) -> Bool {
@@ -118,7 +159,7 @@ extension QuizTextGate {
         guard let source = original(payload) else { return false }
         if payload["y"]?.stringValue != nil { return true }
         let english = source.allSatisfy { !$0.isLetter || $0.isASCII }
-        guard admitsSource(source, english ? "en" : "ja") else { return false }
+        guard admitsSource(line(source), english ? "en" : "ja") else { return false }
         if payload["type"]?.stringValue == "sentence_order" { return true }
         guard let options = payload["options"]?.arrayValue, case .int(let n) = payload["answer"],
               options.indices.contains(n), let correct = options[n].stringValue else { return false }

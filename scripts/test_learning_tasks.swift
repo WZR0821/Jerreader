@@ -173,6 +173,33 @@ struct LearningTasksHostTests {
     }
 
     static func author(_ root: URL) throws {
+        let replay = parse(try String(contentsOf: root.appendingPathComponent("shared/parity/quiz_replay.json"), encoding: .utf8))
+        for example in replay["choices"]!.arrayValue! {
+            let raw = example[0]!.arrayValue!.compactMap(\.stringValue)
+            expect(QuizTextGate.choices(raw[0], Array(raw.dropFirst())) == example[1]?.arrayValue?.compactMap(\.stringValue), raw.joined())
+        }
+        for sample in replay["cases"]!.arrayValue! {
+            let raw = sample["raw"]!.stringValue!
+            let name = sample["name"]!.stringValue!
+            guard let input = sample["rows"]?.arrayValue else {
+                let rows = parse(raw)["x"]!.arrayValue!
+                expect(rows.count == 20 && rows.dropFirst().allSatisfy { $0["d"]?.arrayValue?.count == 4 }, "four distractors")
+                continue
+            }
+            let type = QuizAuthor.codes.first { $0.value == sample["only"]?.stringValue }?.key ?? "auto"
+            let rows = input.enumerated().map { i, line in
+                QuizMaterial(index: i, type: type, itemKey: "sentence|\(i)", sentenceKey: "key\(i)",
+                    sentence: line["source"]!.stringValue!, fragment: line["focus"]!.stringValue!, meaning: line["translation"]!.stringValue!)
+            }
+            expect(QuizAuthor.system(rows) == sample["system"]?.stringValue, name + " system")
+            let validator = AuthoredQuizValidator(rows: rows, random: QuizRandom(seed: 3))
+            let data = Data(JerreaderJSONValue.object(["choices": .array([.object(["message": .object(["content": .string(raw)])])])]).serialized().utf8)
+            let (_, result, _) = JerreaderStructuredCall.evaluate(format: .chatCompletions, data: data, validator: validator)
+            let kept = result ?? []
+            print("quiz replay \(name) \(kept.count)/\(rows.count) \(kept.map { $0.material.index })")
+            expect(kept.map { .int($0.material.index) } == sample["accepted"]!.arrayValue!, name + " row IDs")
+            expect(kept.allSatisfy { $0.material.sentence != "オレも遅刻w" }, "screenshot skipped")
+        }
         let fixture = parse(try String(contentsOf: root.appendingPathComponent("shared/parity/quiz_author.json"), encoding: .utf8))
         let list = fixture["rows"]!.arrayValue!
         let rows = list.indices.map { n in
@@ -182,7 +209,16 @@ struct LearningTasksHostTests {
         let validator = AuthoredQuizValidator(rows: rows, random: QuizRandom(seed: 3))
         let drafts = items(validator.validate(.object(["x": .array(list)])))
         expect(drafts.map { .int($0.material.index) } == fixture["accepted"]!.arrayValue!, "author keeps only locally checked choices")
-        guard let first = drafts.first, drafts.count == 5 else { return }
+        guard let first = drafts.first else { return }
+        for draft in drafts.suffix(3) {
+            let options = parse(draft.payloadJson)["options"]?.arrayValue?.compactMap(\.stringValue) ?? []
+            expect(Set(options) == ["昨天", "今天", "明天", "后天"], "first three unique distractors")
+        }
+        var restricted = rows[0]
+        restricted.fragment = "明日"
+        restricted.type = QuizTypes.wordMeaning
+        expect(QuizAuthor.system([restricted]) == [QuizAuthorPrompt.system, fixture["languageRule"]!.stringValue!,
+            "这组只出 w。", fixture["focusRule"]!.stringValue!].joined(separator: "\n"), "prompt suffix order")
         let audit = QuizAudit(drafts: drafts)
         guard case .int(let answer) = parse(first.payloadJson)["answer"] else { return expect(false, "missing answer") }
         expect(!audit.user.contains("今天的下一天") && !audit.user.contains("answer"), "blind audit")
