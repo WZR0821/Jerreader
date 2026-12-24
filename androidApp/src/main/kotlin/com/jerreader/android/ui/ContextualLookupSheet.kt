@@ -617,17 +617,6 @@ private fun LookupResultCard(
 ) {
     val secondary = MaterialTheme.colorScheme.plainSecondary
     LearningCard(modifier) {
-        if (lookupCount != null && lookupCount >= com.jerreader.shared.learning.LookupHintPolicy.MINIMUM_HINT_COUNT) {
-            Text(
-                text = (countHint ?: "第 $lookupCount 次查") + when {
-                    relookupApplied && wasKnown -> " · " + com.jerreader.shared.learning.LearningLoop.relookup(true, true)
-                    relookupApplied -> " · 已排进今天的复习"
-                    else -> ""
-                },
-                style = JerreaderLearningType.caption,
-                color = jerreaderPalette.accent
-            )
-        }
         SelectionContainer {
             Text(
                 text = value.surfaceForm,
@@ -637,6 +626,17 @@ private fun LookupResultCard(
                     fontWeight = FontWeight.Bold,
                     fontFamily = jerreaderSerifFamily(value.surfaceForm)
                 )
+            )
+        }
+        if (lookupCount != null && lookupCount >= com.jerreader.shared.learning.LookupHintPolicy.MINIMUM_HINT_COUNT) {
+            Text(
+                text = (countHint ?: "第 $lookupCount 次查") + when {
+                    relookupApplied && wasKnown -> " · " + com.jerreader.shared.learning.LearningLoop.relookup(true, true)
+                    relookupApplied -> " · 已排进今天的复习"
+                    else -> ""
+                },
+                style = JerreaderLearningType.caption,
+                color = secondary
             )
         }
         val facts = listOfNotNull(value.lemma?.let { "词典形：$it" }, value.reading, value.partOfSpeech)
@@ -663,7 +663,10 @@ private fun LookupResultCard(
             if (favorite) {
                 LearningButton(onClick = onToggleFavorite, enabled = favoriteEnabled, kind = LearningButtonKind.TINTED) { Text("取消收藏") }
             } else {
-                LearningButton(onClick = onToggleFavorite, enabled = favoriteEnabled, kind = LearningButtonKind.FILLED) { Text("加入生词本") }
+                // iOS: tinted until the word's third lookup, then the filled one.
+                val primary = com.jerreader.shared.learning.LookupHintPolicy.addToVocabularyIsPrimary(lookupCount ?: 0)
+                LearningButton(onClick = onToggleFavorite, enabled = favoriteEnabled,
+                    kind = if (primary) LearningButtonKind.FILLED else LearningButtonKind.TINTED) { Text("加入生词本") }
             }
         }
     }
