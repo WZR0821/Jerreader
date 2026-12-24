@@ -308,6 +308,8 @@ fun LearningButton(
     fullWidth: Boolean = false,
     tint: Color? = null,
     height: Dp = if (compact) 34.dp else 44.dp,
+    /** A narrower side padding than the kind's own, for buttons that share a row. */
+    inset: Dp? = null,
     content: @Composable RowScope.() -> Unit
 ) {
     val palette = jerreaderPalette
@@ -359,7 +361,7 @@ fun LearningButton(
             )
             .heightIn(min = height)
             .padding(
-                horizontal = when {
+                horizontal = inset ?: when {
                     kind == LearningButtonKind.OUTLINE -> if (compact) 11.dp else 14.dp
                     capsule -> 18.dp
                     else -> 0.dp

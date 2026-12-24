@@ -45,6 +45,8 @@ import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.SettingsGroup
 import com.jerreader.shared.ui.SettingsValueRow
 import com.jerreader.shared.ui.plainSecondary
+import com.jerreader.shared.ui.largeInterfaceLayout
+import androidx.compose.ui.text.style.TextAlign
 import com.jerreader.shared.learning.ReaderPracticeRules
 import com.jerreader.shared.review.Fsrs
 import com.jerreader.shared.review.FsrsScheduler
@@ -100,6 +102,8 @@ private fun ReadSentenceEntity.practiceLine(): PracticeLine? {
     return PracticeLine(sourceText, TranslationResult(translatedText, src, dst, providerIdentifier), bookId, bookTitle,
         locatorJson, pageIndex, regionJson, sentenceKey, lastReadAtEpochMillis)
 }
+
+private class PracticeChoice(val label: String, val tag: String? = null, val enabled: Boolean = true, val run: () -> Unit)
 
 @Composable
 internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
@@ -160,9 +164,13 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
     val prompt = current?.result?.translatedText ?: "雨停了。"
     Column(Modifier.fillMaxWidth().storePanel(StorePanelKind.HERO).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val labelColors = ButtonDefaults.textButtonColors(contentColor = jerreaderPalette.store.shelfLabelText)
+        // In the dark the clip bar is a board of the theme, not the pale label.
+        val dark = jerreaderPalette.isDark
+        val labelColors = ButtonDefaults.textButtonColors(
+            contentColor = if (dark) jerreaderPalette.store.text else jerreaderPalette.store.shelfLabelText)
         val labelStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-        Row(Modifier.fillMaxWidth().storePanel(StorePanelKind.LABEL).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().storePanel(if (dark) StorePanelKind.PANEL else StorePanelKind.LABEL).heightIn(min = 44.dp),
+            verticalAlignment = Alignment.CenterVertically) {
             if (lines.isNotEmpty()) {
                 Box(Modifier.weight(1f)) {
                     TextButton(colors = labelColors, onClick = { menu = true }) { Text(if (filter == null) "按书练" else filtered.firstOrNull()?.title ?: "清除筛选", style = labelStyle, maxLines = 1) }
@@ -179,13 +187,15 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
                 Text("使用说明", style = labelStyle, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
             }
         }
+        PracticeManuscript(sample, prompt, Modifier.fillMaxWidth().graphicsLayer {
+            rotationX = rotation.value
+            transformOrigin = TransformOrigin(.5f, 0f)
+            cameraDistance = 15 * density
+            alpha = ((88f - rotation.value) / 24f).coerceIn(0f, 1f)
+        })
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PracticeManuscript(sample, prompt, Modifier.weight(1f).graphicsLayer {
-                rotationX = rotation.value
-                transformOrigin = TransformOrigin(.5f, 0f)
-                cameraDistance = 15 * density
-                alpha = ((88f - rotation.value) / 24f).coerceIn(0f, 1f)
-            })
+            LearningButton(onClick = { start(filtered.take(5)) }, enabled = filtered.isNotEmpty(), kind = LearningButtonKind.FILLED,
+                height = 46.dp, modifier = Modifier.weight(1f).testTag("practice-recent")) { Text("练最近译句") }
             if (cacheLines.size > 5) FilledTonalIconButton(onClick = {
                 turnScope.launch {
                     if (!reduce) rotation.animateTo(88f, tween(420, easing = CubicBezierEasing(.4f, 0f, .6f, 1f)))
@@ -198,22 +208,34 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
                 JerreaderGlyph(JerreaderIcon.ARROW_TRIANGLE_CIRCLEPATH, LocalContentColor.current, Modifier.size(22.dp))
             }
         }
-        LearningActions {
-            LearningButton(onClick = { start(filtered.take(5)) }, enabled = filtered.isNotEmpty(), kind = LearningButtonKind.FILLED,
-                modifier = Modifier.testTag("practice-recent")) { Text("练最近译句") }
-            if (cacheLines.isNotEmpty()) LearningButton(onClick = {
+        // Two to a row at one width; large text takes a single column.
+        val more = buildList {
+            if (cacheLines.isNotEmpty()) add(PracticeChoice("从翻译缓存出题 · 本机练习", "practice-cache") {
                 cacheOffset = 0
                 start(cacheLines.take(5))
-            }, kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("practice-cache")) { Text("从翻译缓存出题 · 本机练习") }
+            })
             if (lines.isNotEmpty()) {
                 val monday = LocalDate.now().with(java.time.DayOfWeek.MONDAY).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
                 val week = filtered.filter { it.at >= monday }.take(5)
-                LearningButton(onClick = { start(week) }, enabled = week.isNotEmpty(), kind = LearningButtonKind.TINTED) { Text("本周重练") }
+                add(PracticeChoice("本周重练", enabled = week.isNotEmpty()) { start(week) })
             }
-            if (due.isNotEmpty()) LearningButton(onClick = { start(due, true) }, kind = LearningButtonKind.TINTED) { Text("今天复习 · 已译句 ${due.size}") }
-            LearningButton(onClick = {
+            if (due.isNotEmpty()) add(PracticeChoice("今天复习 · 已译句 ${due.size}") { start(due, true) })
+            add(PracticeChoice("试一题", "practice-try") {
                 start(listOf(PracticeLine("雨がやんだ。", TranslationResult("雨停了。", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "demo"))))
-            }, kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("practice-try")) { Text("试一题") }
+            })
+        }
+        val columns = if (largeInterfaceLayout) 1 else 2
+        more.chunked(columns).forEach { row ->
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { choice ->
+                    LearningButton(onClick = choice.run, enabled = choice.enabled, kind = LearningButtonKind.TINTED, height = 36.dp,
+                        inset = 6.dp, modifier = Modifier.weight(1f).fillMaxHeight()
+                            .then(choice.tag?.let { Modifier.testTag(it) } ?: Modifier)) {
+                        Text(choice.label, maxLines = 2, textAlign = TextAlign.Center, fontSize = 14.sp)
+                    }
+                }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
         }
     }
     // 已译句: a picked line is practised inside the same sheet, and 完成 there returns to the list (iOS pushes it).
