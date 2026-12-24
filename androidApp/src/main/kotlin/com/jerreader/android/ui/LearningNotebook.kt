@@ -120,7 +120,6 @@ import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.jerreaderSerifFamily
 import com.jerreader.shared.ui.jerreaderTabularDigits
 import com.jerreader.shared.ui.plainSecondary
-import com.jerreader.shared.ui.plainTertiary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
@@ -826,7 +825,6 @@ private fun NotebookSentenceCard(
 ) {
     var menuOpen by remember(item.favoriteKey) { mutableStateOf(false) }
     val secondary = MaterialTheme.colorScheme.plainSecondary
-    val tertiary = MaterialTheme.colorScheme.plainTertiary
     var expanded by remember(item.favoriteKey) { mutableStateOf(false) }
     var sourceClipped by remember(item.sourceText) { mutableStateOf(false) }
     var translationClipped by remember(item.translatedText) { mutableStateOf(false) }
@@ -873,14 +871,14 @@ private fun NotebookSentenceCard(
                             if (!bookTitle.isNullOrBlank()) {
                                 Row(
                                     Modifier.weight(1f),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    JerreaderGlyph(JerreaderIcon.BOOK_CLOSED, tertiary, Modifier.size(13.dp))
+                                    JerreaderGlyph(JerreaderIcon.BOOK_CLOSED, secondary, Modifier.size(13.dp))
                                     Text(
                                         text = bookTitle,
                                         style = JerreaderLearningType.caption,
-                                        color = tertiary,
+                                        color = secondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
