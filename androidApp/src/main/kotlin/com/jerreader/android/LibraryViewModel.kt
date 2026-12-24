@@ -497,13 +497,9 @@ class LibraryViewModel(
     fun deleteBook(bookId: String) {
         viewModelScope.launch {
             runCatching { bookService.delete(bookId) }
-                .onSuccess {
-                    operation.value = LibraryOperationState(message = "书籍已删除。")
-                }
-                .onFailure { error ->
-                    operation.value = LibraryOperationState(
-                        message = error.message ?: "无法删除该书籍。"
-                    )
+                // 成功时书架上什么都不说，失败弹提示框：和 iOS 一样。
+                .onFailure {
+                    promptState.value = LibraryPrompt.Notice("无法删除电子书", "无法删除这本电子书的本地副本，请稍后重试。")
                 }
         }
     }
@@ -537,20 +533,16 @@ class LibraryViewModel(
                     series = series,
                     tags = tags
                 )
-            }.onSuccess {
-                operation.value = LibraryOperationState(message = "书籍信息已更新。")
-            }.onFailure { error ->
-                operation.value = LibraryOperationState(
-                    message = error.message ?: "无法更新书籍信息。"
-                )
+            }.onFailure {
+                promptState.value = LibraryPrompt.Notice("无法保存书籍信息", "修改没有写入，请稍后重试。")
             }
         }
     }
 
     /**
      * 按漫画阅读 for a PDF. Only the record changes; the file stays as it is.
-     * Moving the book to the other section says so, after 书籍信息已更新 from
-     * the same save (2.5.0).
+     * Moving the book to the other section says so, once the rest of the
+     * same save is in (2.5.0).
      */
     fun updateSourceFormat(bookId: String, sourceFormat: String) {
         val bookUpdate = bookUpdateJob
@@ -599,12 +591,8 @@ class LibraryViewModel(
                         )
                     }
                 }
-            }.onSuccess {
-                operation.value = LibraryOperationState(message = "批量编辑已完成。")
-            }.onFailure { error ->
-                operation.value = LibraryOperationState(
-                    message = error.message ?: "批量编辑失败，未应用更改。"
-                )
+            }.onFailure {
+                promptState.value = LibraryPrompt.Notice("批量整理失败", "修改没有写入，请稍后重试。")
             }
         }
     }
@@ -612,13 +600,8 @@ class LibraryViewModel(
     fun updateCover(bookId: String, source: Uri) {
         viewModelScope.launch {
             runCatching { bookService.updateCover(bookId, source) }
-                .onSuccess {
-                    operation.value = LibraryOperationState(message = "封面已更新。")
-                }
-                .onFailure { error ->
-                    operation.value = LibraryOperationState(
-                        message = error.message ?: "无法更新封面。"
-                    )
+                .onFailure {
+                    promptState.value = LibraryPrompt.Notice("无法读取封面", "请选择一张可读取的图片后重试。")
                 }
         }
     }
