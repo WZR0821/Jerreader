@@ -143,6 +143,7 @@ import com.jerreader.android.reader.ReaderWindowOpacityPanel
 import com.jerreader.android.reader.rememberPanelArea
 import com.jerreader.android.reader.rememberReaderPaper
 import com.jerreader.android.reader.readerWindowPlacement
+import com.jerreader.android.reader.toNavigationItem
 import com.jerreader.android.translation.chatgptplan.ChatGPTPlanError
 import com.jerreader.android.ui.AIBarAction
 import com.jerreader.android.ui.AIModelsScreen
@@ -183,7 +184,9 @@ import com.jerreader.shared.ui.JerreaderSpacing
 import com.jerreader.shared.ui.JerreaderTheme
 import com.jerreader.shared.ui.ReaderBottomChrome
 import com.jerreader.shared.ui.ReaderAlert
+import com.jerreader.shared.ui.BookSearchPhase
 import com.jerreader.shared.ui.ReaderFailureView
+import com.jerreader.shared.ui.ReaderNavigationPanel
 import com.jerreader.shared.ui.ReaderPageTranslationToggle
 import com.jerreader.shared.ui.ReaderToastHost
 import com.jerreader.shared.ui.ReaderTopChrome
@@ -2462,114 +2465,45 @@ private fun ComicBottomModal(
     BackHandler(onBack = onDismiss)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * 阅读导航 as the comic reader opens it, on 书签 (iOS `ReaderNavigationSheet`). A comic has
+ * no contents or markers here, and no text to search.
+ */
 @Composable
 private fun ComicBookmarksSheet(
     session: ComicReaderSession,
     onDismiss: () -> Unit
 ) {
-    val palette = jerreaderPalette
+    var query by remember { mutableStateOf("") }
+    var searchPhase by remember { mutableStateOf(BookSearchPhase.IDLE) }
     com.jerreader.shared.ui.JerreaderSheetDialog(
-        title = "书签",
+        title = "阅读导航",
         onDismiss = onDismiss,
         initialDetent = com.jerreader.shared.ui.JerreaderSheetDetent.Medium
     ) {
-        run {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.md)
-            ) {
-                val shape = RoundedCornerShape(JerreaderRadius.card)
-                if (session.bookmarks.isEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .jerreaderPaperCard(shape)
-                            .padding(horizontal = JerreaderSpacing.md, vertical = JerreaderSpacing.lg),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        JerreaderGlyph(
-                            JerreaderIcon.BOOKMARK_OUTLINE,
-                            tint = palette.secondaryText,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Text(
-                            "还没有添加书签",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            "点右上角的书签按钮，可以记住当前这一页。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.secondaryText
-                        )
-                    }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 420.dp)
-                            .verticalScroll(rememberScrollState())
-                            .jerreaderPaperCard(shape)
-                            .clip(shape)
-                    ) {
-                        session.bookmarks.forEachIndexed { index, record ->
-                            if (index > 0) {
-                                JerreaderDivider(
-                                    Modifier.padding(start = JerreaderSpacing.md),
-                                    color = palette.line
-                                )
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(role = Role.Button) { session.jumpToBookmark(record) }
-                                    .padding(horizontal = JerreaderSpacing.md, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                JerreaderGlyph(
-                                    JerreaderIcon.BOOKMARK_FILLED,
-                                    tint = palette.accent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        record.chapterTitle,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    record.excerpt?.takeIf(String::isNotBlank)?.let { detail ->
-                                        Text(
-                                            detail,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = palette.secondaryText
-                                        )
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .clickable(role = Role.Button) { session.deleteBookmark(record.id) },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    JerreaderGlyph(
-                                        JerreaderIcon.TRASH,
-                                        tint = palette.secondaryText,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        ReaderNavigationPanel(
+            initialSection = 2,
+            chapters = emptyList(),
+            bookmarks = session.bookmarks.map { it.toNavigationItem() },
+            annotations = emptyList(),
+            searchQuery = query,
+            searchResults = emptyList(),
+            isSearching = false,
+            searchMessage = "这份文档暂时不支持全文搜索。扫描 PDF 需要先有可搜索文字层。",
+            phase = searchPhase,
+            onSearchQueryChange = {
+                query = it
+                searchPhase = BookSearchPhase.IDLE
+            },
+            onSearch = { searchPhase = BookSearchPhase.FAILED },
+            onSelectSearchResult = {},
+            onSelectChapter = {},
+            onSelectBookmark = { id -> session.bookmarks.firstOrNull { it.id == id }?.let(session::jumpToBookmark) },
+            onDeleteBookmark = session::deleteBookmark,
+            onSelectAnnotation = {},
+            onEditAnnotation = {},
+            onDeleteAnnotation = {}
+        )
     }
 }
 
