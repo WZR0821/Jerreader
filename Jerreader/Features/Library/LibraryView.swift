@@ -1159,8 +1159,20 @@ struct LibraryView: View {
                     let body = (["第一章 雨夜", "A single beacon is visible."] + lines).joined(separator: "\n\n")
                     try body.write(to: url, atomically: true, encoding: .utf8)
                 } else {
-                    url = temporary.appendingPathComponent("Jerreader 测试书.txt")
-                    try SampleBookUITestText.body.write(to: url, atomically: true, encoding: .utf8)
+                    let arguments = ProcessInfo.processInfo.arguments
+                    // The highlight check writes a real annotation. Keep its fingerprint
+                    // separate from the books used to tap the very same sentence.
+                    let suffix: String
+                    if arguments.contains("--jerreader-highlight-sample") {
+                        suffix = "划线 " + UUID().uuidString
+                    } else if arguments.contains("--jerreader-unmarked-sample") {
+                        suffix = "窗口"
+                    } else {
+                        suffix = ""
+                    }
+                    url = temporary.appendingPathComponent("Jerreader 测试书\(suffix).txt")
+                    let body = SampleBookUITestText.body + (suffix.isEmpty ? "" : "\n\n" + suffix)
+                    try body.write(to: url, atomically: true, encoding: .utf8)
                 }
             }
         } catch {

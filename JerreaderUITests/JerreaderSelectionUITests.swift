@@ -3252,7 +3252,7 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
     /// walks the same.
     func testCardMenuIsShortAndAIReadingOpensTheExplanationPage() {
         executionTimeAllowance = UIDevice.current.userInterfaceIdiom == .pad ? 480 : 180
-        launchSampleTextWithMockTranslation(cardAI: true)
+        launchSampleTextWithMockTranslation(cardAI: true, extraArguments: ["--jerreader-unmarked-sample"])
         translateASentence()
         attach("card-menu-translation")
 

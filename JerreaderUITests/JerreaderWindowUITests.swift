@@ -271,7 +271,7 @@ final class JerreaderWindowUITests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         for word in [true, false] {
             XCUIDevice.shared.orientation = .portrait
-            launch(quickTranslation: !word)
+            launch(quickTranslation: !word, extra: ["--jerreader-unmarked-sample"])
             if word { tapWord() } else { translateASentence() }
             let handle = element(word ? "word-window-drag-handle" : "translation-card-drag-handle")
             XCTAssertTrue(handle.waitForExistence(timeout: 8))
@@ -488,7 +488,7 @@ final class JerreaderWindowUITests: XCTestCase {
 
     func testIPadDismissMenuThenDismissTranslationWithoutTurningPage() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
-        launch(quickTranslation: true)
+        launch(quickTranslation: true, extra: ["--jerreader-unmarked-sample"])
         defer { app.terminate() }
         translateASentence()
         let before = progress()
@@ -578,7 +578,7 @@ final class JerreaderWindowUITests: XCTestCase {
 
     func testLongPressOpensTheWindowAtOnceWithHighlightAndCopyRow() {
         executionTimeAllowance = 180
-        launch(quickTranslation: true)
+        launch(quickTranslation: true, extra: ["--jerreader-highlight-sample"])
         longPressASentence()
         XCTAssertFalse(element("translation-window-actions").exists)
         app.buttons["更多翻译操作"].firstMatch.tap()
@@ -661,7 +661,8 @@ final class JerreaderWindowUITests: XCTestCase {
             title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             XCTAssertTrue(done.waitForExistence(timeout: 10))
             if !query.exists {
-                let tab = app.buttons["搜索"].firstMatch
+                // The shelf's search button is also in the iPad accessibility tree.
+                let tab = app.otherElements["阅读导航"].buttons["搜索"].firstMatch
                 XCTAssertTrue(tab.waitForExistence(timeout: 8))
                 tab.tap()
             }
