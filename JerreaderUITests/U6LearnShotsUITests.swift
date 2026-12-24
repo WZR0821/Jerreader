@@ -74,12 +74,12 @@ final class U6LearnShotsUITests: U6ShotsCase {
     func testTodayDialogs() {
         eachAppearance {
             open(environment: ["JERREADER_U6_NO_KEY": "1"])
-            if tap(element("today-organize-button"), "AI 整理 without AI") {
+            if tap(button("AI 整理"), "AI 整理 without AI") {
                 pause()
                 shot("L04", "today-no-ai")
             }
             open()
-            if tap(element("today-organize-button"), "AI 整理") {
+            if tap(button("AI 整理"), "AI 整理") {
                 wait(button("确认发送"), "organize sheet")
                 shot("L05", "organize-confirm")
             }
