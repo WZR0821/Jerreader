@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -28,25 +29,31 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * The system back gesture seen from shared code (2.10.0, R2 A5). The Android
@@ -117,6 +124,8 @@ fun JerreaderSheet(
     leadingLabel: String? = null,
     /** Let the system back gesture pull the sheet down with the finger (needs [LocalJerreaderBackGesture]). */
     followsBackGesture: Boolean = false,
+    /** False while the sheet must stay (iOS `interactiveDismissDisabled`): nothing closes it and a pull springs back. */
+    canDismiss: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = jerreaderPalette
@@ -136,9 +145,19 @@ fun JerreaderSheet(
         val sheetHeight = remember { Animatable(0f) }
         val dismissing = remember { booleanArrayOf(false) }
         val backGestureFrom = remember { floatArrayOf(0f) }
+        val dragFrom = remember { floatArrayOf(0f) }
+        val mayDismiss by rememberUpdatedState(canDismiss)
 
-        fun dismiss() {
+        fun restNear(height: Float) =
+            if (!allowMedium || abs(height - largePx) <= abs(height - mediumPx)) largePx else mediumPx
+
+        /** [from] is where the sheet was before the finger moved it; it returns there when it may not close. */
+        fun dismiss(from: Float = sheetHeight.value) {
             if (dismissing[0]) return
+            if (!mayDismiss) {
+                scope.launch { sheetHeight.animateTo(restNear(from), JerreaderMotion.stateChange()) }
+                return
+            }
             dismissing[0] = true
             scope.launch {
                 sheetHeight.animateTo(0f, JerreaderMotion.chrome())
@@ -150,13 +169,13 @@ fun JerreaderSheet(
         }
         if (followsBackGesture) {
             LocalJerreaderBackGesture.current?.Observe(
-                enabled = !dismissing[0],
+                enabled = !dismissing[0] && canDismiss,
                 onProgress = { progress ->
                     // The sheet sinks to 65% of its height as the gesture completes.
                     sheetHeight.snapTo(backGestureFrom[0] * (1f - 0.35f * progress))
                 },
                 onStart = { backGestureFrom[0] = sheetHeight.value },
-                onCommit = { dismiss() },
+                onCommit = { dismiss(backGestureFrom[0]) },
                 onCancel = { sheetHeight.animateTo(backGestureFrom[0], JerreaderMotion.stateChange()) }
             )
         }
@@ -199,6 +218,7 @@ fun JerreaderSheet(
                     .draggable(
                         state = drag,
                         orientation = Orientation.Vertical,
+                        onDragStarted = { dragFrom[0] = sheetHeight.value },
                         onDragStopped = { velocity ->
                             val now = sheetHeight.value
                             val flick = 1400f
@@ -211,8 +231,8 @@ fun JerreaderSheet(
                                 else -> largePx
                             }
                             if (target == 0f) {
-                                haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                dismiss()
+                                if (mayDismiss) haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                dismiss(dragFrom[0])
                             } else {
                                 sheetHeight.animateTo(target, JerreaderMotion.stateChange())
                             }
@@ -235,7 +255,8 @@ fun JerreaderSheet(
                         maxLines = 1
                     )
                     if (leadingLabel != null) {
-                        GlassBarTextButton(leadingLabel, { dismiss() }, Modifier.align(Alignment.CenterStart).padding(start = 20.dp))
+                        GlassBarTextButton(leadingLabel, { dismiss() }, Modifier.align(Alignment.CenterStart).padding(start = 20.dp),
+                            enabled = canDismiss)
                     }
                     if (actionLabel != null) {
                         GlassBarTextButton(
@@ -274,11 +295,15 @@ fun JerreaderSheetDialog(
     onAction: (() -> Unit)? = null,
     actionEnabled: Boolean = true,
     leadingLabel: String? = null,
+    canDismiss: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     JerreaderDialog(
-        onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        onDismissRequest = { if (canDismiss) onDismiss() },
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = canDismiss,
+            usePlatformDefaultWidth = false
+        )
     ) {
         DialogDimAmount(IOS_DIALOG_DIM)
         JerreaderSheet(
@@ -291,6 +316,7 @@ fun JerreaderSheetDialog(
             actionEnabled = actionEnabled,
             leadingLabel = leadingLabel,
             followsBackGesture = true,
+            canDismiss = canDismiss,
             content = content
         )
     }
@@ -302,7 +328,7 @@ fun JerreaderSheetDialog(
  * a 40dp-round card floating 10dp in from the sides and the bottom, a 36 x 5
  * grabber, then [content] padded 20 / 24 / 20 / 8 so it holds its own title,
  * lines and buttons. There is no header bar and no detents. The dialog supplies
- * the dim and the back key; a tap above the card dismisses.
+ * the dim and the back key; a tap above the card or a pull down dismisses.
  */
 @Composable
 fun JerreaderActionSheetDialog(
@@ -315,6 +341,13 @@ fun JerreaderActionSheetDialog(
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
     ) {
         DialogDimAmount(IOS_DIALOG_DIM)
+        val scope = rememberCoroutineScope()
+        val haptics = LocalHapticFeedback.current
+        val pull = remember { Animatable(0f) }
+        val cardHeight = remember { intArrayOf(0) }
+        val drag = rememberDraggableState { delta ->
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { pull.snapTo((pull.value + delta).coerceAtLeast(0f)) }
+        }
         Box(
             Modifier
                 .fillMaxSize()
@@ -325,10 +358,27 @@ fun JerreaderActionSheetDialog(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .padding(FLOAT_INSET_DP.dp)
+                    .offset { IntOffset(0, pull.value.roundToInt()) }
+                    .onSizeChanged { cardHeight[0] = it.height }
                     .clip(RoundedCornerShape(FLOAT_RADIUS_DP.dp))
                     .background(colors.canvas)
                     // Swallow taps on the card so they do not reach the dismiss layer.
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                    .draggable(
+                        state = drag,
+                        orientation = Orientation.Vertical,
+                        onDragStopped = { velocity ->
+                            if (velocity > 1400f || pull.value > cardHeight[0] * 0.3f) {
+                                haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                // Past the bottom edge, with the card's inset.
+                                pull.animateTo(cardHeight[0] * 1.2f, JerreaderMotion.chrome())
+                                onDismiss()
+                                // Still here: the caller kept it open, so it comes back up.
+                                delay(300)
+                            }
+                            pull.animateTo(0f, JerreaderMotion.stateChange())
+                        }
+                    )
                     .windowInsetsPadding(WindowInsets.navigationBars)
             ) {
                 Box(
