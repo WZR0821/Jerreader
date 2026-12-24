@@ -31,6 +31,8 @@ class TapWordService(
     @Volatile var isReady: Boolean = false
         private set
 
+    @Volatile private var built: TapWordSegmenter? = null
+
     /** Starts the background build, once. Safe to call from anywhere, any number of times. */
     fun ensureStarted() {
         synchronized(this) {
@@ -44,6 +46,7 @@ class TapWordService(
                 val zhWords = TapWordLexicon.parseWords(readAsset(ZH_WORDS_ASSET))
                 TapWordSegmenter(lexicon, zhWords, nfkc)
             }.getOrNull()
+            built = segmenter
             isReady = segmenter != null
             ready.complete(segmenter)
         }
@@ -67,6 +70,12 @@ class TapWordService(
 
     suspend fun unitAt(text: String, language: LanguageCode, utf16Offset: Int): TapWordResult =
         unitAt(text, languageKey(language), utf16Offset)
+
+    /** Whether the Japanese table has [word] whole; false while the tables are still being built. */
+    fun isJapaneseHeadword(word: String): Boolean {
+        ensureStarted()
+        return built?.isJapaneseHeadword(word) == true
+    }
 
     private fun readAsset(name: String): String =
         context.assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() }

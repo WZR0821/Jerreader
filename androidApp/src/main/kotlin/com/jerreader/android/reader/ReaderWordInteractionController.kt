@@ -50,7 +50,9 @@ class ReaderWordInteractionController(
     private val onWordAnchor: ((tiles: List<RectF>, focus: RectF?) -> Unit)? = null,
     /** 2.10.0: the same gate as the translation controller's; see [ReaderWindowTapGate]. */
     private val tapGate: ReaderWindowTapGate? = null,
-    private val onWordTapStarted: () -> Unit = {}
+    private val onWordTapStarted: () -> Unit = {},
+    /** Whether the offline tables have this Japanese word whole; see [JapaneseWordBreaks.json]. */
+    private val isJapaneseHeadword: (String) -> Boolean = { false }
 ) {
     private val analyzer = WordMorphologyAnalyzer(AndroidWordBoundaryTokenizer())
     private var navigator: EpubNavigatorFragment? = null
@@ -390,7 +392,7 @@ class ReaderWordInteractionController(
             shortTapSelectionScript(point, pointIsReadiumPixels, askForBreaks = true)
         ) ?: return null
         val text = breaksRequest(first) ?: return first
-        val breaks = withContext(Dispatchers.Default) { JapaneseWordBreaks.json(text) }
+        val breaks = withContext(Dispatchers.Default) { JapaneseWordBreaks.json(text, isJapaneseHeadword) }
         return navigator.evaluateJavascript(shortTapSelectionScript(point, pointIsReadiumPixels, breaks = breaks))
     }
 

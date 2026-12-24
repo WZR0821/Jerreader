@@ -110,6 +110,9 @@ class TapWordSegmenter(
         return null
     }
 
+    /** Whether the Japanese table has [word] whole. */
+    fun isJapaneseHeadword(word: String): Boolean = lexicon.lookup(word) != 0L
+
     /** All units of [text] (sentence by sentence), in UTF-16 offsets. */
     fun units(text: String, language: String): List<TapWordUnit> {
         val t = Txt(text)
@@ -901,4 +904,40 @@ class TapWordSegmenter(
             return TapWordUnit(t.off[i], t.off[i + 1], false)
         }
     }
+}
+
+/**
+ * A platform tokenizer can cut a kanji word the dictionary has whole (NLTokenizer gives 図書|館, Android's ICU cuts
+ * others). Neighbouring all-kanji tokens that make a headword together are one word; the longest wins. The iOS twin
+ * is in TapWordSegmenter.swift; both run shared/parity/kanji_word_join.json.
+ */
+object KanjiWordJoin {
+    private const val MAXIMUM_LENGTH = 8
+
+    /** [tokens] are `[start, end)` pairs in UTF-16 offsets, in order. */
+    fun join(text: String, tokens: List<Pair<Int, Int>>, isHeadword: (String) -> Boolean): List<Pair<Int, Int>> {
+        val out = ArrayList<Pair<Int, Int>>(tokens.size)
+        var first = 0
+        while (first < tokens.size) {
+            val start = tokens[first].first
+            var last = first
+            if (isKanji(text, tokens[first])) {
+                var next = first + 1
+                while (next < tokens.size && tokens[next].first == tokens[next - 1].second &&
+                    isKanji(text, tokens[next]) && tokens[next].second - start <= MAXIMUM_LENGTH
+                ) {
+                    if (isHeadword(text.substring(start, tokens[next].second))) last = next
+                    next += 1
+                }
+            }
+            out += start to tokens[last].second
+            first = last + 1
+        }
+        return out
+    }
+
+    private fun isKanji(text: String, token: Pair<Int, Int>): Boolean =
+        token.first < token.second && (token.first until token.second).all {
+            text[it] in '\u4E00'..'\u9FFF' || text[it] in '\u3400'..'\u4DBF' || text[it] == '\u3005'
+        }
 }

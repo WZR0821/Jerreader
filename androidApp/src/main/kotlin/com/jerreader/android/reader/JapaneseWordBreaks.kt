@@ -2,6 +2,7 @@ package com.jerreader.android.reader
 
 import android.icu.text.BreakIterator
 import android.icu.util.ULocale
+import com.jerreader.shared.lexical.KanjiWordJoin
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -22,11 +23,11 @@ internal object JapaneseWordBreaks {
      * `{"text": …, "breaks": [[start, end, wordLike], …]}` for the short-tap
      * script, in UTF-16 offsets as JavaScript counts them; null when the
      * platform could not break [text], so the script falls back to WebView's
-     * segmenter.
+     * segmenter. Kanji words [isHeadword] knows whole are put back together.
      */
-    fun json(text: String): String? = runCatching {
+    fun json(text: String, isHeadword: (String) -> Boolean = { false }): String? = runCatching {
         val breaks = JSONArray()
-        for (item in breaks(text)) {
+        for (item in joined(text, breaks(text), isHeadword)) {
             breaks.put(JSONArray().put(item.first).put(item.last).put(if (item.wordLike) 1 else 0))
         }
         JSONObject().put("text", text).put("breaks", breaks).toString()
@@ -35,6 +36,12 @@ internal object JapaneseWordBreaks {
     /** The segments as `segment|segment°|…`, ° marking a non-word, for test evidence. */
     fun describe(text: String): String =
         breaks(text).joinToString("|") { text.substring(it.first, it.last) + if (it.wordLike) "" else "°" }
+
+    private fun joined(text: String, segments: List<Segment>, isHeadword: (String) -> Boolean): List<Segment> {
+        val wordLike = segments.associate { it.first to it.wordLike }
+        return KanjiWordJoin.join(text, segments.map { it.first to it.last }, isHeadword)
+            .map { (first, last) -> Segment(first, last, wordLike[first] == true) }
+    }
 
     private class Segment(val first: Int, val last: Int, val wordLike: Boolean)
 

@@ -276,6 +276,21 @@ struct TapWordsHostTests {
         let fb3 = TapWordSegmenter.fallbackUnit(text: "x𠮷y", utf16Offset: 2)
         expect(fb3 == TapWordUnit(start: 1, end: 3, isFunction: false, isFallback: true), "fallback: a surrogate pair is one scalar")
 
+        // 7. kanji words a platform tokenizer cut
+        for case_ in try Fixtures.load("kanji_word_join.json")["cases"] as? [[String: String]] ?? [] {
+            let tokens = (case_["tokens"] ?? "").components(separatedBy: "|")
+            let text = tokens.joined()
+            var at = text.startIndex
+            let ranges = tokens.map { token -> Range<String.Index> in
+                let end = text.unicodeScalars.index(at, offsetBy: token.unicodeScalars.count)
+                defer { at = end }
+                return at ..< end
+            }
+            let words = KanjiWordJoin.join(in: text, tokens: ranges) { lexicon.jaMask($0) != 0 }
+                .map { String(text[$0]) }.joined(separator: "|")
+            expect(words == case_["words"], "kanji join \(case_["tokens"] ?? ""): \(words)")
+        }
+
         print("tap-words host test: \(checks) checks, \(failures) failures")
         if failures > 0 { exit(1) }
     }

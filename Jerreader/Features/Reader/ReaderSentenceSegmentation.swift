@@ -709,6 +709,10 @@ enum ReaderWordSegmenter {
             return true
         }
         tokens = repairedJapaneseTokens(in: paragraph, tokens: tokens)
+        // The tables are built when a book opens; a tap before that keeps the tokenizer's words.
+        if language == .japanese, let lexicon = TapWordService.shared.segmenter(waiting: 0)?.lexicon {
+            tokens = KanjiWordJoin.join(in: paragraph, tokens: tokens) { lexicon.jaMask($0) != 0 }
+        }
 
         // WebKit puts the caret before the glyph under the finger, or after it
         // when the right half of a word's last glyph was hit.

@@ -4662,6 +4662,19 @@ final class ReaderServicesTests: XCTestCase {
         }
     }
 
+    func testShortTapGivesAKanjiWordTheTokenizerCutsWhole() throws {
+        // NLTokenizer gives 図書|館; the dictionary has the word whole.
+        XCTAssertNotNil(TapWordService.shared.segmenter(waiting: 20))
+        let paragraph = "駅前の小さな図書館へ向かった。"
+        for probe in ["図", "書", "館"] {
+            let offset = (paragraph as NSString).range(of: probe).location
+            let segment = try XCTUnwrap(
+                ReaderWordSegmenter.word(in: paragraph, utf16Offset: offset, language: .japanese), probe
+            )
+            XCTAssertEqual(segment.text, "図書館", probe)
+        }
+    }
+
     func testShortTapWordSegmentationDoesNotJoinNegationOntoNoun() throws {
         let paragraph = "それは問題ない。"
         let offset = (paragraph as NSString).range(of: "問題").location

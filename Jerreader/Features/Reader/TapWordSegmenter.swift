@@ -987,6 +987,50 @@ struct TapWordSegmenter: Sendable {
     }
 }
 
+// MARK: - Kanji words a platform tokenizer cut
+
+/// `NLTokenizer` gives 図書|館 and Android's ICU cuts other words, while the
+/// dictionary has them whole. Neighbouring all-kanji tokens that make a
+/// headword together are one word; the longest wins. Android's twin is in
+/// shared/.../lexical/TapWordSegmenter.kt (shared/parity/kanji_word_join.json).
+enum KanjiWordJoin {
+    static let maximumLength = 8
+
+    static func join(
+        in text: String,
+        tokens: [Range<String.Index>],
+        isHeadword: ([UInt32]) -> Bool
+    ) -> [Range<String.Index>] {
+        var out: [Range<String.Index>] = []
+        out.reserveCapacity(tokens.count)
+        var first = 0
+        while first < tokens.count {
+            var last = first
+            var word = kanji(text[tokens[first]])
+            var next = first + 1
+            while !word.isEmpty, next < tokens.count, tokens[next].lowerBound == tokens[next - 1].upperBound {
+                let more = kanji(text[tokens[next]])
+                guard !more.isEmpty, word.count + more.count <= maximumLength else { break }
+                word += more
+                if isHeadword(word) { last = next }
+                next += 1
+            }
+            out.append(tokens[first].lowerBound ..< tokens[last].upperBound)
+            first = last + 1
+        }
+        return out
+    }
+
+    /// The scalars of an all-kanji token, empty for any other.
+    private static func kanji(_ token: Substring) -> [UInt32] {
+        let scalars = token.unicodeScalars.map(\.value)
+        let isKanji = scalars.allSatisfy {
+            (0x4E00 ... 0x9FFF).contains($0) || (0x3400 ... 0x4DBF).contains($0) || $0 == 0x3005
+        }
+        return isKanji ? scalars : []
+    }
+}
+
 // MARK: - The lazily built shared table
 
 /// Builds the word tables once, in the background, and answers taps from them.

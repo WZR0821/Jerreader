@@ -1921,7 +1921,8 @@ class ReaderActivity : AppCompatActivity() {
                     onBlankTap = ::handleContentTap,
                     onWordAnchor = ::updateWordAnchor,
                     tapGate = tapGate,
-                    onWordTapStarted = { tapTranslationController?.forgetVisibleTranslation() }
+                    onWordTapStarted = { tapTranslationController?.forgetVisibleTranslation() },
+                    isJapaneseHeadword = graph.tapWords::isJapaneseHeadword
                 )
                 wordInteractionController = wordController
                 val tapController = ReaderTapTranslationController(

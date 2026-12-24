@@ -1,0 +1,65 @@
+{
+ "comment": "A platform tokenizer can cut a kanji word the dictionary has whole (図書|館). Tokens and words are separated by |; the headwords are shared/data/ja_lexicon.tsv.",
+ "cases": [
+  {
+   "tokens": "駅前|の|小さな|図書|館|へ",
+   "words": "駅前|の|小さな|図書館|へ"
+  },
+  {
+   "tokens": "市立|図書|館|の|前",
+   "words": "市立|図書館|の|前"
+  },
+  {
+   "tokens": "日本|人|だ",
+   "words": "日本人|だ"
+  },
+  {
+   "tokens": "大|学生|と",
+   "words": "大学生|と"
+  },
+  {
+   "tokens": "出来|事|が",
+   "words": "出来事|が"
+  },
+  {
+   "tokens": "東京|大学|の|図書|館",
+   "words": "東京|大学|の|図書館"
+  },
+  {
+   "tokens": "食|べ|た",
+   "words": "食|べ|た"
+  },
+  {
+   "tokens": "図書|　|館",
+   "words": "図書|　|館"
+  },
+  {
+   "tokens": "人|々|は",
+   "words": "人々|は"
+  },
+  {
+   "tokens": "ＡＢ|図書|館",
+   "words": "ＡＢ|図書館"
+  },
+  {
+   "tokens": "今日|本|を",
+   "words": "今日|本|を"
+  },
+  {
+   "tokens": "館|図書|館",
+   "words": "館|図書館"
+  },
+  {
+   "tokens": "彼|女|は|来|た",
+   "words": "彼女|は|来|た"
+  },
+  {
+   "tokens": "朝|の|図書|館",
+   "words": "朝|の|図書館"
+  },
+  {
+   "tokens": "春|の|朝",
+   "words": "春|の|朝"
+  }
+ ]
+}
