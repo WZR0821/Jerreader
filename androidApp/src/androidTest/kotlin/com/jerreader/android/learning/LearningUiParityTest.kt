@@ -733,6 +733,103 @@ class LearningUiParityTest {
         }
     }
 
+    @Test fun studyGlassLight() = studyPages(JerreaderAccent.OCEAN, false)
+    @Test fun studyLibraryLight() = studyPages(JerreaderAccent.AMBER, false)
+    @Test fun studyGlassDark() = studyPages(JerreaderAccent.OCEAN, true)
+    @Test fun studyLibraryDark() = studyPages(JerreaderAccent.AMBER, true)
+
+    private fun studyPages(choice: JerreaderAccent, dark: Boolean) {
+        val context = instrumentation.targetContext
+        val settings = (context.applicationContext as com.jerreader.android.JerreaderApplication).graph.appSettings
+        val original = settings.preferences.value
+        val name = "u4-" + choice.storefront.name.lowercase() + if (dark) "-dark-" else "-light-"
+        try {
+            settings.updateTheme(choice)
+            settings.updateAppearanceMode(if (dark) JerreaderAppearanceMode.DARK else JerreaderAppearanceMode.LIGHT)
+            settings.updateBackdropGlow(true)
+            ActivityScenario.launch<LearningUiFixtureActivity>(Intent(context, LearningUiFixtureActivity::class.java)
+                .putExtra("storeChoice", choice.name).putExtra("dark", dark)).use {
+                waitFor("开始复习 · 5")
+                capture(name + "today")
+                waitFor("到期 1 · 新 4")
+                waitFor("今天已复习 0 张，共 5 张")
+                for ((tab, anchor, page) in listOf(Triple("词句本", "新词 2", "notebook"),
+                    Triple("练习", "练最近译句", "practice"), Triple("翻译", "词语", "translate"))) {
+                    tap(tab)
+                    waitFor(anchor)
+                    capture(name + page)
+                }
+            }
+            ActivityScenario.launch<com.jerreader.android.MainActivity>(
+                Intent(context, com.jerreader.android.MainActivity::class.java)).use {
+                tap("设置", last = true)
+                waitFor("默认阅读排版")
+                capture(name + "settings")
+                tap("界面主题")
+                waitFor("外观模式")
+                capture(name + "themes")
+            }
+        } finally {
+            settings.updateTheme(original.theme)
+            settings.updateAppearanceMode(original.appearanceMode)
+            settings.updateBackdropGlow(original.backdropGlow)
+        }
+    }
+
+    @Test fun studyReviewDragAndSingleGrade() {
+        val context = instrumentation.targetContext
+        ActivityScenario.launch<LearningUiFixtureActivity>(Intent(context, LearningUiFixtureActivity::class.java)
+            .putExtra("longCards", true)).use {
+            tap("开始复习 · 5")
+            waitFor("本组已完成 0 / 5")
+            val metrics = context.resources.displayMetrics
+            val x = metrics.widthPixels * .43f
+            val y = boundsOf(waitFor("食べる")).centerY() + 52 * metrics.density
+            val dx = 116 * metrics.density
+            capture("u4-review-front")
+            drag(x, y, x + dx, y)
+            waitFor("本组已完成 0 / 5")
+            assertNull(find("认识"))
+            tap("显示释义")
+            waitFor("认识")
+            capture("u4-review-back")
+            val pressed = SystemClock.uptimeMillis()
+            fun finger(action: Int, px: Float) {
+                val event = MotionEvent.obtain(pressed, SystemClock.uptimeMillis(), action, px, y, 0)
+                try { check(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+            }
+            finger(MotionEvent.ACTION_DOWN, x)
+            try {
+                for (index in 1..8) {
+                    SystemClock.sleep(32)
+                    finger(MotionEvent.ACTION_MOVE, x + dx * index / 8)
+                }
+                capture("u4-review-drag")
+            } finally { finger(MotionEvent.ACTION_UP, x + dx) }
+            waitFor("本组已完成 1 / 5")
+            waitFor("躊躇う")
+            tap("显示释义")
+            val button = waitFor("模糊")
+            tapNode(button)
+            button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            waitFor("本组已完成 2 / 5")
+            tap("显示译文")
+            waitFor("不认识")
+            capture("u4-review-sentence")
+            drag(x, y, x - dx, y)
+            waitFor("本组已完成 3 / 5")
+            tap("显示释义")
+            waitFor("认识")
+            capture("u4-review-comic")
+            tap("认识")
+            waitFor("本组已完成 4 / 5")
+            tap("显示译文")
+            tap("认识")
+            waitFor("本组 5 张 · 认识 3 · 模糊 1 · 不认识 1")
+            capture("u4-review-end")
+        }
+    }
+
     @Test fun storefrontGlassLight() = storefrontPages(JerreaderAccent.OCEAN, false)
     @Test fun storefrontGlassDark() = storefrontPages(JerreaderAccent.OCEAN, true)
     @Test fun storefrontOtherLight() {

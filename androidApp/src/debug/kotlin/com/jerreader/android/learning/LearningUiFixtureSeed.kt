@@ -51,7 +51,7 @@ internal object LearningUiFixtureSeed {
      * Writes the seed. [extraWords] > 1 adds new notebook words 単語2 ... 単語N (for the large-list test).
      * Returns the crop files it wrote under learning_media, so the caller can remove them.
      */
-    suspend fun seed(graph: AppGraph, db: JerreaderDatabase, now: Long, extraWords: Int): List<String> {
+    suspend fun seed(graph: AppGraph, db: JerreaderDatabase, now: Long, extraWords: Int, longCards: Boolean = false): List<String> {
         val crops = mutableListOf<String>()
         val dao = db.learningDao()
 
@@ -117,7 +117,10 @@ internal object LearningUiFixtureSeed {
 
         // 学习中, due today: answered once two days ago.
         val eat = word(
-            "食べる", "たべる", "吃", "毎朝、ご飯を食べる。",
+            "食べる", "たべる", if (!longCards) "吃" else listOf(
+                "吃，进食。朝ご飯を食べる，吃早饭。", "品尝，尝一尝刚端上来的菜肴。", "用餐，和朋友一起在车站附近的小店吃饭。",
+                "靠某种工作维持生活。小説を書いて食べる。", "消耗，耗费时间、金钱等资源。", "日常口语里也用于说吃点心或吃水果。"
+            ).joinToString(com.jerreader.android.learning.LearningRecordRepository.DEFINITION_SEPARATOR), "毎朝、ご飯を食べる。",
             WordReviewState(
                 step = 1, dueAt = now - DAY,
                 answers = listOf(ReviewAnswer(now - 2 * DAY, true, BOOK_ID))
@@ -182,7 +185,7 @@ internal object LearningUiFixtureSeed {
 
         dao.upsertTranslationFavorite(
             TranslationFavoriteEntity(
-                favoriteKey = "ui-sentence", sourceText = "毎日、日本語の本を読む。", translatedText = "每天读日语书。",
+                favoriteKey = "ui-sentence", sourceText = if (longCards) "朝の駅で電車を待ちながら、毎日少しずつ日本語の本を読む。".repeat(4) else "毎日、日本語の本を読む。", translatedText = "每天读日语书。",
                 sourceLanguage = LanguageCode.JAPANESE.tag, targetLanguage = LanguageCode.CHINESE_SIMPLIFIED.tag,
                 providerIdentifier = "ui-fixture", bookId = BOOK_ID, bookTitle = BOOK_TITLE, locatorJson = BOOK_LOCATOR,
                 createdAtEpochMillis = now, updatedAtEpochMillis = now,

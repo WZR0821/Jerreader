@@ -84,7 +84,7 @@ class LearningUiFixtureActivity : ComponentActivity() {
                     }
                 }
                 cropNames += LearningUiFixtureSeed.seed(
-                    graph, db, System.currentTimeMillis(), intent.getIntExtra("wordCount", 1).coerceIn(1, 2000)
+                    graph, db, System.currentTimeMillis(), intent.getIntExtra("wordCount", 1).coerceIn(1, 2000), longCards = intent.getBooleanExtra("longCards", false)
                 )
                 if (intent.getBooleanExtra("storeMany", false)) {
                     val original = requireNotNull(db.bookDao().findById(LearningUiFixtureSeed.BOOK_ID))
@@ -188,8 +188,12 @@ class LearningUiFixtureActivity : ComponentActivity() {
                                     allowed = intent.getBooleanExtra("storeIdle", false)
                                 }
                             }
+                            val due by androidx.compose.runtime.produceState(0, graph) {
+                                graph.database.invalidationTracker.createFlow("word_lookup_records", "translation_favorites")
+                                    .collect { value = graph.learningRecords.reviewCounts().due }
+                            }
                             val bar: @androidx.compose.runtime.Composable () -> Unit = {
-                                AppNavigationBar(fixtureTab.value, search = { searching = true }, clock = idle) { if (it != AndroidAppTab.SETTINGS) fixtureTab.value = it }
+                                AppNavigationBar(fixtureTab.value, search = { searching = true }, clock = idle, due = due) { if (it != AndroidAppTab.SETTINGS) fixtureTab.value = it }
                             }
                             // 2.10.0 R2 (R1-导入-1): stands in for the view model's answer to a file the system picker
                             // returned. The first pick is the wrong file (the page must stay and say why), the second a
