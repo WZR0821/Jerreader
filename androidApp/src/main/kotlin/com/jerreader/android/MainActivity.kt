@@ -270,8 +270,12 @@ class MainActivity : ComponentActivity() {
         if (usable) {
             importFolder.open(checkNotNull(saved), request)
         } else {
-            viewModel.beginPendingImport(request)
-            runCatching { chooseImportFolder.launch(null) }
+            // As on iOS: the page first; the system picker on top only when no folder was ever kept.
+            importFolder.showWithoutFolder(request, "原文件夹授权已失效，请重新选择文件夹。".takeIf { saved != null })
+            if (saved == null) {
+                viewModel.beginPendingImport(request)
+                runCatching { chooseImportFolder.launch(null) }
+            }
         }
     }
 

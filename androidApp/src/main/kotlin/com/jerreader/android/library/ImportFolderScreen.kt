@@ -147,6 +147,13 @@ class ImportFolderViewModel(private val resolver: ContentResolver) : ViewModel()
         stage = Stage.Listed(emptyList(), false, emptyList())
     }
 
+    /** The page with no folder yet, as iOS's browser opens; [why] says what happened to the old one. */
+    fun showWithoutFolder(forRequest: LibraryImportRequest, why: String?) {
+        forget()
+        request = forRequest
+        problem = why
+    }
+
     /** Lists [tree] for [forRequest]. */
     fun open(tree: Uri, forRequest: LibraryImportRequest) {
         generation++
