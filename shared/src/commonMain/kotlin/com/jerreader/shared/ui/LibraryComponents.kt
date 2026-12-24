@@ -1054,7 +1054,8 @@ private fun LibraryFinishedBadge(modifier: Modifier = Modifier) {
 @Composable
 internal fun LibraryNoMatchView(
     modifier: Modifier = Modifier,
-    title: String = LibraryShelfKind.BOOKS.noMatchTitle
+    title: String = LibraryShelfKind.BOOKS.noMatchTitle,
+    message: String = "请清除搜索文字，或切换文件夹、格式。"
 ) {
     Column(
         modifier = modifier
@@ -1075,7 +1076,7 @@ internal fun LibraryNoMatchView(
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "请清除搜索文字，或切换文件夹、格式。",
+                text = message,
                 style = MaterialTheme.typography.bodyMedium,
                 color = jerreaderPalette.store.text,
                 textAlign = TextAlign.Center

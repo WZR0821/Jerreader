@@ -785,6 +785,7 @@ private struct LibraryFinishedBadge: View {
 /// Shown in place of the grid when the search, folder or format matches no book.
 struct LibraryNoMatchView: View {
     var title: String = LibraryShelfKind.books.noMatchTitle
+    var message = "请清除搜索文字，或切换文件夹、格式。"
 
     var body: some View {
         VStack(spacing: JerreaderSpacing.sm) {
@@ -793,7 +794,7 @@ struct LibraryNoMatchView: View {
             VStack(spacing: JerreaderSpacing.xxs) {
                 Text(title)
                     .font(.headline)
-                Text("请清除搜索文字，或切换文件夹、格式。")
+                Text(message)
                     .font(.subheadline)
                     .foregroundStyle(JerreaderTheme.text)
             }

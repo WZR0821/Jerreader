@@ -225,7 +225,11 @@ fun HomeBookSearch(books: List<LibraryBook>, dismiss: () -> Unit, open: (String)
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp).nestedScroll(release),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (query.isNotEmpty() && groups.all { it.second.isEmpty() }) item {
-                Text("没有匹配的书籍", Modifier.padding(16.dp), color = p.text)
+                CompositionLocalProvider(LocalContentColor provides p.text) {
+                    LibraryNoMatchView(
+                        Modifier.padding(top = JerreaderSpacing.xl).storePanel().padding(horizontal = JerreaderSpacing.md),
+                        title = "没有匹配的书籍", message = "请清除搜索文字，或换一个词。")
+                }
             }
             groups.forEach { (title, rows) ->
                 // 在读 keeps its heading with nothing under it, as on iOS.

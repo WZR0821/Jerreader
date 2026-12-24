@@ -281,7 +281,12 @@ struct HomeBookSearch: View {
                             let group = matches.filter { LibraryShelfKind(sourceFormat: $0.sourceFormat) == kind }
                             if !group.isEmpty { section(kind.title, books: group) }
                         }
-                        if matches.isEmpty { Text("没有匹配的书籍").padding() }
+                        if matches.isEmpty {
+                            LibraryNoMatchView(title: "没有匹配的书籍", message: "请清除搜索文字，或换一个词。")
+                                .padding(.horizontal, JerreaderSpacing.md)
+                                .background(StorePanel())
+                                .padding(.top, JerreaderSpacing.xl)
+                        }
                     }
                 }.padding(.horizontal, 16)
             }.scrollDismissesKeyboard(.interactively)
