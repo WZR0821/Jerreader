@@ -18,10 +18,6 @@ enum ReaderChromeMetrics {
     /// The bottom bar's filled 轻点翻译 circle; with the 44pt slots it keeps
     /// the bottom bar as compact as in 1.7.0 (about 78pt with progress).
     static let translateCircle: CGFloat = 40
-    /// The progress slider.
-    static let thumbSize: CGFloat = 22
-    static let trackHeight: CGFloat = 4
-    static let sliderHeight: CGFloat = 26
     /// How far a bar travels while it fades in or out.
     static let barTravel: CGFloat = 12
 }
@@ -147,72 +143,86 @@ struct ReaderTranslateToggleButtonStyle: ButtonStyle {
     }
 }
 
-/// The reading-position slider: a 4pt `line` track, an accent fill and a
-/// 22pt white thumb with e1. As with UISlider, only a touch that lands on
-/// the thumb (with 14pt of slop either side) moves it, and the thumb keeps
-/// its offset from the finger, so a tap on the track never moves the book.
-/// `onEditingChanged` fires `true` when a drag picks the thumb up and
-/// `false` once when it ends or is cancelled. VoiceOver sees a standard
-/// adjustable Slider with the same binding, label and value.
-/// `isMirrored` (a right-to-left comic, 2.2.0) starts the track at the right
-/// edge: it fills leftwards and dragging left reads on; `value` is the same.
+/// 章节刻度尺 (3.0.0 SPEC 9.6), the reading-position slider: 61 ticks, long
+/// where a chapter starts, the current one in the accent and tallest; a 3pt
+/// tube while the bars are away, from which the ticks stand up. It fills the
+/// frame it is given and draws along its foot. Rules are
+/// `ReaderRuler`'s: only a touch beside the current place moves it, keeping
+/// its offset from the finger, so a tap elsewhere never moves the book.
+/// `onEditingChanged` fires `true` when a drag picks it up and `false` once
+/// when it ends or is cancelled. VoiceOver sees a standard adjustable Slider
+/// with the same binding, label and value.
+/// `isMirrored` (a right-to-left comic, 2.2.0) starts the ruler at the right
+/// edge and dragging left reads on; `value` is the same.
 struct ReaderProgressSlider: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.storeReducedMotion) private var reduceMotion
     @Binding var value: Double
     let accessibilityLabelText: String
     let accessibilityValueText: String
     var isMirrored = false
+    /// The cells drawn long (`ReaderRuler.marks`).
+    var marks: [Int] = []
+    /// The little sign over the finger.
+    var tipText = ""
+    /// The bars are out: the ticks stand up from the tube.
+    var isRaised = true
+    /// Set while 回到原处 slides the ruler back.
+    var slideAnimation: Animation? = nil
     let onEditingChanged: (Bool) -> Void
 
-    /// Finger position minus thumb centre when the drag began; nil while idle.
-    @State private var grabOffset: CGFloat? = nil
-    /// The current touch began off the thumb, so it is ignored until it ends.
+    /// Finger position minus the current place when the drag began; nil while idle.
+    @State private var grabOffset: Double? = nil
+    /// The current touch began beside the current place's reach, so it is ignored until it ends.
     @State private var ignoresCurrentTouch = false
+    @State private var chapterCrossings = 0
     @GestureState private var isTouching = false
-
-    private var thumb: CGFloat { ReaderChromeMetrics.thumbSize }
-    /// How far beside the thumb a touch still picks it up.
-    private static let slop: CGFloat = 14
 
     var body: some View {
         GeometryReader { proxy in
-            let usable = max(proxy.size.width - thumb, 1)
-            let fraction = CGFloat(Self.clamped(value))
-            // The thumb's place from the track's left end; mirrored, the
-            // book starts at the right end.
-            let position = isMirrored ? 1 - fraction : fraction
-            let thumbCenter = thumb / 2 + usable * position
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(JerreaderTheme.line)
-                    .frame(width: usable, height: ReaderChromeMetrics.trackHeight)
-                    .offset(x: thumb / 2)
-                Capsule()
-                    .fill(JerreaderTheme.accent)
-                    .frame(width: usable * fraction, height: ReaderChromeMetrics.trackHeight)
-                    .offset(x: thumb / 2 + (isMirrored ? usable * (1 - fraction) : 0))
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: thumb, height: thumb)
-                    .overlay {
-                        Circle().strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5)
-                    }
-                    .jerreaderElevation(.card, cornerRadius: thumb / 2)
-                    .scaleEffect(grabOffset != nil && !reduceMotion ? 1.12 : 1)
-                    .animation(
-                        reduceMotion ? nil : (grabOffset != nil ? JerreaderMotion.press : JerreaderMotion.release),
-                        value: grabOffset != nil
-                    )
-                    .offset(x: thumbCenter - thumb / 2)
+            let width = Double(proxy.size.width)
+            ZStack {
+                ReaderRulerTicks(
+                    value: Self.clamped(value),
+                    rise: isRaised ? 1 : 0,
+                    lift: grabOffset == nil ? 0 : 1,
+                    marks: Set(marks),
+                    isMirrored: isMirrored
+                )
+                .animation(slideAnimation, value: value)
+                .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.7), value: isRaised)
+                .animation(reduceMotion ? nil : JerreaderMotion.press, value: grabOffset != nil)
+                // The raised ticks may reach above the row without growing it.
+                .frame(width: proxy.size.width, height: ReaderRulerTicks.height)
+                .frame(height: proxy.size.height, alignment: .bottom)
+                .allowsHitTesting(false)
+
+                if grabOffset != nil, !tipText.isEmpty {
+                    let share = ReaderRuler.tipCentre(value, mirrored: isMirrored)
+                    let usable = max(width - ReaderRuler.thumbSize, 1)
+                    Text(tipText)
+                        .font(.footnote.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 5)
+                        .background(.regularMaterial, in: Capsule())
+                        // Clear of the tallest raised tick (14 × 2.68) and the finger.
+                        .position(
+                            x: CGFloat(ReaderRuler.thumbSize / 2 + usable * share),
+                            y: proxy.size.height - 62
+                        )
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("reader-ruler-tip")
+                }
             }
-            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+            .frame(width: proxy.size.width, height: proxy.size.height)
             .contentShape(Rectangle())
-            .gesture(dragGesture(thumbCenter: thumbCenter, usable: usable))
+            .gesture(dragGesture(width: width))
         }
-        .frame(height: ReaderChromeMetrics.sliderHeight)
         .onChange(of: isTouching) { _, touching in
             if !touching { endDrag() }
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: chapterCrossings)
         .accessibilityRepresentation {
             Slider(value: $value, in: 0 ... 1, onEditingChanged: onEditingChanged)
                 .accessibilityLabel(accessibilityLabelText)
@@ -220,7 +230,7 @@ struct ReaderProgressSlider: View {
         }
     }
 
-    private func dragGesture(thumbCenter: CGFloat, usable: CGFloat) -> some Gesture {
+    private func dragGesture(width: Double) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .updating($isTouching) { _, touching, _ in
                 touching = true
@@ -229,20 +239,31 @@ struct ReaderProgressSlider: View {
                 var anchor = grabOffset
                 if anchor == nil {
                     guard !ignoresCurrentTouch else { return }
-                    guard abs(drag.startLocation.x - thumbCenter) <= thumb / 2 + Self.slop else {
+                    guard let offset = ReaderRuler.grab(
+                        width: width,
+                        value: value,
+                        mirrored: isMirrored,
+                        startX: Double(drag.startLocation.x)
+                    ) else {
                         ignoresCurrentTouch = true
                         return
                     }
-                    let offset = drag.startLocation.x - thumbCenter
                     anchor = offset
                     grabOffset = offset
                     onEditingChanged(true)
                 }
                 guard let grab = anchor else { return }
-                let center = drag.location.x - grab
-                let position = Double(min(max((center - thumb / 2) / usable, 0), 1))
-                let next = isMirrored ? 1 - position : position
+                let next = ReaderRuler.dragValue(
+                    width: width,
+                    grab: grab,
+                    mirrored: isMirrored,
+                    x: Double(drag.location.x)
+                )
                 if next != value {
+                    let starts = marks.map { Double($0) / Double(ReaderRuler.lastCell) }
+                    if ReaderRuler.crossesChapter(starts: starts, from: value, to: next) {
+                        chapterCrossings += 1
+                    }
                     value = next
                 }
             }
@@ -261,6 +282,134 @@ struct ReaderProgressSlider: View {
 
     private static func clamped(_ value: Double) -> Double {
         value.isFinite ? min(max(value, 0), 1) : 0
+    }
+}
+
+/// The ruler's one Canvas: the tube (`rise` 0) and the standing ticks
+/// (`rise` 1), raised about the finger by `lift`. Cell i sits at
+/// 11 + (width − 22) × i ÷ 60.
+private nonisolated struct ReaderRulerTicks: View, Animatable {
+    static let height: CGFloat = 48
+
+    var value: Double
+    var rise: Double
+    var lift: Double
+    let marks: Set<Int>
+    let isMirrored: Bool
+
+    var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> {
+        get { AnimatablePair(value, AnimatablePair(rise, lift)) }
+        set {
+            value = newValue.first
+            rise = newValue.second.first
+            lift = newValue.second.second
+        }
+    }
+
+    @MainActor var body: some View {
+        Canvas { context, size in
+            let inset = ReaderRuler.thumbSize / 2
+            let usable = max(Double(size.width) - ReaderRuler.thumbSize, 1)
+            let last = ReaderRuler.lastCell
+            let baseline = Double(size.height) - 1
+            let standing = min(max(rise, 0), 1)
+
+            if standing < 1 {
+                let track = CGRect(x: inset, y: baseline - 3, width: usable, height: 3)
+                context.fill(
+                    Path(roundedRect: track, cornerRadius: 1.5),
+                    with: .color(Color.primary.opacity(0.16 * (1 - standing)))
+                )
+                let filled = usable * value
+                let fill = CGRect(x: inset + (isMirrored ? usable - filled : 0), y: baseline - 3, width: filled, height: 3)
+                context.fill(
+                    Path(roundedRect: fill, cornerRadius: 1.5),
+                    with: .color(JerreaderTheme.accent.opacity(0.74 * (1 - standing)))
+                )
+            }
+
+            guard rise > 0 else { return }
+            let current = ReaderRuler.tick(value)
+            // Narrow rows keep a gap between neighbours.
+            let tickWidth = min(2, usable / Double(last) * 0.6)
+            for cell in 0 ... last {
+                let isCurrent = cell == current
+                let isMark = marks.contains(cell)
+                let base: Double = isCurrent ? 14 : (isMark ? 12 : 7)
+                let raised = 1 + (ReaderRuler.scale(cell: cell, finger: value * Double(last)) - 1) * lift
+                let tickHeight = max(3, base * raised * rise)
+                let place = Double(isMirrored ? last - cell : cell) / Double(last)
+                let rect = CGRect(
+                    x: inset + usable * place - tickWidth / 2,
+                    y: baseline - tickHeight,
+                    width: tickWidth,
+                    height: tickHeight
+                )
+                let color: Color = isCurrent
+                    ? JerreaderTheme.accent
+                    : (isMark ? Color.primary : Color.secondary.opacity(0.55))
+                context.fill(
+                    Path(roundedRect: rect, cornerRadius: tickWidth / 2),
+                    with: .color(color.opacity(standing))
+                )
+            }
+        }
+    }
+}
+
+/// The thin tube left at the foot of an immersive page while the bars are away.
+struct ReaderRulerTube: View {
+    let value: Double
+    let isMirrored: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: isMirrored ? .trailing : .leading) {
+                Capsule().fill(Color.primary.opacity(0.16))
+                Capsule()
+                    .fill(JerreaderTheme.accent.opacity(0.74))
+                    .frame(width: proxy.size.width * CGFloat(min(max(value, 0), 1)))
+            }
+        }
+        .frame(height: 3)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One of the blank sheets that turn while the ruler is dragged.
+struct ReaderRulerSheet: Identifiable {
+    let id = UUID()
+    let turnsBack: Bool
+}
+
+/// The sheet itself: the reading paper turning about the spine once.
+struct ReaderRulerSheetView: View {
+    let color: Color
+    let turnsBack: Bool
+    let spineOnRight: Bool
+    @State private var turned = false
+
+    var body: some View {
+        let spine: UnitPoint = spineOnRight ? .trailing : .leading
+        let edge: UnitPoint = spineOnRight ? .leading : .trailing
+        let away: Double = spineOnRight ? 90 : -90
+        let angle: Double = turnsBack ? (turned ? 0 : away) : (turned ? away : 0)
+        color
+            .overlay {
+                LinearGradient(
+                    colors: [.black.opacity(0.14), .clear, .black.opacity(0.07)],
+                    startPoint: spine,
+                    endPoint: edge
+                )
+            }
+            .shadow(color: .black.opacity(0.28), radius: 10)
+            .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), anchor: spine, perspective: 0.45)
+            .onAppear {
+                withAnimation(.timingCurve(0.45, 0, 0.55, 1, duration: ReaderRuler.sheetDuration / 1000)) {
+                    turned = true
+                }
+            }
     }
 }
 

@@ -20,6 +20,8 @@ final class EPUBReaderViewModel {
     private(set) var outline: [ReaderOutlineItem] = []
     private(set) var chapterTitle: String
     private(set) var progress: Double = 0
+    /// Counts the places arrived at, for 回到原处 (3.0.0 SPEC 9.6).
+    private(set) var pageTurnCount = 0
     private(set) var bookmarks: [ReadingBookmarkRecord] = []
     private(set) var annotations: [ReadingAnnotationRecord] = []
     private(set) var isCurrentLocationBookmarked = false
@@ -2976,6 +2978,13 @@ final class EPUBReaderViewModel {
             (controller as? EPUBReaderViewController)?.noteSelectionUITestEvent("card closed by a location change")
 #endif
             dismissTranslation()
+        }
+        if let previous = currentLocator,
+           previous.href.string != locator.href.string
+               || previous.locations.progression != locator.locations.progression
+               || previous.locations.position != locator.locations.position
+        {
+            pageTurnCount += 1
         }
         pendingLocator = locator
         currentLocator = locator

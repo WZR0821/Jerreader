@@ -43,6 +43,14 @@ struct EPUBReaderScreen: View {
     @State private var scrubbedProgress: Double?
     @State private var isScrubbing = false
     @State private var scrubSettleTask: Task<Void, Never>?
+    // 章节刻度尺 (3.0.0 SPEC 9.6).
+    @State private var rulerStart = 0.0
+    @State private var riffle: ReaderRuler.Riffle?
+    @State private var riffleSheets: [ReaderRulerSheet] = []
+    @State private var rulerOrigin = ReaderRuler.Origin()
+    /// Locations reported until then are the ruler's own jump landing, not page turns.
+    @State private var rulerJumpSettles = Date.distantPast
+    @State private var rulerSlidesBack = false
     @AppStorage(ReaderAppearanceDefaults.showsProgressKey)
     private var showsReadingProgress = true
     @AppStorage(ReaderInterfaceDefaults.immersiveReadingKey)
@@ -101,6 +109,8 @@ struct EPUBReaderScreen: View {
                 .clipped()
                 .padding(.top, reservesChromeSpace ? topChromeHeight : 0)
                 .padding(.bottom, reservesChromeSpace ? bottomChromeHeight : 0)
+
+            rulerLayers
 
             // Each bar fades and slides on its own (see `readerChrome`); the
             // pair stops taking touches and leaves VoiceOver as one.
@@ -720,38 +730,16 @@ struct EPUBReaderScreen: View {
         }
     }
 
-    /// Three rows: the chapter and the percentage, the progress slider, then
+    /// Two rows: the chapter and the percentage over the chapter ruler, then
     /// the page buttons around the filled 轻点翻译 circle.
     private var bottomChromeContent: some View {
         VStack(spacing: 0) {
             if showsReadingProgress {
                 // One compact row, as in 1.7.0: the bars stay small so the page
-                // keeps its height. While dragging, the chapter the thumb is
-                // over matters far more than the raw percentage, so it takes
-                // the accent colour.
-                HStack(spacing: 10) {
-                    // Keep the estimate in the chapter cell. The first estimate
-                    // must not resize the viewport or change the resting page.
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(scrubbedProgress == nil ? currentChapterLabel : scrubTargetLabel)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(scrubbedProgress == nil ? .secondary : JerreaderTheme.accent)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .animation(nil, value: scrubbedProgress)
-                        if let estimate = model.chapterTimeEstimate, scrubbedProgress == nil {
-                            Text(estimate)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                                .accessibilityIdentifier("chapter-time-estimate")
-                        }
-                    }
-                    .frame(maxWidth: 104, alignment: .leading)
-                    .frame(minHeight: 32)
-                    .frame(height: max(32, chapterCellHeight))
-
+                // keeps its height. A line of small text over the ruler, which
+                // takes the whole width; while dragging the text fades, as the
+                // sign over the finger says it.
+                ZStack(alignment: .top) {
                     ReaderProgressSlider(
                         value: readerProgressBinding,
                         accessibilityLabelText: "快速调整阅读进度",
@@ -760,7 +748,13 @@ struct EPUBReaderScreen: View {
                             : "\(scrubTargetLabel)，\(progressLabel)",
                         // A right-to-left comic reads on leftwards, as its
                         // 下一页 arrow below points (2.2.0).
-                        isMirrored: model.isComicBook && model.comicReadingDirection == .rightToLeft,
+                        isMirrored: isRulerMirrored,
+                        marks: rulerMarks,
+                        tipText: rulerTipText,
+                        isRaised: model.isChromeVisible,
+                        slideAnimation: rulerSlidesBack && !reduceMotion
+                            ? .interpolatingSpring(stiffness: 90, damping: 18)
+                            : nil,
                         onEditingChanged: { isEditing in
                             handleProgressEditing(isEditing)
                         }
@@ -768,16 +762,53 @@ struct EPUBReaderScreen: View {
                     .onChange(of: model.progress) {
                         releaseScrubbedProgress()
                     }
+                    .accessibilitySortPriority(1)
 
-                    Text(progressLabel)
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .contentTransition(.numericText())
-                        .frame(minWidth: 34, alignment: .trailing)
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        // A long chapter name leaves the estimate out first.
+                        HStack(alignment: .firstTextBaseline, spacing: 0) {
+                            Text(scrubbedProgress == nil ? currentChapterLabel : scrubTargetLabel)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(scrubbedProgress == nil ? .secondary : JerreaderTheme.accent)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .animation(nil, value: scrubbedProgress)
+                                .layoutPriority(1)
+                                .accessibilitySortPriority(3)
+                            if let estimate = model.chapterTimeEstimate, scrubbedProgress == nil {
+                                Text(" · ")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .accessibilityHidden(true)
+                                Text(estimate)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .accessibilitySortPriority(2)
+                                    .accessibilityIdentifier("chapter-time-estimate")
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Text(progressLabel)
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .contentTransition(.numericText())
+                            .frame(minWidth: 34, alignment: .trailing)
+                    }
+                    // Touches go to the ruler under the text.
+                    .allowsHitTesting(false)
+                    .opacity(isScrubbing ? 0 : 1)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isScrubbing)
                 }
+                // VoiceOver reads the row as before: chapter, estimate, slider, percentage.
+                .accessibilityElement(children: .contain)
+                // The height the row had; large text grows it.
+                .frame(height: max(32, chapterCellHeight))
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .padding(.horizontal, 6)
-                .frame(minHeight: 32)
             }
 
             HStack(spacing: 0) {
@@ -955,8 +986,137 @@ struct EPUBReaderScreen: View {
     private var readerProgressBinding: Binding<Double> {
         Binding(
             get: { scrubbedProgress ?? model.progress },
-            set: { scrubbedProgress = min(max($0, 0), 1) }
+            set: {
+                let next = min(max($0, 0), 1)
+                scrubbedProgress = next
+                turnBlankSheet(at: next)
+            }
         )
+    }
+
+    private var isRulerMirrored: Bool {
+        model.isComicBook && model.comicReadingDirection == .rightToLeft
+    }
+
+    private var rulerSheetsSpineOnRight: Bool {
+        model.isComicBook ? isRulerMirrored : model.publicationLayout.rightToLeft
+    }
+
+    /// Entries made up for a book without a contents list get no long tick.
+    private var rulerMarks: [Int] {
+        ReaderRuler.marks(model.outline.filter { !$0.isGenerated }.map {
+            ReaderRuler.OutlineEntry(depth: $0.depth, start: $0.startProgression)
+        })
+    }
+
+    /// A comic names the page; a book its chapter and the percentage, or the
+    /// percentage alone without a contents list.
+    private var rulerTipText: String {
+        if model.isComicBook { return scrubTargetLabel }
+        guard model.outline.contains(where: { !$0.isGenerated }) else { return progressLabel }
+        return "\(scrubTargetLabel)，\(progressLabel)"
+    }
+
+    private func turnBlankSheet(at progression: Double) {
+        guard isScrubbing, let state = riffle else { return }
+        let step = ReaderRuler.riffle(
+            state,
+            ms: ProcessInfo.processInfo.systemUptime * 1000,
+            cell: progression * Double(ReaderRuler.lastCell),
+            reduceMotion: reduceMotion
+        )
+        riffle = step.state
+        guard let turnsBack = step.sheetTurnsBack else { return }
+        let sheet = ReaderRulerSheet(turnsBack: turnsBack)
+        riffleSheets.append(sheet)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(Int(ReaderRuler.sheetDuration)))
+            riffleSheets.removeAll { $0.id == sheet.id }
+        }
+    }
+
+    /// The ruler's blank sheets over the page and under the bars, the tube of
+    /// an immersive page whose bars are away, and 回到原处 above the bars.
+    @ViewBuilder
+    private var rulerLayers: some View {
+        ForEach(riffleSheets) { sheet in
+            ReaderRulerSheetView(
+                color: readerBackground,
+                turnsBack: sheet.turnsBack,
+                spineOnRight: rulerSheetsSpineOnRight
+            )
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .zIndex(0.5)
+        }
+
+        if model.layoutMode == .immersive, showsReadingProgress {
+            ReaderRulerTube(value: model.progress, isMirrored: isRulerMirrored)
+                .padding(.horizontal, 34)
+                .padding(.bottom, 4)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .opacity(model.isChromeVisible ? 0 : 1)
+                .zIndex(0.6)
+        }
+
+        rulerOriginLayer
+            .zIndex(1.5)
+    }
+
+    /// 回到原处 N%, over the foot of the page until three page turns.
+    private var rulerOriginLayer: some View {
+        let percent = ReaderRuler.originPercent(
+            rulerOrigin,
+            here: scrubbedProgress ?? model.progress,
+            dragging: isScrubbing
+        )
+        return VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            if let percent {
+                Button {
+                    returnToRulerOrigin()
+                } label: {
+                    Text("回到原处 \(percent)%")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(JerreaderTheme.accent)
+                        .padding(.horizontal, 20)
+                        .frame(height: 46)
+                        .contentShape(Capsule())
+                        .jerreaderGlass(in: Capsule(), interactive: true) {
+                            $0.background(readerBackground, in: Capsule())
+                                .jerreaderElevation(.raised, cornerRadius: 23)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("reader-return-origin")
+                .padding(.bottom, model.isChromeVisible ? bottomChromeHeight + 10 : 20)
+                .transition(
+                    reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.8)).combined(with: .offset(y: 24))
+                )
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.75), value: percent != nil)
+        .onChange(of: model.pageTurnCount) {
+            guard !isScrubbing, Date() > rulerJumpSettles else { return }
+            // Scrolling reports many places; count one turn at most every 0.4 s.
+            rulerJumpSettles = Date().addingTimeInterval(0.4)
+            rulerOrigin = ReaderRuler.pageTurned(rulerOrigin)
+        }
+    }
+
+    private func returnToRulerOrigin() {
+        guard let place = rulerOrigin.place else { return }
+        rulerOrigin = ReaderRuler.Origin()
+        model.noteChromeInteraction()
+        rulerSlidesBack = true
+        scrubbedProgress = place
+        seekFromRuler(to: place)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(900))
+            rulerSlidesBack = false
+        }
     }
 
     private func handleProgressEditing(_ isEditing: Bool) {
@@ -968,9 +1128,22 @@ struct EPUBReaderScreen: View {
             if scrubbedProgress == nil {
                 scrubbedProgress = model.progress
             }
+            rulerStart = scrubbedProgress ?? model.progress
+            riffle = ReaderRuler.Riffle(cell: rulerStart * Double(ReaderRuler.lastCell))
+            rulerSlidesBack = false
             return
         }
+        riffle = nil
         guard let target = scrubbedProgress else { return }
+        if target != rulerStart {
+            rulerOrigin = ReaderRuler.dragged(rulerOrigin, from: rulerStart, to: target)
+        }
+        seekFromRuler(to: target)
+    }
+
+    private func seekFromRuler(to target: Double) {
+        rulerJumpSettles = Date().addingTimeInterval(1.5)
+        scrubSettleTask?.cancel()
         model.seek(to: target)
         // The new page arrives a moment after the finger lifts. The thumb
         // stays where it was dropped until then; letting go of it at once
