@@ -214,7 +214,9 @@ class LibraryBackupService(
         } catch (cancel: kotlin.coroutines.cancellation.CancellationException) {
             throw cancel
         } catch (error: Exception) {
-            policyStore.recordAutomaticFailure(error.message ?: "自动备份没有完成。")
+            // A platform message in English is not shown, as iOS shows its own words only.
+            policyStore.recordAutomaticFailure(error.message?.takeIf { text -> text.any { it in '\u4e00'..'\u9fff' } }
+                ?: "自动备份没有完成。")
             throw error
         }
         policyStore.recordAutomaticRun(nowEpochMillis)
