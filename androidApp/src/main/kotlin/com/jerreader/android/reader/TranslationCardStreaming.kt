@@ -35,6 +35,7 @@ internal object TranslationCardStreaming {
             "请切换到“点句”，或长按选择较短内容。"
         TranslationFailure.UnsupportedLanguage -> "当前文本语言暂不支持翻译。Jerreader 优先支持中文、英语和日语。"
         TranslationFailure.InvalidConfiguration -> "AI 翻译配置无效，请在阅读设置中检查服务商、API Key、模型和 HTTPS 地址。"
+        TranslationFailure.ServiceUnavailable -> "AI 翻译服务暂时无法连接，请检查网络、模型或稍后重试。"
         else -> error.message
     }
 

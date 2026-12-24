@@ -307,7 +307,10 @@ private fun SearchSection(
                 )
             }
             if (query.isNotEmpty()) {
-                Box(Modifier.size(24.dp).clickable { onQueryChange("") }, contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(24.dp).semantics { contentDescription = "清除搜索" }.clickable { onQueryChange("") },
+                    contentAlignment = Alignment.Center
+                ) {
                     JerreaderGlyph(JerreaderIcon.CLOSE_CIRCLE_FILLED, colors.secondaryText, Modifier.size(18.dp))
                 }
             }
