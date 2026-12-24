@@ -854,10 +854,10 @@ private fun <T> ReaderSheetMenuRow(
                         expanded = false
                         onSelect(value)
                     },
-                    trailingIcon = if (value == selected) {
-                        { JerreaderGlyph(JerreaderIcon.CHECK, palette.accent, Modifier.size(16.dp)) }
-                    } else {
-                        null
+                    // iOS menus keep the check ahead of the words, and its room in every row.
+                    leadingIcon = {
+                        if (value == selected) JerreaderGlyph(JerreaderIcon.CHECK, palette.accent, Modifier.size(16.dp))
+                        else Spacer(Modifier.size(16.dp))
                     }
                 )
             }
