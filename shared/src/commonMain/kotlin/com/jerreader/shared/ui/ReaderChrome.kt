@@ -11,6 +11,8 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,7 +29,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -41,6 +42,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.shape.CircleShape
@@ -64,7 +69,6 @@ import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -73,7 +77,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -81,6 +87,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -89,15 +96,16 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import com.jerreader.shared.library.ReaderInterfaceDefaults
+import com.jerreader.shared.library.ReaderRuler
 import kotlinx.coroutines.delay
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -112,11 +120,6 @@ private val BarIconCircle = 36.dp
 private val BarIconSize = 22.dp
 /** The bottom bar's 轻点翻译 circle; with the 44dp slots the bar stays as compact as in 1.7.0. */
 private val BarTranslateCircle = 40.dp
-private val BarThumbSize = 22.dp
-private val BarTrackHeight = 4.dp
-private val BarSliderHeight = 26.dp
-/** How far beside the thumb a touch still picks it up. */
-private val BarThumbSlop = 14.dp
 
 /**
  * JerreaderMotion.stateChange for enter/exit transitions and content size
@@ -312,7 +315,15 @@ fun ReaderBottomChrome(
      * page buttons where books have 轻点翻译; null shows nothing.
      */
     pageTranslationToggle: ReaderPageTranslationToggle? = null,
-    onSelectBox: (() -> Unit)? = null
+    onSelectBox: (() -> Unit)? = null,
+    /** 章节刻度尺 (3.0.0 SPEC 9.6): share it with ReaderRulerSheets and ReaderRulerOverlay. */
+    ruler: ReaderRulerState = remember { ReaderRulerState() },
+    /** The cells drawn long (`ReaderRuler.marks`). */
+    chapterMarks: List<Int> = emptyList(),
+    /** The bars are out: the ticks stand up from the tube. */
+    raised: Boolean = true,
+    /** The little sign over the finger; the chapter and the percentage when null. */
+    tipAt: ((Double) -> String)? = null
 ) {
     var scrubbedProgress by remember { mutableStateOf<Double?>(null) }
     var scrubStart by remember { mutableStateOf<Double?>(null) }
@@ -324,6 +335,20 @@ fun ReaderBottomChrome(
         if (pendingSeek != null) {
             delay(1_200)
             pendingSeek = null
+        }
+    }
+    // 回到原处: the ruler slides to where the pill is taking the book.
+    var sliding by remember { mutableStateOf(false) }
+    LaunchedEffect(ruler.returnRequest) {
+        ruler.consumeReturn()?.let {
+            pendingSeek = it
+            sliding = true
+        }
+    }
+    LaunchedEffect(sliding) {
+        if (sliding) {
+            delay(900)
+            sliding = false
         }
     }
     // 2.10.0: a floating panel with 30dp corners (iOS's continuous 26 reads about as wide as a
@@ -347,25 +372,23 @@ fun ReaderBottomChrome(
                 val shown = clampedProgress(target ?: progress)
                 val percent = (shown * 100).roundToInt()
                 val label = target?.let(chapterLabelAt) ?: chapterLabel
-                Row(
+                val estimate = chapterEstimate?.takeIf(String::isNotBlank)
+                val reduced = LocalJerreaderReduceMotion.current
+                // While dragging, the sign over the finger says what this line does.
+                val textAlpha by animateFloatAsState(
+                    targetValue = if (scrubbing == null) 1f else 0f,
+                    animationSpec = if (reduced) snap() else tween(150),
+                    label = "readerProgressText"
+                )
+                // A line of small text over the ruler, which takes the whole
+                // width. TalkBack reads it as before: chapter, estimate, slider,
+                // percentage.
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 32.dp)
-                        .padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 6.dp)
+                        .semantics { isTraversalGroup = true }
                 ) {
-                    // While dragging, the chapter the thumb is over matters far
-                    // more than the raw percentage, so it takes the accent colour.
-                    Text(
-                        text = label,
-                        modifier = Modifier.widthIn(max = 104.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (scrubbing == null) jerreaderPalette.secondaryText else jerreaderPalette.accent,
-                        maxLines = 1,
-                        overflow = TextOverflow.MiddleEllipsis
-                    )
                     ReaderProgressSlider(
                         value = shown,
                         onValueChange = { scrubbedProgress = clampedProgress(it) },
@@ -375,11 +398,14 @@ fun ReaderBottomChrome(
                                 val start = scrubbedProgress ?: clampedProgress(progress)
                                 scrubbedProgress = start
                                 scrubStart = start
+                                sliding = false
+                                ruler.startDrag(start)
                             } else {
                                 val end = scrubbedProgress
                                 val start = scrubStart
                                 scrubbedProgress = null
                                 scrubStart = null
+                                ruler.endDrag(start ?: clampedProgress(progress), end)
                                 // Picking the thumb up and putting it back is not a move.
                                 if (end != null && end != start) {
                                     pendingSeek = end
@@ -390,22 +416,77 @@ fun ReaderBottomChrome(
                         accessibilityLabel = "快速调整阅读进度",
                         accessibilityValue = "$label，$percent%",
                         mirrored = progressRightToLeft,
-                        modifier = Modifier.weight(1f)
+                        ruler = ruler,
+                        marks = chapterMarks,
+                        tip = tipAt?.invoke(shown) ?: "$label，$percent%",
+                        raised = raised,
+                        sliding = sliding,
+                        modifier = Modifier.matchParentSize()
                     )
-                    ReaderProgressPercent(percent = percent, rolls = scrubbing == null)
-                }
-                chapterEstimate?.takeIf(String::isNotBlank)?.let { estimate ->
-                    Text(
-                        text = estimate,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 6.dp, end = 6.dp, bottom = 2.dp)
-                            .testTag("reader_chapter_estimate"),
-                        style = JerreaderLearningType.caption,
-                        color = jerreaderPalette.secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column(Modifier.fillMaxWidth()) {
+                        // The row keeps the height it had; large text grows it.
+                        Box(Modifier.fillMaxWidth().heightIn(min = 32.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    // Room for the ticks, unless the estimate's line below gives it.
+                                    .padding(bottom = if (estimate == null) 15.dp else 0.dp)
+                                    .alpha(textAlpha),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                // A long chapter name leaves the estimate out first.
+                                Row(Modifier.weight(1f)) {
+                                    Text(
+                                        text = label,
+                                        modifier = Modifier.alignByBaseline().semantics { traversalIndex = -2f },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (scrubbing == null) jerreaderPalette.secondaryText else jerreaderPalette.accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.MiddleEllipsis
+                                    )
+                                    if (estimate != null) {
+                                        Text(
+                                            text = " · ",
+                                            modifier = Modifier.alignByBaseline().clearAndSetSemantics {},
+                                            style = JerreaderLearningType.caption,
+                                            color = jerreaderPalette.secondaryText,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = estimate,
+                                            modifier = Modifier
+                                                .weight(1f, fill = false)
+                                                .alignByBaseline()
+                                                .semantics { traversalIndex = -1f }
+                                                .testTag("reader_chapter_estimate"),
+                                            style = JerreaderLearningType.caption,
+                                            color = jerreaderPalette.secondaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                ReaderProgressPercent(
+                                    percent = percent,
+                                    rolls = scrubbing == null,
+                                    modifier = Modifier.semantics {
+                                        isTraversalGroup = true
+                                        traversalIndex = 1f
+                                    }
+                                )
+                            }
+                        }
+                        // The estimate had a line of its own; its room stays, so the bar is as tall.
+                        if (estimate != null) {
+                            Text(
+                                text = estimate,
+                                modifier = Modifier.padding(bottom = 2.dp).alpha(0f).clearAndSetSemantics {},
+                                style = JerreaderLearningType.caption,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
             Row(modifier = Modifier.fillMaxWidth()) {
@@ -1000,14 +1081,16 @@ private fun ReaderProgressPercent(percent: Int, rolls: Boolean, modifier: Modifi
 }
 
 /**
- * iOS ReaderProgressSlider: a 4dp `line` track, an accent fill and a 22dp
- * white thumb with e1. As with UISlider, only a touch that lands on the thumb
- * (with 14dp of slop either side) moves it, and the thumb keeps its offset
- * from the finger, so a tap on the track never moves the book.
- * [onEditingChanged] gets `true` when a drag picks the thumb up and `false`
- * once when it ends or is cancelled. TalkBack sees a slider with the same
- * label and value, and adjusting it seeks at once.
- * [mirrored] lays the track out from the right (a right-to-left comic); the
+ * iOS ReaderProgressSlider, 章节刻度尺 (3.0.0 SPEC 9.6): 61 ticks, long where a
+ * chapter starts, the current one in the accent and tallest. Rules are
+ * [ReaderRuler]'s: only a touch beside the current place moves it, keeping its
+ * offset from the finger, so a tap elsewhere never moves the book.
+ * [onEditingChanged] gets `true` when a drag picks it up and `false` once when
+ * it ends or is cancelled. TalkBack sees a slider with the same label and
+ * value, and adjusting it seeks at once. While a finger drags, [ruler] hands
+ * the drawing to ReaderRulerOverlay, above the bar. It fills the size it is
+ * given and draws along its foot.
+ * [mirrored] lays the ruler out from the right (a right-to-left comic); the
  * values passed in and out stay the reading progress.
  */
 @Composable
@@ -1017,26 +1100,61 @@ private fun ReaderProgressSlider(
     onEditingChanged: (Boolean) -> Unit,
     accessibilityLabel: String,
     accessibilityValue: String,
+    ruler: ReaderRulerState,
+    marks: List<Int>,
+    tip: String,
+    raised: Boolean,
+    sliding: Boolean,
     modifier: Modifier = Modifier,
     mirrored: Boolean = false
 ) {
     val colors = jerreaderPalette
+    val ink = MaterialTheme.colorScheme.onSurface
+    val reduced = LocalJerreaderReduceMotion.current
+    val haptics = LocalHapticFeedback.current
     val fraction = clampedProgress(value).toFloat()
-    // Where the thumb sits along the track, from the left.
-    val position = if (mirrored) 1f - fraction else fraction
-    val latestPosition by rememberUpdatedState(position)
+    val latestValue by rememberUpdatedState(clampedProgress(value))
     val latestMirrored by rememberUpdatedState(mirrored)
+    val latestMarks by rememberUpdatedState(marks)
+    val latestReduced by rememberUpdatedState(reduced)
     val latestOnValueChange by rememberUpdatedState(onValueChange)
     val latestOnEditingChanged by rememberUpdatedState(onEditingChanged)
     var grabbed by remember { mutableStateOf(false) }
-    val thumbScale by animateFloatAsState(
-        targetValue = if (grabbed) 1.12f else 1f,
-        animationSpec = if (grabbed) JerreaderMotion.press() else JerreaderMotion.release(),
-        label = "readerProgressThumb"
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val lift by animateFloatAsState(
+        targetValue = if (grabbed) 1f else 0f,
+        animationSpec = JerreaderMotion.release(),
+        label = "readerRulerLift"
     )
-    BoxWithConstraints(
+    val drawn by animateFloatAsState(
+        targetValue = fraction,
+        animationSpec = if (sliding && !reduced) spring(dampingRatio = 0.95f, stiffness = 90f) else snap(),
+        label = "readerRulerPlace"
+    )
+    // The ticks stand up from the tube as the bar comes out.
+    val rise = remember { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(raised, reduced) {
+        val target = if (raised) 1f else 0f
+        if (reduced) rise.snapTo(target) else rise.animateTo(target, spring(dampingRatio = 0.7f, stiffness = 220f))
+    }
+    if (grabbed) {
+        SideEffect {
+            val row = coordinates
+            if (row != null && row.isAttached) {
+                ruler.drag = ReaderRulerDrag(
+                    bounds = Rect(row.positionInWindow(), row.size.toSize()),
+                    value = latestValue,
+                    marks = marks,
+                    mirrored = mirrored,
+                    tip = tip
+                )
+            }
+        }
+    }
+    DisposableEffect(ruler) { onDispose { ruler.drag = null } }
+    Canvas(
         modifier = modifier
-            .height(BarSliderHeight)
+            .onGloballyPositioned { coordinates = it }
             .semantics {
                 contentDescription = accessibilityLabel
                 stateDescription = accessibilityValue
@@ -1049,16 +1167,13 @@ private fun ReaderProgressSlider(
                 }
             }
             .pointerInput(Unit) {
-                val thumb = BarThumbSize.toPx()
-                val slop = BarThumbSlop.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    val usable = max(size.width - thumb, 1f)
-                    val center = thumb / 2 + usable * latestPosition
-                    // A touch that misses the thumb is ignored until it ends.
-                    if (abs(down.position.x - center) > thumb / 2 + slop) return@awaitEachGesture
-                    val grabOffset = down.position.x - center
-                    var requested = latestPosition
+                    val width = (size.width / density).toDouble()
+                    var requested = latestValue
+                    // A touch beside the current place's reach is ignored until it ends.
+                    val grab = ReaderRuler.grab(width, requested, latestMirrored, (down.position.x / density).toDouble())
+                        ?: return@awaitEachGesture
                     down.consume()
                     grabbed = true
                     latestOnEditingChanged(true)
@@ -1070,11 +1185,17 @@ private fun ReaderProgressSlider(
                             // release coordinate before committing the seek.
                             if (change.positionChange() != Offset.Zero) {
                                 change.consume()
-                                val nextPosition = ((change.position.x - grabOffset - thumb / 2) / usable).coerceIn(0f, 1f)
-                                if (nextPosition != requested) {
-                                    requested = nextPosition
-                                    val next = if (latestMirrored) 1f - nextPosition else nextPosition
-                                    latestOnValueChange(next.toDouble())
+                                val next = ReaderRuler.dragValue(
+                                    width, grab, latestMirrored, (change.position.x / density).toDouble()
+                                )
+                                if (next != requested) {
+                                    val starts = latestMarks.map { it.toDouble() / ReaderRuler.LAST_CELL }
+                                    if (ReaderRuler.crossesChapter(starts, requested, next)) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    }
+                                    requested = next
+                                    latestOnValueChange(next)
+                                    ruler.turnSheet(next, change.uptimeMillis, latestReduced)
                                 }
                             }
                             if (!change.pressed) {
@@ -1087,40 +1208,22 @@ private fun ReaderProgressSlider(
                         latestOnEditingChanged(false)
                     }
                 }
-            },
-        contentAlignment = Alignment.CenterStart
-    ) {
-        val thumbPx = with(LocalDensity.current) { BarThumbSize.toPx() }
-        val usablePx = max(constraints.maxWidth - thumbPx, 1f)
-        Canvas(Modifier.matchParentSize()) {
-            val thumb = BarThumbSize.toPx()
-            val track = BarTrackHeight.toPx()
-            val usable = max(size.width - thumb, 1f)
-            val top = (size.height - track) / 2
-            val radius = CornerRadius(track / 2, track / 2)
-            drawRoundRect(colors.line, topLeft = Offset(thumb / 2, top), size = Size(usable, track), cornerRadius = radius)
-            if (fraction > 0f) {
-                // The fill runs from the start of reading to the thumb.
-                val fillStart = if (mirrored) thumb / 2 + usable * (1f - fraction) else thumb / 2
-                drawRoundRect(
-                    colors.accent,
-                    topLeft = Offset(fillStart, top),
-                    size = Size(usable * fraction, track),
-                    cornerRadius = radius
-                )
             }
-        }
-        Box(
-            Modifier
-                .offset { IntOffset((usablePx * position).roundToInt(), 0) }
-                .size(BarThumbSize)
-                .graphicsLayer {
-                    scaleX = thumbScale
-                    scaleY = thumbScale
-                }
-                .jerreaderElevation(JerreaderElevation.CARD, CircleShape)
-                .background(Color.White, CircleShape)
-                .border(0.5.dp, Color.Black.copy(alpha = 0.06f), CircleShape)
+    ) {
+        // The overlay draws it while the finger is down.
+        if (grabbed && ruler.drag != null) return@Canvas
+        drawReaderRuler(
+            left = 0f,
+            width = size.width,
+            baseline = size.height - 1.dp.toPx(),
+            value = drawn.toDouble(),
+            rise = rise.value,
+            lift = lift,
+            marks = marks,
+            mirrored = mirrored,
+            accent = colors.accent,
+            ink = ink,
+            soft = colors.secondaryText.copy(alpha = 0.55f)
         )
     }
 }

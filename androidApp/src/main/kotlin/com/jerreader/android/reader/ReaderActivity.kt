@@ -104,6 +104,7 @@ import com.jerreader.shared.library.ReaderAnnotationColor
 import com.jerreader.shared.library.ReaderAppearance
 import com.jerreader.shared.library.ReaderInterfaceDefaults
 import com.jerreader.shared.library.ReaderLayoutMode
+import com.jerreader.shared.library.ReaderRuler
 import com.jerreader.shared.library.ReaderSelectionVisualStyle
 import com.jerreader.shared.library.ReaderTextOrientation
 import com.jerreader.shared.library.ReaderThemeOption
@@ -130,6 +131,9 @@ import com.jerreader.shared.ui.AIFullTextSheet
 import com.jerreader.shared.ui.AIReadingLensSheet
 import com.jerreader.shared.ui.ReaderActivityPill
 import com.jerreader.shared.ui.ReaderAlert
+import com.jerreader.shared.ui.ReaderRulerOverlay
+import com.jerreader.shared.ui.ReaderRulerSheets
+import com.jerreader.shared.ui.ReaderRulerState
 import com.jerreader.shared.ui.ReaderToast
 import com.jerreader.shared.ui.ReaderToastHost
 import com.jerreader.shared.ui.AISetupSheet
@@ -528,6 +532,10 @@ class ReaderActivity : AppCompatActivity() {
     private var bookmarks by mutableStateOf(emptyList<ReadingBookmarkEntity>())
     private var annotations by mutableStateOf(emptyList<ReadingAnnotationEntity>())
     private var currentProgress by mutableDoubleStateOf(0.0)
+    /** 章节刻度尺 (3.0.0 SPEC 9.6). */
+    private val rulerState = ReaderRulerState()
+    private var rulerMarks by mutableStateOf(emptyList<Int>())
+    private var rulerHasChapters by mutableStateOf(false)
     private var isCurrentPositionBookmarked by mutableStateOf(false)
     private var currentChapterIndex by mutableIntStateOf(-1)
     private var currentChapterName by mutableStateOf("")
@@ -1010,6 +1018,23 @@ class ReaderActivity : AppCompatActivity() {
             )
         )
 
+        // The ruler's blank sheets turn over the page, under the bars.
+        root.addView(
+            readerComposeView {
+                ReaderRulerSheets(
+                    state = rulerState,
+                    pageColor = pageComposeColor(),
+                    spineOnRight = publicationWritingModeIsVertical ||
+                        navigator?.settings?.value?.readingProgression ==
+                        org.readium.r2.navigator.preferences.ReadingProgression.RTL
+                )
+            },
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
         val topChrome = readerComposeView {
             val appPreferences by graph.appSettings.preferences.collectAsState()
             ReaderTopChrome(
@@ -1062,7 +1087,14 @@ class ReaderActivity : AppCompatActivity() {
                 bottomInset = with(LocalDensity.current) { systemBarBottomPx.toDp() },
                 onInteraction = ::noteChromeInteraction,
                 onScrubbingChanged = ::setChromeAutoHideSuspended,
-                chapterEstimate = chapterEstimate
+                chapterEstimate = chapterEstimate,
+                ruler = rulerState,
+                chapterMarks = rulerMarks,
+                raised = isChromeVisible,
+                tipAt = { progress ->
+                    val percent = "${ReaderRuler.percent(progress)}%"
+                    if (rulerHasChapters) "${chapterTitleAtProgress(progress)}，$percent" else percent
+                }
             )
         }.apply { id = R.id.reader_bottom_chrome }
         root.addView(
@@ -1082,6 +1114,34 @@ class ReaderActivity : AppCompatActivity() {
         root.addView(revealTop, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 0, Gravity.TOP))
         val revealBottom = revealZone(R.id.reader_reveal_bottom)
         root.addView(revealBottom, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 0, Gravity.BOTTOM))
+
+        // Above the reveal strips, so 回到原处 takes its own tap.
+        root.addView(
+            readerComposeView {
+                val appPreferences by graph.appSettings.preferences.collectAsState()
+                val density = LocalDensity.current
+                ReaderRulerOverlay(
+                    state = rulerState,
+                    progress = currentProgress,
+                    pageColor = pageComposeColor(),
+                    mirrored = false,
+                    showsTube = appPreferences.showReadingProgress &&
+                        layoutMode == ReaderLayoutMode.IMMERSIVE && !isChromeVisible,
+                    pillBottom = with(density) {
+                        if (isChromeVisible) bottomChromeHeightPx.toDp() + 10.dp else systemBarBottomPx.toDp() + 20.dp
+                    },
+                    tubeBottom = with(density) { systemBarBottomPx.toDp() } + 4.dp,
+                    onSeek = { progress ->
+                        noteChromeInteraction()
+                        goToProgress(progress)
+                    }
+                )
+            },
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
 
         // Keep persisted PDF highlights in a non-interactive layer that is never
         // hidden with the translation card. This mirrors iOS's independent
@@ -2176,6 +2236,7 @@ class ReaderActivity : AppCompatActivity() {
         trackDeskPosition(aligned)
         currentProgress = total ?: currentProgress
         session.recorder.recordPosition(json, currentProgress)
+        rulerState.arrived("${aligned.href}|$fraction|${aligned.locations.position}")
     }
 
     private fun observeLocator(collect: suspend (suspend (Locator) -> Unit) -> Unit) {
@@ -2219,6 +2280,9 @@ class ReaderActivity : AppCompatActivity() {
                 // Readium can finish a restored scroll after onPageLoaded.
                 // Recheck the settled offset, including on a same-spine jump.
                 if (verticalPage() != null) pageContainer?.alignSoon()
+                rulerState.arrived(
+                    "${locator.href}|${locator.locations.progression}|${locator.locations.position}"
+                )
                 currentChapterName = currentChapterTitle(locator)
                 // A repaired EPUB outline can name a chapter even if the raw locator
                 // merely repeats the book title. Resolve the same row as navigation.
@@ -2315,6 +2379,26 @@ class ReaderActivity : AppCompatActivity() {
         append(links, 0)
         tableOfContents = chapters
         tableOfContentsCount = chapters.size
+        resolveRulerMarks()
+    }
+
+    /** Off the open path: a book whose chapters cannot be placed keeps plain ticks. */
+    private fun resolveRulerMarks() {
+        val opened = publication ?: return
+        val chapters = tableOfContents
+        val links = tableOfContentsLinks.toMap()
+        val spine = readingOrder
+        val places = positions
+        rulerHasChapters = chapters.any(ReaderRulerOutline::isReal)
+        lifecycleScope.launch {
+            rulerMarks = withContext(Dispatchers.IO) {
+                runCatching {
+                    ReaderRulerOutline.marks(
+                        opened, chapters, links, spine, places, opened.conformsTo(Publication.Profile.PDF)
+                    )
+                }.getOrDefault(emptyList())
+            }
+        }
     }
 
     internal fun navigateToChapter(chapterId: String): Boolean {

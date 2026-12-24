@@ -185,6 +185,9 @@ import com.jerreader.shared.ui.BookSearchPhase
 import com.jerreader.shared.ui.ReaderFailureView
 import com.jerreader.shared.ui.ReaderNavigationPanel
 import com.jerreader.shared.ui.ReaderPageTranslationToggle
+import com.jerreader.shared.ui.ReaderRulerOverlay
+import com.jerreader.shared.ui.ReaderRulerSheets
+import com.jerreader.shared.ui.ReaderRulerState
 import com.jerreader.shared.ui.ReaderToastHost
 import com.jerreader.shared.ui.ReaderTopChrome
 import com.jerreader.shared.ui.TranslationMenuEntry
@@ -454,6 +457,9 @@ private fun ComicReaderScreen(
     val palette = jerreaderPalette
     val topReservedDp = with(density) { if (isStandardLayout) topChromeHeightPx.toDp() else 0.dp }
     val bottomReservedDp = with(density) { if (isStandardLayout) bottomChromeHeightPx.toDp() else 0.dp }
+    // 章节刻度尺 (3.0.0 SPEC 9.6); 回到原处 counts the pages reached.
+    val rulerState = remember(session) { ReaderRulerState() }
+    LaunchedEffect(session.currentPage) { rulerState.arrived(session.currentPage.toString()) }
 
     JerreaderGlassScope {
     Box(Modifier.fillMaxSize().background(pageColor)) {
@@ -509,6 +515,13 @@ private fun ComicReaderScreen(
                     ) { session.showChrome() }
             )
         }
+
+        // The ruler's blank sheets turn over the page, under the bars.
+        ReaderRulerSheets(
+            state = rulerState,
+            pageColor = pageColor,
+            spineOnRight = session.direction == ComicReadingDirection.RIGHT_TO_LEFT
+        )
 
         // Top chrome (1:1 with ReaderActivity & iOS EPUBReaderView)
         AnimatedVisibility(
@@ -594,6 +607,8 @@ private fun ComicReaderScreen(
                         leftPageLabel = if (isRtl) "下一页" else "上一页",
                         rightPageLabel = if (isRtl) "上一页" else "下一页",
                         progressRightToLeft = isRtl,
+                        ruler = rulerState,
+                        tipAt = { fraction -> "第 ${((pageCount - 1) * fraction).roundToInt() + 1} 页" },
                         // 原图／译文 (2.5.0), only while this page has a translation.
                         pageTranslationToggle = session.currentPage.let { shown ->
                             if (session.pageTranslation.hasTranslation(shown)) {
@@ -607,6 +622,22 @@ private fun ComicReaderScreen(
                     )
                 }
             }
+        }
+
+        if (load is ComicLoadState.Ready) {
+            ReaderRulerOverlay(
+                state = rulerState,
+                progress = session.displayProgress,
+                pageColor = pageColor,
+                mirrored = session.direction == ComicReadingDirection.RIGHT_TO_LEFT,
+                showsTube = appPreferences.showReadingProgress && !chromeShown,
+                pillBottom = if (chromeShown) with(density) { bottomChromeHeightPx.toDp() } + 10.dp
+                    else navBarBottomDp + 20.dp,
+                tubeBottom = navBarBottomDp + 4.dp,
+                onSeek = { fraction ->
+                    session.jumpToPage(((load.pageCount - 1) * fraction).roundToInt().coerceIn(0, load.pageCount - 1))
+                }
+            )
         }
 
         // Floating translation overlay (1:1 with ReaderActivity.ReaderFloatingLayer)
