@@ -23,6 +23,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -76,6 +79,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -92,8 +96,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -106,6 +114,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -151,6 +160,7 @@ import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.jerreaderPaperCard
 import com.jerreader.shared.ui.jerreaderPressScale
 import com.jerreader.shared.ui.plainTertiary
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -178,8 +188,8 @@ internal data class ComicSheetSettings(
  * `ReaderSettingsView`: titled paper cards for 阅读方式, 阅读界面, 阅读交互,
  * 字体与字号 and 版面 (books that reflow only), 背景 and 翻译 on the canvas,
  * under an inline title with 完成. It slides up over the page as a large
- * sheet does; 完成, back, or a tap above it closes it, and [onDismissed] runs
- * once it has slid away.
+ * sheet does; 完成, back, a pull down, or a tap above it closes it, and
+ * [onDismissed] runs once it has slid away.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -209,6 +219,43 @@ internal fun ReaderSettingsSheet(
             presence.animateTo(1f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
         }
     }
+    // As the iOS sheet, it follows a finger pulling down on its bar, or on a list
+    // already at its top, and closes past half its height or on a quick flick.
+    val pull = remember { Animatable(0f) }
+    val sheetPx = remember { intArrayOf(0) }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    fun pullBy(delta: Float): Float {
+        val next = (pull.value + delta).coerceAtLeast(0f)
+        val used = next - pull.value
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { pull.snapTo(next) }
+        return used
+    }
+    suspend fun releasePull(velocity: Float) {
+        if (pull.value <= 0f) return
+        if (velocity > 1400f || (velocity >= -1400f && pull.value > sheetPx[0] * 0.5f)) {
+            haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+            close()
+        } else {
+            pull.animateTo(0f, JerreaderMotion.stateChange())
+        }
+    }
+    val pullScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
+                if (available.y < 0f && pull.value > 0f) Offset(0f, pullBy(available.y)) else Offset.Zero
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+                if (available.y > 0f && source == NestedScrollSource.UserInput) Offset(0f, pullBy(available.y))
+                else Offset.Zero
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (pull.value <= 0f) return Velocity.Zero
+                releasePull(available.y)
+                return available
+            }
+        }
+    }
     var page by remember {
         mutableStateOf(if (openAtTranslation) ReaderSettingsPage.TRANSLATION else ReaderSettingsPage.ROOT)
     }
@@ -232,7 +279,11 @@ internal fun ReaderSettingsSheet(
                 .graphicsLayer { alpha = presence.value }
                 .background(Color.Black.copy(alpha = 0.32f))
         )
-        Column(Modifier.fillMaxSize().graphicsLayer { translationY = (1f - presence.value) * size.height }) {
+        Column(
+            Modifier.fillMaxSize().graphicsLayer {
+                translationY = (1f - presence.value) * size.height + pull.value
+            }
+        ) {
             // The strip above the sheet closes it, as a tap outside a sheet does.
             Box(
                 Modifier
@@ -253,6 +304,13 @@ internal fun ReaderSettingsSheet(
                     .clip(PageSheetShape)
                     // Every page of the iOS sheet sits on the canvas.
                     .jerreaderCanvasBackground()
+                    .onSizeChanged { sheetPx[0] = it.height }
+                    .nestedScroll(pullScroll)
+                    .draggable(
+                        state = rememberDraggableState { pullBy(it) },
+                        orientation = Orientation.Vertical,
+                        onDragStopped = { velocity -> releasePull(velocity) }
+                    )
             ) {
                 when (page) {
                     ReaderSettingsPage.ROOT -> Column(Modifier.fillMaxSize()) {
