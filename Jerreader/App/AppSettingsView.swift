@@ -19,50 +19,36 @@ struct AppSettingsView: View {
         JerreaderThemeColorChoice(rawValue: themeColorRawValue) ?? .ocean
     }
 
-    /// The home page fills one screen exactly: its rows share whatever height
-    /// a taller phone leaves over, so nothing scrolls and no gap is left above
-    /// the tab bar. A system list cannot do that, so the groups are drawn here
-    /// to look like one: each row reports its frame, and one paper card per
-    /// group is drawn behind the rows. Large text or a short screen still scrolls.
+    @State private var sample = ReaderAppearanceDefaults.current()
+
     var body: some View {
         NavigationStack(path: $settingsPath) {
             OneScreenPage(identifier: "settingsHome") { size in
-                // The margin the system gives a grouped list at this width.
                 let margin: CGFloat = size.width >= 400 ? 20 : 16
+                let plates = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
                 FillStack {
-                    header
-                    Group {
-                        groupTitle("阅读")
-                        row("界面主题", value: themeColor.title, icon: "PALETTE_FILLED",
-                            tint: JerreaderTheme.accent(for: themeColor), id: "themeSettingsLink",
-                            group: 0, position: .first, edge: margin)
-                        row("默认阅读排版", value: readerDefaultsSummary, icon: "textformat.size",
-                            tint: SettingsTint.reading, id: "readerDefaultsLink",
-                            group: 0, position: .last, edge: margin)
-                    }
-                    Group {
-                        groupTitle("翻译")
-                        row("翻译与 AI", value: translationSettings.provider.title,
-                            icon: "character.bubble.fill", tint: SettingsTint.translation,
-                            id: "translationSettingsLink", group: 1, position: .first, edge: margin)
-                        row("AI 大模型", value: aiModelsSummary, warn: aiModelsNeedKey, icon: "SPARKLES",
-                            tint: SettingsTint.models, id: "aiModelsSettingsLink",
-                            group: 1, position: .last, edge: margin)
-                    }
-                    Group {
-                        groupTitle("数据与帮助")
-                        row("备份与恢复", icon: "EXTERNAL_DRIVE_FILLED", tint: SettingsTint.backup,
-                            id: "backupSettingsLink", group: 2, position: .first, edge: margin)
-                        row("数据与隐私", icon: "HAND_FILLED", tint: SettingsTint.privacy,
-                            id: "privacySettingsLink", group: 2, position: .middle, edge: margin)
-                        row("操作指南", icon: "questionmark.circle", tint: SettingsTint.guide,
-                            id: "guideSettingsLink", group: 2, position: .last, edge: margin)
-                    }
+                    header(tall: size.height > 660)
+                    plates {
+                        route("界面主题", value: themeColor.title, icon: "PALETTE_FILLED", id: "themeSettingsLink")
+                        route("默认阅读排版", value: readerDefaultsSummary, icon: "textformat.size", id: "readerDefaultsLink")
+                    }.padding(.top, 8).stretch(12)
+                    groupTitle("翻译")
+                    plates {
+                        route("翻译与 AI", value: translationSettings.provider.title, icon: "character.bubble.fill",
+                              id: "translationSettingsLink", prominent: true)
+                        route("AI 大模型", value: aiModelsSummary, warn: aiModelsNeedKey, icon: "SPARKLES",
+                              id: "aiModelsSettingsLink", prominent: true)
+                    }.frame(minHeight: size.height > 660 ? 112 : 70).stretch(18)
+                    groupTitle("数据与帮助")
+                    plates {
+                        route("备份与恢复", icon: "EXTERNAL_DRIVE_FILLED", id: "backupSettingsLink")
+                        route("数据与隐私", icon: "HAND_FILLED", id: "privacySettingsLink")
+                        route("操作指南", icon: "questionmark.circle", id: "guideSettingsLink")
+                    }.stretch(22)
+                    StoreShelf().padding(.horizontal, -margin).accessibilityHidden(true)
                     credit
                 }
-                .backgroundPreferenceValue(SettingsGroupFrames.self) { groups in
-                    SettingsGroupCards(groups: groups)
-                }
+                .onAppear { sample = ReaderAppearanceDefaults.current() }
                 .padding(.horizontal, margin)
                 .padding(.top, size.width < 600 ? 16 : 0)
                 .frame(maxWidth: 720)
@@ -96,26 +82,29 @@ struct AppSettingsView: View {
 
     @Environment(\.storeReducedMotion) private var reduceMotion
 
-    private var header: some View {
-        HStack(spacing: 6) {
-            VStack(alignment: .leading, spacing: 6) {
-                Image("BrandMark").resizable().scaledToFill().frame(width: 36, height: 36)
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .accessibilityHidden(true)
-                Text("Jerreader").font(.headline).lineLimit(1).minimumScaleFactor(0.65)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            HStack(alignment: .bottom, spacing: 0) {
-                ForEach(JerreaderThemeColorChoice.visible) { choice in
-                    windowBook(choice)
-                }
+    private func header(tall: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Image("BrandMark").resizable().scaledToFill().frame(width: 24, height: 24)
+                    .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityHidden(true)
+                Text("Jerreader").font(.headline)
+                Spacer()
+                Text("阅读").font(.caption.weight(.semibold)).foregroundStyle(JerreaderTheme.secondaryText)
             }
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(JerreaderTheme.line).frame(height: 3).offset(y: 3)
-            }
+            HStack(alignment: .bottom, spacing: 8) {
+                HStack(alignment: .bottom, spacing: 0) {
+                    ForEach(JerreaderThemeColorChoice.visible) { choice in windowBook(choice) }
+                }.fixedSize()
+                ReaderStoreSample(style: sample)
+                    .frame(maxWidth: 118).frame(height: tall ? 150 : 114)
+                    .rotationEffect(.degrees(3), anchor: .bottom)
+                    .padding(.bottom, 3)
+            }.frame(maxWidth: .infinity, alignment: .center)
+            StoreShelf().accessibilityHidden(true)
         }
-        .padding(.horizontal, 10).padding(.vertical, 9)
-        .frame(maxHeight: .infinity)
-        .jerreaderPaperCard(padding: 0, radius: JerreaderRadius.card)
+        .padding(.horizontal, 10).padding(.top, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(StorePanel(kind: .hero))
         .sensoryFeedback(.selection, trigger: themeColorRawValue)
         .stretch(20)
     }
@@ -174,43 +163,27 @@ struct AppSettingsView: View {
         .frame(maxWidth: .infinity).padding(.top, 12).padding(.bottom, 8)
     }
 
-    /// A row in the style of the system Settings app: coloured icon tile, title,
-    /// and the current value on the trailing side.
-    /// - Parameters:
-    ///   - group: which paper card the row sits on.
-    ///   - edge: the space after the chevron, which follows the page margin as in a system list.
-    private func row(
-        _ title: String, value: String? = nil, warn: Bool = false, icon: String, tint: Color,
-        id: String, group: Int, position: GroupPosition, edge: CGFloat
-    ) -> some View {
-        // Large text puts the value under the title instead of squeezing both onto one line.
-        let text = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
+    private func route(_ title: String, value: String? = nil, warn: Bool = false, icon: String,
+                       id: String, prominent: Bool = false) -> some View {
         return NavigationLink(value: id) {
-            HStack(spacing: 14) {
-                JerreaderIconTile(systemImage: icon, tint: tint, size: 30)
-                text {
-                    Text(title).foregroundStyle(JerreaderTheme.text).layoutPriority(1)
-                    if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                    if let value {
-                        Text(value).foregroundStyle(warn ? Color.orange : JerreaderTheme.secondaryText)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                            .truncationMode(.middle)
-                    }
+            VStack(spacing: 4) {
+                JerreaderSymbol(name: icon, size: value == nil || prominent ? 24 : 18)
+                Text(title).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                if let value {
+                    HStack(spacing: 5) {
+                        if value == "未设置" { Circle().strokeBorder(lineWidth: 1.3).frame(width: 9, height: 9) }
+                        Text(value).font(.footnote).fixedSize(horizontal: false, vertical: true)
+                    }.foregroundStyle(warn ? JerreaderTheme.gold : JerreaderTheme.secondaryText)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                JerreaderSymbol(name: "chevron.right", size: 16)
-                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
             }
-            .padding(.leading, 16).padding(.trailing, edge).padding(.vertical, 7)
-            // The row takes whatever height the page hands it.
-            .frame(maxHeight: .infinity)
+            .foregroundStyle(JerreaderTheme.text)
+            .padding(.horizontal, 5).padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: 69, maxHeight: .infinity)
+            .background(StorePanel(kind: prominent ? .panel : .tile))
             .contentShape(Rectangle())
         }
-        .buttonStyle(SettingsGroupRowStyle(position: position, separatorInset: 60))
+        .buttonStyle(.plain)
         .accessibilityIdentifier(id)
-        .anchorPreference(key: SettingsGroupFrames.self, value: .bounds) { [group: [$0]] }
-        .stretch(22)
     }
 
     private var readerDefaultsSummary: String {
@@ -259,77 +232,22 @@ struct AppSettingsView: View {
     }
 }
 
-/// The frames of the settings home rows, by group, so that one paper card can
-/// be drawn behind each group.
-private struct SettingsGroupFrames: PreferenceKey {
-    static var defaultValue: [Int: [Anchor<CGRect>]] { [:] }
-
-    static func reduce(value: inout [Int: [Anchor<CGRect>]], nextValue: () -> [Int: [Anchor<CGRect>]]) {
-        value.merge(nextValue()) { $0 + $1 }
-    }
-}
-
-/// One paper card per group of the settings home, behind its rows: paper,
-/// a 0.75 pt hairline and, in light mode, the e1 shadow.
-private struct SettingsGroupCards: View {
-    let groups: [Int: [Anchor<CGRect>]]
+private struct ReaderStoreSample: View {
+    let style: ReaderAppearancePreferences
 
     var body: some View {
-        GeometryReader { proxy in
-            ForEach(groups.keys.sorted(), id: \.self) { key in
-                card(in: frame(of: key, in: proxy))
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    private func frame(of key: Int, in proxy: GeometryProxy) -> CGRect {
-        (groups[key] ?? []).reduce(CGRect.null) { $0.union(proxy[$1]) }
-    }
-
-    @ViewBuilder
-    private func card(in frame: CGRect) -> some View {
-        if !frame.isNull, frame.width > 0, frame.height > 0 {
-            Color.clear
-                .frame(width: frame.width, height: frame.height)
-                .jerreaderPaperCard(padding: 0, radius: JerreaderRadius.card)
-                .position(x: frame.midX, y: frame.midY)
-        }
-    }
-}
-
-/// A row of a settings home group. The group's card is drawn behind the rows,
-/// so a row adds only its pressed tint and the hairline above it.
-private struct SettingsGroupRowStyle: ButtonStyle {
-    var position: GroupPosition
-    /// Where the hairline above the row starts: level with the row's title.
-    var separatorInset: CGFloat
-
-    func makeBody(configuration: Configuration) -> some View {
-        let top: CGFloat = position.roundsTop ? JerreaderRadius.card : 0
-        let bottom: CGFloat = position.roundsBottom ? JerreaderRadius.card : 0
-        configuration.label
-            .background {
-                UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
-                                       bottomTrailingRadius: bottom, topTrailingRadius: top,
-                                       style: .continuous)
-                    .fill(JerreaderTheme.text.opacity(configuration.isPressed ? 0.07 : 0))
-            }
-            .overlay(alignment: .top) {
-                if !position.roundsTop { SettingsHairline().padding(.leading, separatorInset) }
-            }
-            // The tint comes at once and fades out after the finger lifts.
-            .animation(configuration.isPressed ? nil : JerreaderMotion.quick, value: configuration.isPressed)
-    }
-}
-
-/// A one-pixel line in the hairline colour.
-private struct SettingsHairline: View {
-    @Environment(\.displayScale) private var displayScale
-
-    var body: some View {
-        Rectangle().fill(JerreaderTheme.line).frame(height: 1 / max(displayScale, 1))
+        let custom = ReaderCustomBackground.uiColor(hex: style.customBackgroundHex)
+        let lightInk = custom == nil ? style.theme == .dark : ReaderCustomBackground.prefersLightText(hex: style.customBackgroundHex)
+        let size = max(9, ReaderFontSizing.pointSize(fromScale: style.fontSize) * 0.66)
+        let font = style.fontChoice == .openDyslexic ? Font.custom("OpenDyslexic-Regular", fixedSize: size) :
+            Font.system(size: size, design: style.fontChoice == .serif ? .serif : .default)
+        return Text("第一章\n朝の光が窓から差し込む。\nA new day begins.")
+            .font(font).lineSpacing(size * max(0, style.lineHeight - 1)).foregroundStyle(lightInk ? Color.white : Color.black)
+            .padding(.horizontal, max(4, 7 * style.pageMargins)).padding(.vertical, 7)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(custom.map { Color(uiColor: $0) } ?? style.theme.paperColor)
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+            .shadow(color: .black.opacity(0.18), radius: 3, x: 1, y: 2).accessibilityHidden(true)
     }
 }
 
@@ -371,7 +289,7 @@ private struct AppThemeColorSettingsView: View {
         )
     }
 
-    private static let swatchColumns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 4)
+    private static let swatchColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 2)
 
     var body: some View {
         Form {
@@ -487,21 +405,25 @@ private struct AppThemeColorSettingsView: View {
         let tint = JerreaderTheme.accent(for: choice)
         return StoreThemeButton(choice: choice, isSelected: isSelected, apply: { select(choice) }) {
             VStack(spacing: 8) {
-                ZStack {
-                    Circle()
-                        .strokeBorder(tint, lineWidth: 2)
-                        .frame(width: 54, height: 54)
-                        .scaleEffect(isSelected || reduceMotion ? 1 : 0.84)
-                        .opacity(isSelected ? 1 : 0)
-                    StoreThumbnail(choice: choice)
-                        .overlay { Circle().strokeBorder(JerreaderTheme.text.opacity(0.08), lineWidth: 0.5) }
-                    JerreaderSymbol(name: "checkmark", size: 20)
-                        .foregroundStyle(JerreaderTheme.onPrimaryAction)
-                        .frame(width: 28, height: 28).background(tint, in: Circle())
-                        .scaleEffect(isSelected || reduceMotion ? 1 : 0.5)
-                        .opacity(isSelected ? 1 : 0)
+                HStack(spacing: 0) {
+                    StoreThumbnail(choice: choice, cover: true)
+                        .overlay(alignment: .bottom) {
+                            HStack(alignment: .bottom, spacing: 3) {
+                                ForEach(0..<4, id: \.self) { index in
+                                    RoundedRectangle(cornerRadius: 1.5).fill([tint, JerreaderTheme.gold,
+                                        JerreaderTheme.jade, tint][index]).frame(width: 11, height: CGFloat([36, 42, 33, 39][index]))
+                                }
+                            }.padding(.bottom, 8)
+                        }
+                    ReaderStoreSample(style: ReaderAppearanceDefaults.current())
                 }
-                .frame(width: 54, height: 54)
+                .frame(height: 104).clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(isSelected ? tint : JerreaderTheme.line, lineWidth: isSelected ? 2 : 0.7) }
+                .overlay(alignment: .topTrailing) {
+                    if isSelected { Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(JerreaderTheme.onPrimaryAction)
+                        .padding(6).background(tint, in: Circle()).padding(6) }
+                }
                 Text(choice.title)
                     .font(.caption.weight(isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? JerreaderTheme.text : JerreaderTheme.secondaryText)

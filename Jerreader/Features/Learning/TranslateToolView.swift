@@ -2022,7 +2022,7 @@ final class JerreaderParagraphTextView: UITextView {
 }
 
 /// Only the turning sheet is decorative. The original selectable output stays mounted.
-private struct TranslationLeaf: View, Animatable {
+private nonisolated struct TranslationLeaf: View, Animatable {
     var degrees: Double
     let text: String
     let wide: Bool

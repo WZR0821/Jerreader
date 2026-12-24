@@ -188,7 +188,7 @@ private fun ShelfPane(s: PreviewScale, modifier: Modifier) {
     }
 }
 
-private fun readerPaper(theme: ReaderThemeOption): Color = when (theme) {
+internal fun readerPaper(theme: ReaderThemeOption): Color = when (theme) {
     ReaderThemeOption.LIGHT -> Color(0xFFFFFFFF)
     ReaderThemeOption.SEPIA -> Color(0xFFFAF4E8)
     ReaderThemeOption.COOL_GRAY -> Color(0xFFEEF3F8)

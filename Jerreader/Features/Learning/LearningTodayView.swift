@@ -352,7 +352,7 @@ struct LearningTodayView: View {
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 LibraryBookCoverView(book: book)
-                    .frame(width: 44, height: 64)
+                    .frame(width: 60, height: 86)
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(book.title)
@@ -1066,7 +1066,7 @@ private struct TodayDividers: View {
     }
 }
 
-private struct PaperTurn: AnimatableModifier {
+private nonisolated struct PaperTurn: AnimatableModifier {
     var degrees: Double
     var animatableData: Double { get { degrees } set { degrees = newValue } }
     func body(content: Content) -> some View {

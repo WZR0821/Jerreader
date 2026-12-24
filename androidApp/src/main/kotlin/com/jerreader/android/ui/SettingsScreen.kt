@@ -10,6 +10,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import com.jerreader.shared.ui.LocalJerreaderReduceMotion
 import com.jerreader.shared.ui.StoreTokens
@@ -136,6 +137,11 @@ import com.jerreader.shared.ui.StoreTitle
 import com.jerreader.shared.ui.jerreaderCanvasBackground
 import com.jerreader.shared.ui.jerreaderColors
 import com.jerreader.shared.ui.jerreaderPalette
+import com.jerreader.shared.ui.storePanel
+import com.jerreader.shared.ui.StorePanelKind
+import com.jerreader.shared.ui.StoreShelf
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import com.jerreader.shared.ui.jerreaderPaperCard
 import com.jerreader.shared.ui.jerreaderPressScale
 import com.jerreader.shared.ui.settingsHeaderStyle
@@ -324,7 +330,7 @@ fun SettingsScreen(
                 icon = JerreaderIcon.PALETTE,
                 footer = "切换主题会同时改变场景、按钮和卡片的样式。"
             ) {
-                ThemeSwatches(selected = appPreferences.theme.canonical, onSelect = onThemeChanged)
+                ThemeSwatches(selected = appPreferences.theme.canonical, appearance = appPreferences.defaultReaderAppearance, onSelect = onThemeChanged)
             }
             SettingsGroup(
                 title = "背景",
@@ -723,13 +729,12 @@ private fun ReaderDefaultsSections(
  */
 @Composable
 private fun ThemeSwatches(
-    selected: AppThemeChoice,
+    selected: AppThemeChoice, appearance: ReaderAppearance,
     onSelect: (AppThemeChoice) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
     Column(modifier.fillMaxWidth()) {
-        // Eight colours, four to a row, as on iOS.
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
             // iOS (measured 2.10.0 A2): 90 from one swatch row to the next; 14 here made it 94.
@@ -741,7 +746,7 @@ private fun ThemeSwatches(
                         val change = LocalStoreChange.current
                         var center by remember(choice) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
                         ThemeSwatch(
-                            choice = choice,
+                            choice = choice, appearance = appearance,
                             isSelected = choice == selected,
                             onClick = {
                                 if (choice != selected) {
@@ -779,12 +784,12 @@ private fun ThemeSwatches(
     }
 }
 
-private const val THEME_SWATCH_COLUMNS = 4
+private const val THEME_SWATCH_COLUMNS = 2
 
 /** A 44dp colour circle inside a 54dp ring, with the colour's name under it. */
 @Composable
 private fun ThemeSwatch(
-    choice: AppThemeChoice,
+    choice: AppThemeChoice, appearance: ReaderAppearance,
     isSelected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -809,25 +814,23 @@ private fun ThemeSwatch(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        val scale = 0.84f + 0.16f * shown
-                        scaleX = scale
-                        scaleY = scale
-                        alpha = shown.coerceIn(0f, 1f)
+        val shape = RoundedCornerShape(10.dp)
+        Box(Modifier.fillMaxWidth().padding(horizontal = 5.dp).height(104.dp).clip(shape)
+            .border(if (isSelected) 2.dp else .7.dp, if (isSelected) tint else jerreaderPalette.line, shape),
+            contentAlignment = Alignment.TopEnd) {
+            Row(Modifier.fillMaxSize()) {
+                Box(Modifier.width(78.dp).fillMaxHeight()) {
+                    com.jerreader.shared.ui.StoreThumbnail(choice, Modifier.fillMaxSize())
+                    Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
+                        val p = jerreaderPalette
+                        listOf(tint, p.gold, p.jade, tint).forEachIndexed { i, color ->
+                            Box(Modifier.size(11.dp, listOf(36, 42, 33, 39)[i].dp).background(color, RoundedCornerShape(1.5.dp)))
+                        }
                     }
-                    .border(2.dp, tint, CircleShape)
-            )
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .background(tint, CircleShape)
-                    .border(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), CircleShape)
-            )
-            com.jerreader.shared.ui.StoreThumbnail(choice, Modifier.size(44.dp).clip(CircleShape))
+                }
+                ReaderStoreSample(appearance, Modifier.weight(1f).fillMaxHeight())
+            }
             JerreaderGlyph(
                 JerreaderIcon.CHECK,
                 check,
@@ -984,34 +987,6 @@ private fun oneDecimal(value: Double): String {
 
 // MARK: Settings home
 
-/** One row of the settings home, separator to separator, as measured on the iOS home at 430x932. */
-private val SettingsHomeRowHeight = 55.33.dp
-
-/**
- * The rows of one settings-home group. Those after the first report their
- * heights, so that the first row can draw the group's one paper card behind
- * them all, as iOS `SettingsGroupCards` does from the rows' frames.
- */
-private class HomeGroup(val size: Int) {
-    private val heights = List(size) { mutableIntStateOf(0) }
-
-    fun report(index: Int, height: Int) {
-        val slot = heights[index]
-        if (slot.intValue != height) slot.intValue = height
-    }
-
-    /** How far the card reaches below the first row, [first] pixels tall; a row not yet laid out counts as tall as it. */
-    fun below(first: Int): Int = (1 until size).sumOf { index -> heights[index].intValue.takeIf { it > 0 } ?: first }
-}
-
-/**
- * The settings home, laid out as the iOS `AppSettingsView`: a brand card, the
- * rows of the system Settings app in three groups on paper cards, and the
- * credit. It fills one screen exactly: the brand card and group titles share
- * whatever height a taller phone leaves over (up to 20 and 8dp each, as on
- * iOS); the rows are a fixed [SettingsHomeRowHeight]. Large
- * text or a short screen still scrolls.
- */
 @Composable
 private fun SettingsHome(
     store: AndroidTranslationSettingsStore,
@@ -1031,9 +1006,7 @@ private fun SettingsHome(
     val appearance = appPreferences.defaultReaderAppearance
     val readerSummary = "${readerThemeTitle(appearance.theme)} · ${if (appearance.scroll) "滚动" else "逐页"}"
     val margin = aiPageMargin()
-    val reading = remember { HomeGroup(2) }
-    val translation = remember { HomeGroup(2) }
-    val help = remember { HomeGroup(3) }
+    val large = LocalDensity.current.fontScale >= 1.25f
     Scaffold(
         // The 2.0 canvas with its faint accent wash, as iOS draws behind the page.
         modifier = Modifier.jerreaderCanvasBackground(),
@@ -1047,55 +1020,24 @@ private fun SettingsHome(
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
             horizontalPadding = margin
         ) {
-            // iOS rows are 55.33 apart on a 430x932 phone (measured, 2.10.0 A2): fixed, not stretched.
-            val row = Modifier.height(SettingsHomeRowHeight)
-            val title = Modifier.stretch(8.dp)
-            HomeBrand(appPreferences.theme.canonical, Modifier.stretch(20.dp).padding(top = 16.dp))
-            HomeGroupTitle("阅读", title)
-            HomeRow(
-                title = "界面主题", value = appPreferences.theme.title,
-                icon = JerreaderIcon.PALETTE_FILLED, tint = jerreaderPalette.accent,
-                group = reading, index = 0, edge = margin, tag = "themeSettingsLink",
-                onClick = { onRouteChanged(SettingsRoute.THEME) }, modifier = row
-            )
-            HomeRow(
-                title = "默认阅读排版", value = readerSummary,
-                icon = JerreaderIcon.TEXT_FORMAT, tint = SettingsTint.reading,
-                group = reading, index = 1, edge = margin, tag = "readerDefaultsLink",
-                onClick = { onRouteChanged(SettingsRoute.READER_DEFAULTS) }, modifier = row
-            )
-            HomeGroupTitle("翻译", title)
-            HomeRow(
-                title = "翻译与 AI", value = providerModeTitle(preferences.providerMode),
-                icon = JerreaderIcon.TRANSLATION_BUBBLE_FILLED, tint = SettingsTint.translation,
-                group = translation, index = 0, edge = margin, tag = "translationSettingsLink",
-                onClick = { onRouteChanged(SettingsRoute.TRANSLATION) }, modifier = row
-            )
-            HomeRow(
-                title = "AI 大模型", value = aiSummary,
-                icon = JerreaderIcon.SPARKLES, tint = SettingsTint.models,
-                group = translation, index = 1, edge = margin, tag = "aiModelsSettingsLink",
-                onClick = { onRouteChanged(SettingsRoute.AI_MODELS) }, modifier = row, warn = aiNeedsKey
-            )
-            HomeGroupTitle("数据与帮助", title)
-            HomeRow(
-                title = "备份与恢复", value = null,
-                icon = JerreaderIcon.EXTERNAL_DRIVE_FILLED, tint = SettingsTint.backup,
-                group = help, index = 0, edge = margin, tag = "backupSettingsLink",
-                onClick = { onRouteChanged(SettingsRoute.BACKUP) }, modifier = row
-            )
-            HomeRow(
-                title = "数据与隐私", value = null,
-                icon = JerreaderIcon.HAND_FILLED, tint = SettingsTint.privacy,
-                group = help, index = 1, edge = margin, tag = "privacySettingsLink",
-                onClick = { onRouteChanged(SettingsRoute.PRIVACY) }, modifier = row
-            )
-            HomeRow(
-                title = "操作指南", value = null,
-                icon = JerreaderIcon.QUESTION, tint = SettingsTint.guide,
-                group = help, index = 2, edge = margin, tag = "guideSettingsLink",
-                onClick = { onRouteChanged(SettingsRoute.GUIDE) }, modifier = row
-            )
+            HomeBrand(appPreferences.theme.canonical, appearance, Modifier.stretch(16.dp).padding(top = 8.dp))
+            HomePlates(large, Modifier.stretch(10.dp).padding(top = 8.dp), listOf(
+                StoreRoute("界面主题", appPreferences.theme.title, JerreaderIcon.PALETTE_FILLED, "themeSettingsLink", SettingsRoute.THEME),
+                StoreRoute("默认阅读排版", readerSummary, JerreaderIcon.TEXT_FORMAT, "readerDefaultsLink", SettingsRoute.READER_DEFAULTS)
+            ), onRouteChanged)
+            HomeGroupTitle("翻译", Modifier.stretch(6.dp))
+            HomePlates(large, Modifier.stretch(18.dp), listOf(
+                StoreRoute("翻译与 AI", providerModeTitle(preferences.providerMode), JerreaderIcon.TRANSLATION_BUBBLE_FILLED,
+                    "translationSettingsLink", SettingsRoute.TRANSLATION),
+                StoreRoute("AI 大模型", aiSummary, JerreaderIcon.SPARKLES, "aiModelsSettingsLink", SettingsRoute.AI_MODELS, aiNeedsKey)
+            ), onRouteChanged, prominent = true)
+            HomeGroupTitle("数据与帮助", Modifier.stretch(6.dp))
+            HomePlates(large, Modifier.stretch(12.dp), listOf(
+                StoreRoute("备份与恢复", null, JerreaderIcon.EXTERNAL_DRIVE_FILLED, "backupSettingsLink", SettingsRoute.BACKUP),
+                StoreRoute("数据与隐私", null, JerreaderIcon.HAND_FILLED, "privacySettingsLink", SettingsRoute.PRIVACY),
+                StoreRoute("操作指南", null, JerreaderIcon.QUESTION, "guideSettingsLink", SettingsRoute.GUIDE)
+            ), onRouteChanged)
+            StoreShelf()
             HomeCredit(versionName)
         }
     }
@@ -1173,69 +1115,67 @@ private fun PhotoScanSettingsGroups(
 }
 
 @Composable
-private fun HomeBrand(current: AppThemeChoice, modifier: Modifier = Modifier) {
+private fun HomeBrand(current: AppThemeChoice, appearance: ReaderAppearance, modifier: Modifier = Modifier) {
     val colors = jerreaderPalette
     val change = LocalStoreChange.current
     val haptics = LocalHapticFeedback.current
     val reduced = LocalJerreaderReduceMotion.current
-    Row(
-        modifier.fillMaxWidth().jerreaderPaperCard(RoundedCornerShape(JerreaderRadius.card))
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Image(
-                painter = painterResource(R.drawable.brand_mark),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(9.dp))
-            )
-            Text("Jerreader", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    Column(modifier.fillMaxWidth().storePanel(StorePanelKind.HERO).padding(horizontal = 10.dp).padding(top = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Image(painter = painterResource(R.drawable.brand_mark), contentDescription = null,
+                contentScale = ContentScale.Crop, modifier = Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)))
+            Text("Jerreader", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("阅读", style = MaterialTheme.typography.labelMedium)
         }
-        Row(Modifier.drawBehind {
-            drawRect(colors.line, Offset(0f, size.height), androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx()))
-        }) {
-            AppThemeChoice.visible.forEach { choice ->
-                val picked = current == choice
-                val ink = StoreTokens.palette(choice.storefront, colors.isDark)
-                var center by remember(choice) { mutableStateOf(Offset.Zero) }
-                val bookWidth by animateDpAsState(
-                    if (picked) 78.dp else 33.dp,
-                    tween(if (reduced) 0 else if (picked) 520 else 420), label = "windowBook"
-                )
-                Box(
-                    Modifier.size(bookWidth + if (picked) 6.dp else 11.dp, 125.dp)
-                        .onGloballyPositioned {
-                            center = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)
-                        }
-                        .testTag("window-theme-" + ink.storedAs)
-                        .clickable(role = Role.Button) {
-                            if (!picked && change != null) {
-                                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                change(choice, center)
+        val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 812
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.Center) {
+            Row {
+                AppThemeChoice.visible.forEach { choice ->
+                    val picked = current == choice
+                    val ink = StoreTokens.palette(choice.storefront, colors.isDark)
+                    var center by remember(choice) { mutableStateOf(Offset.Zero) }
+                    val bookWidth by animateDpAsState(
+                        if (picked) 78.dp else 33.dp,
+                        tween(if (reduced) 0 else if (picked) 520 else 420), label = "windowBook"
+                    )
+                    Box(
+                        Modifier.size(bookWidth + if (picked) 6.dp else 11.dp, 125.dp)
+                            .onGloballyPositioned {
+                                center = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)
                             }
+                            .testTag("window-theme-" + ink.storedAs)
+                            .clickable(role = Role.Button) {
+                                if (!picked && change != null) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    change(choice, center)
+                                }
+                            }
+                            .semantics { selected = picked; contentDescription = "主题，" + choice.title },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(Modifier.size(bookWidth, 125.dp).clip(RoundedCornerShape(3.dp))
+                            .background(ink.button.first()), contentAlignment = Alignment.Center) {
+                            if (picked) {
+                                com.jerreader.shared.ui.StoreThumbnail(choice, Modifier.size(78.dp, 125.dp))
+                            } else {
+                                Text(choice.title.toList().joinToString("\n"), color = ink.buttonText,
+                                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 17.sp,
+                                    modifier = Modifier.clearAndSetSemantics {})
+                            }
+                            Spacer(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(6.dp)
+                                .background(Brush.horizontalGradient(listOf(
+                                    Color.Black.copy(alpha = .18f), Color.Transparent,
+                                    Color.White.copy(alpha = .12f), Color.Transparent
+                                ))))
                         }
-                        .semantics { selected = picked; contentDescription = "主题，" + choice.title },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(Modifier.size(bookWidth, 125.dp).clip(RoundedCornerShape(3.dp))
-                        .background(ink.button.first()), contentAlignment = Alignment.Center) {
-                        if (picked) {
-                            com.jerreader.shared.ui.StoreThumbnail(choice, Modifier.size(78.dp, 125.dp))
-                        } else {
-                            Text(choice.title.toList().joinToString("\n"), color = ink.buttonText,
-                                fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 17.sp,
-                                modifier = Modifier.clearAndSetSemantics {})
-                        }
-                        Spacer(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(6.dp)
-                            .background(Brush.horizontalGradient(listOf(
-                                Color.Black.copy(alpha = .18f), Color.Transparent,
-                                Color.White.copy(alpha = .12f), Color.Transparent
-                            ))))
                     }
                 }
             }
+            Spacer(Modifier.width(8.dp))
+            ReaderStoreSample(appearance, Modifier.weight(1f, fill = false).widthIn(max = 118.dp)
+                .height(if (compact) 114.dp else 150.dp).graphicsLayer { rotationZ = 3f })
         }
+        StoreShelf()
     }
 }
 
@@ -1255,117 +1195,56 @@ private fun HomeGroupTitle(title: String, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * A row in the style of the system Settings app: a tinted 30dp tile, the
- * title, and the current value on the trailing side. It takes whatever height
- * the page hands it. The group's paper card lies behind the rows (the first
- * row draws it), so a row adds only its pressed tint and the hairline above
- * it. [edge] is the space after the chevron, which follows the page margin as
- * in a system list.
- */
+private data class StoreRoute(val title: String, val value: String?, val icon: JerreaderIcon, val tag: String,
+                              val route: SettingsRoute, val warn: Boolean = false)
+
 @Composable
-private fun HomeRow(
-    title: String,
-    value: String?,
-    icon: JerreaderIcon,
-    tint: Color,
-    group: HomeGroup,
-    index: Int,
-    edge: Dp,
-    tag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    warn: Boolean = false
-) {
-    val first = index == 0
-    val top = if (first) JerreaderRadius.card else 0.dp
-    val bottom = if (index == group.size - 1) JerreaderRadius.card else 0.dp
-    val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    // The tint comes at once and fades out after the finger lifts (iOS `quick`).
-    val pressTint by animateFloatAsState(
-        targetValue = if (pressed) 0.07f else 0f,
-        animationSpec = if (pressed) snap() else tween(durationMillis = 160, easing = EaseOut),
-        label = "homeRowPress"
-    )
-    val ink = MaterialTheme.colorScheme.onSurface
-    val line = jerreaderPalette.line
-    Box(
-        modifier
-            .fillMaxWidth()
-            .then(if (first) Modifier else Modifier.onSizeChanged { group.report(index, it.height) })
-            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
-            .testTag(tag)
-    ) {
-        if (first) {
-            // The group's one card: paper, a 0.75dp hairline and, in light
-            // mode, the e1 shadow, reaching down behind the rows below.
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .reachDown(group::below)
-                    .jerreaderPaperCard(RoundedCornerShape(JerreaderRadius.card))
-            )
-        }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .fillMaxHeight()
-                .drawWithContent {
-                    if (pressTint > 0f) {
-                        drawOutline(shape.createOutline(size, layoutDirection, this), ink.copy(alpha = pressTint))
-                    }
-                    drawContent()
-                    if (!first) {
-                        // One pixel, level with the title.
-                        val inset = 60.dp.toPx()
-                        drawRect(line, Offset(inset, 0f), Size(size.width - inset, 1f))
-                    }
-                }
-                .heightIn(min = 44.dp)
-                .padding(start = 16.dp, end = edge, top = 7.dp, bottom = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            JerreaderIconTile(icon, tint = tint, size = 30.dp)
-            Row(
-                Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                if (value != null) {
-                    Text(
-                        value,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (warn) aiWarning() else MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.End,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+private fun HomePlates(large: Boolean, modifier: Modifier, routes: List<StoreRoute>,
+                       onOpen: (SettingsRoute) -> Unit, prominent: Boolean = false) {
+    val p = jerreaderPalette.store
+    val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 812
+    val tile: @Composable (StoreRoute, Modifier) -> Unit = { entry, slot ->
+        Column(slot.storePanel(if (prominent) StorePanelKind.PANEL else StorePanelKind.TILE)
+            .clickable(role = Role.Button) { onOpen(entry.route) }.testTag(entry.tag)
+            .heightIn(min = if (prominent && !compact) 112.dp else 69.dp).padding(horizontal = 5.dp, vertical = 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+            JerreaderGlyph(entry.icon, p.text, Modifier.size(if (entry.value == null || prominent) 24.dp else 18.dp))
+            Text(entry.title, style = MaterialTheme.typography.titleSmall, color = p.text)
+            if (entry.value != null) {
+                val ink = if (entry.warn) p.gold else jerreaderPalette.secondaryText
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (entry.value == "未设置") Box(Modifier.size(9.dp).border(1.3.dp, ink, CircleShape))
+                    Text(entry.value, style = MaterialTheme.typography.bodySmall, color = ink)
                 }
             }
-            JerreaderGlyph(JerreaderIcon.CHEVRON_RIGHT, aiTertiary(), Modifier.size(16.dp))
         }
+    }
+    if (large) Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        routes.forEach { tile(it, Modifier.fillMaxWidth()) }
+    } else Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        routes.forEach { tile(it, Modifier.weight(1f)) }
     }
 }
 
-/**
- * Lays the content out [extra] pixels taller than this element, hanging below
- * it, for the card the first row of a group draws behind the rest. Intrinsic
- * measurement asks with an open height; that passes straight through.
- */
-private fun Modifier.reachDown(extra: (Int) -> Int): Modifier = this.layout { measurable, constraints ->
-    if (!constraints.hasBoundedWidth || !constraints.hasBoundedHeight) {
-        val placeable = measurable.measure(constraints)
-        return@layout layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+@Composable
+private fun ReaderStoreSample(appearance: ReaderAppearance, modifier: Modifier) {
+    val custom = appearance.customBackgroundHex.takeIf { it.isNotBlank() }?.let {
+        runCatching { Color(android.graphics.Color.parseColor("#" + it.removePrefix("#"))) }.getOrNull()
     }
-    val width = constraints.maxWidth
-    val height = constraints.maxHeight
-    val placeable = measurable.measure(Constraints.fixed(width, height + extra(height).coerceAtLeast(0)))
-    layout(width, height) { placeable.place(0, 0) }
+    val paper = custom ?: readerPaper(appearance.theme)
+    val size = maxOf(9f, com.jerreader.android.reader.readerPointSize(appearance.fontScale).toFloat() * .66f)
+    val family = when (appearance.font) {
+        com.jerreader.shared.library.ReaderFontOption.SANS_SERIF -> FontFamily.SansSerif
+        com.jerreader.shared.library.ReaderFontOption.OPEN_DYSLEXIC -> FontFamily.Default
+        else -> FontFamily.Serif
+    }
+    Box(modifier.clip(RoundedCornerShape(3.dp)).background(paper).clearAndSetSemantics {}
+        .padding(horizontal = maxOf(4f, 7f * appearance.pageMargins.toFloat()).dp, vertical = 7.dp)) {
+        Text("第一章\n朝の光が窓から差し込む。\nA new day begins.", color = if (paper.luminance() < .18f) Color.White else Color.Black,
+            fontFamily = family, fontSize = size.sp, lineHeight = (size * appearance.lineHeight.toFloat()).sp,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Clip)
+    }
 }
 
 @Composable

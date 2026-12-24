@@ -329,7 +329,7 @@ private fun TodayBookRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            LearningBookCover(graph, book.coverFileName, width = 44.dp, book = book)
+            LearningBookCover(graph, book.coverFileName, width = 60.dp, book = book)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     book.title,
