@@ -70,9 +70,16 @@ internal fun ReviewPickerScreen(graph: AppGraph, start: (String?, List<ReviewCan
     var filter by rememberSaveable { mutableStateOf("all") }
     var expanded by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
     LaunchedEffect(graph) {
-        rows = reviewOptions(graph)
-        shelf = graph.database.bookDao().allBooks().map { it.id to it.title }
+        try {
+            rows = reviewOptions(graph)
+            shelf = graph.database.bookDao().allBooks().map { it.id to it.title }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
         loading = false
     }
     val visible = remember(rows, book, kind, filter) {
@@ -104,6 +111,8 @@ internal fun ReviewPickerScreen(graph: AppGraph, start: (String?, List<ReviewCan
                 Spacer(Modifier.height(12.dp))
             }
             if (loading) item { CircularProgressIndicator() }
+            else if (failed) item { Text("未能载入复习内容。", Modifier.fillMaxWidth().storePanel().padding(16.dp),
+                color = MaterialTheme.colorScheme.error) }
             else if (visible.isEmpty()) item { Text("这个范围内还没有卡片。", Modifier.fillMaxWidth().storePanel().padding(16.dp)) }
             items(visible, key = { it.key }) { row ->
                 val radius = palette.radii.panel.dp
@@ -130,7 +139,9 @@ internal fun ReviewPickerScreen(graph: AppGraph, start: (String?, List<ReviewCan
 
 @Composable
 private fun ReviewFilters(options: List<Pair<String, String>>, selected: String, choose: (String) -> Unit) {
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for ((value, title) in options) FilterChip(selected == value, { choose(value) }, { Text(title) })
-    }
+    // iOS 是分段控件。
+    com.jerreader.shared.ui.JerreaderPillPicker(
+        options = options.map { com.jerreader.shared.ui.JerreaderPillOption(it.first, it.second) },
+        selected = selected, onSelect = choose, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+    )
 }

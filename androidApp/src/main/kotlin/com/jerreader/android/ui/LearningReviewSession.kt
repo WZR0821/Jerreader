@@ -328,7 +328,7 @@ fun ReviewSessionScreen(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                error = "复习内容未能载入，请重试。"
+                error = "未能载入复习内容。"
             } finally {
                 busy = false
             }
