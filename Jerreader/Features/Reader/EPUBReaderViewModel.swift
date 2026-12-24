@@ -135,7 +135,8 @@ final class EPUBReaderViewModel {
     private(set) var pageTranslationConfiguration: TranslationSession.Configuration?
     /// The page the system translator is to translate once its session comes.
     @ObservationIgnored fileprivate var applePageJob: ReaderApplePageJob?
-    /// 「第 N 次查 · 上次 MM-dd」 over a one-word card's translation (2.1.0 §8).
+    /// 「第 N 次查 · 上次 MM-dd」 of a one-word card's word (2.1.0 §8); the
+    /// card does not draw it, the lookup sheet opened from it does.
     private(set) var currentLookupHint: String?
     /// 上次见 (2.7.0): another place the card's word was met, for the line under its translation.
     private(set) var cardPreviousEncounter: ReaderPreviousEncounter?

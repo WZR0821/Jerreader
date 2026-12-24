@@ -2080,7 +2080,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     // 2.2.3: the card shows only the translation, under a header with 更多 on
     // the left and 关闭 on the right. 2.5.0 puts a caption between them (the
-    // direction, who translated, a word's lookup count, a comic's reading),
+    // direction, who translated, a comic's reading),
     // moves the grabber to the top of the header and cuts 更多 down to the
     // actions; AI answers open in the explanation page, not on the card.
     // Android's card is the same (shared/.../ui/TranslationCard.kt).
@@ -2476,8 +2476,8 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     /// What the card is about (2.8.0: at the top of 更多; a caption line
     /// in the header from 2.5.0): the direction (翻译未完成 after a
-    /// failure, 拟声词 and 词典 on a sound effect, 输入原文 for 手输), who
-    /// translated, and a word's 第 N 次查. Android's menu heads the same
+    /// failure, 拟声词 and 词典 on a sound effect, 输入原文 for 手输) and who
+    /// translated; how often a word was looked up is in 词条详情. Android's menu heads the same
     /// (shared/.../ui/TranslationCard.kt).
     private var captionParts: [CaptionPart] {
         var parts: [CaptionPart] = []
