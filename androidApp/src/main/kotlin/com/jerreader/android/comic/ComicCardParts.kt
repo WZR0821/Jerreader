@@ -77,10 +77,6 @@ internal fun ComicVisionPanel(session: ComicReaderSession, card: ComicCardState,
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            JerreaderGlyph(JerreaderIcon.EYE, palette.accent, Modifier.size(12.dp))
-            JerreaderEyebrow("AI 看图")
-        }
         when (vision) {
             ComicVisionPhase.Loading -> Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -91,6 +87,11 @@ internal fun ComicVisionPanel(session: ComicReaderSession, card: ComicCardState,
             }
             is ComicVisionPhase.Answer -> {
                 val answer = vision.answer
+                // iOS heads the answer only; waiting and failure stand without it.
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    JerreaderGlyph(JerreaderIcon.EYE, palette.accent, Modifier.size(12.dp))
+                    JerreaderEyebrow("AI 看图")
+                }
                 if (answer.source.isNotEmpty()) {
                     ComicVisionLabeledText("读出的原文", answer.source, card.sourceLanguage)
                 }
