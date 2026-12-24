@@ -806,7 +806,7 @@ internal fun TranslationCardSourceSection(
     }
 }
 
-/** 原文, its labels while it is not being revised, and 取消 while it is. */
+/** 原文 and its labels while it is not being revised. */
 @Composable
 private fun TranslationCardSourceTitle(source: TranslationCardSource, editor: TranslationSourceEditorState?) {
     val palette = jerreaderPalette
@@ -843,16 +843,6 @@ private fun TranslationCardSourceTitle(source: TranslationCardSource, editor: Tr
                     palette.jade.copy(alpha = palette.jade.alpha * if (palette.isDark) 0.18f else 0.14f)
                 )
             }
-        }
-        Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
-        if (editor != null) {
-            TranslationCardTextButton(
-                title = "取消",
-                icon = null,
-                onClick = editor.onCancel,
-                tag = "translation-card-source-cancel",
-                contentDescription = if (editor.isManualEntry) "取消输入原文" else "取消修订"
-            )
         }
     }
 }
@@ -1061,21 +1051,22 @@ internal fun TranslationSourceEditor(
                 tag = "translation-card-source-picture-link"
             )
         }
+        // iOS: the note on a line of its own, then 取消 and 重新翻译 at the end of the row, 16 apart.
+        Text(editor.note, style = MaterialTheme.typography.labelMedium, color = palette.secondaryText)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 32.dp)
                 .bringIntoViewRequester(bottomRequester),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End)
         ) {
-            Text(
-                editor.note,
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.secondaryText,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+            TranslationCardTextButton(
+                title = "取消",
+                icon = null,
+                onClick = editor.onCancel,
+                tag = "translation-card-source-cancel",
+                contentDescription = if (editor.isManualEntry) "取消输入原文" else "取消修订"
             )
             TranslationSourceCommitButton(
                 title = editor.commitTitle,
@@ -1119,8 +1110,9 @@ private fun TranslationSourceField(editor: TranslationSourceEditorState, minLine
             .onFocusChanged { focused = it.isFocused }
             .testTag("translation-card-source-editor"),
         textStyle = style,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { if (commit.canCommit) commit.onCommit() }),
+        // iOS `.submitLabel(.go)`.
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { if (commit.canCommit) commit.onCommit() }),
         singleLine = oneLine,
         maxLines = maxOf(maxLines, 1),
         minLines = minLines.coerceIn(1, maxOf(maxLines, 1)),
