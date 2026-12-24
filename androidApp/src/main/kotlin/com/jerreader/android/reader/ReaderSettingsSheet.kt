@@ -147,6 +147,7 @@ import com.jerreader.shared.ui.JerreaderIconTile
 import com.jerreader.shared.ui.JerreaderMotion
 import com.jerreader.shared.ui.JerreaderPillOption
 import com.jerreader.shared.ui.JerreaderPillPicker
+import com.jerreader.shared.ui.JerreaderSegmentedPicker
 import com.jerreader.shared.ui.JerreaderRadius
 import com.jerreader.shared.ui.JerreaderRowSeparator
 import com.jerreader.shared.ui.JerreaderSpacing
@@ -323,7 +324,7 @@ internal fun ReaderSettingsSheet(
                         )
                         ReaderSheetList {
                             if (comicSettings != null) {
-                                ComicBookSection(comicSettings)
+                                ComicBookSection(comicSettings, bookTitle)
                                 ComicDefaultsSection(comicSettings)
                                 ReaderInterfaceSection(graph.appSettings)
                                 BackgroundSection(appearance, onAppearanceChange)
@@ -1604,7 +1605,7 @@ private fun ReaderColorPickerDialog(hex: String, onHexChange: (String) -> Unit, 
 }
 
 @Composable
-private fun ComicBookSection(comic: ComicSheetSettings) {
+private fun ComicBookSection(comic: ComicSheetSettings, bookTitle: String) {
     val palette = jerreaderPalette
     // 2.6.0: three ways, 竖向条漫 the third; short names so all three fit.
     val directionOptions = remember {
@@ -1614,31 +1615,29 @@ private fun ComicBookSection(comic: ComicSheetSettings) {
     }
     val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("reader.surface", 0)
     var effect by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("turnEffect", 1)) }
-    ReaderSheetCard(title = "漫画阅读") {
-        Row(Modifier.fillMaxWidth().readerSheetRow(), verticalAlignment = Alignment.CenterVertically) {
-            Text("翻页效果", modifier = Modifier.weight(1f))
-            Row(Modifier.testTag("comic-paper-turn")) {
-                listOf("无动画", "滑动", "仿真翻页").forEachIndexed { i, label ->
-                    androidx.compose.material3.FilterChip(effect == i, {
-                        effect = i
-                        prefs.edit().putInt("turnEffect", i).apply()
-                    }, { Text(label) })
+    val reading = "点对白、旁白或拟声词就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整；长按空白处可以拖出一个框，只框住要翻的字。"
+    ReaderSheetCard(title = "漫画阅读", footer = "这一组的改动只作用于《$bookTitle》。") {
+        Column(Modifier.readerSheetRow(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ReaderSheetControlTitle("阅读方式")
+            JerreaderPillPicker(options = directionOptions, selected = comic.direction, onSelect = comic.onDirectionChange)
+            JerreaderSegmentedPicker(
+                options = listOf(0 to "无动画", 1 to "滑动", 2 to "仿真翻页"),
+                selected = effect,
+                onSelect = {
+                    effect = it
+                    prefs.edit().putInt("turnEffect", it).apply()
+                },
+                modifier = Modifier.testTag("comic-paper-turn")
+            )
+            ReaderSheetDetail("重开漫画或图片 PDF 后生效。条漫、减少动态效果和低内存设备使用普通翻页。")
+            ReaderSheetDetail(
+                if (comic.direction.isWebtoon) {
+                    "只对这本漫画生效。页面按屏宽上下相接，上下滑动连续阅读；点空白处显示或隐藏工具栏；$reading"
+                } else {
+                    "只对这本漫画生效。点屏幕左右边缘也能翻页；$reading"
                 }
-            }
+            )
         }
-        ReaderSheetDetail("重开漫画或图片 PDF 后生效。条漫、减少动态效果和低内存设备使用普通翻页。",
-            Modifier.padding(horizontal = 16.dp))
-        ReaderSheetPillRow(
-            title = "阅读方式",
-            options = directionOptions,
-            selected = comic.direction,
-            onSelect = comic.onDirectionChange,
-            detail = if (comic.direction.isWebtoon) {
-                "只对这本漫画生效。页面上下相接，滑动连续阅读；点对白、旁白或拟声词就在本机识字并翻译，点空白处显示或隐藏工具栏，长按后拖出一个框可以只框住要翻的字。"
-            } else {
-                "只对这本漫画生效。点屏幕左右边缘也能翻页；点对白、旁白或拟声词就在本机识字并翻译，长按后拖出一个框可以只框住要翻的字。"
-            }
-        )
         ReaderSheetRows(visible = comic.hasLearnedChanges) {
             ReaderSheetDivider()
             Row(
@@ -1666,7 +1665,7 @@ private fun ComicBookSection(comic: ComicSheetSettings) {
 
 @Composable
 private fun ComicDefaultsSection(comic: ComicSheetSettings) {
-    ReaderSheetCard(title = "所有漫画默认") {
+    ReaderSheetCard(title = "所有漫画默认", footer = "这两项对所有漫画生效。") {
         ReaderSheetToggleRow(
             title = "翻到一页先读出气泡",
             checked = comic.prescans,
