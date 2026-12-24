@@ -260,27 +260,26 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     func testComicRefusal() {
         guard let root = makeFolder() else { return }
-        let granted = folderPins(root)
+        var granted = folderPins(root)
+        granted["library.shelfKind"] = "comics"
         eachAppearance {
             launch(pins: granted)
-            guard openAll("全部漫画"), openBrowser("导入漫画文件"),
-                  tap(button(beginning: "01 雨上"), "文字 EPUB") else { return }
-            if wait(text("无法按漫画导入"), "无法按漫画导入", timeout: 40) { shot("H16", "comic-refused") }
+            guard openBrowser("导入漫画文件"), tap(button(beginning: "01 雨上"), "文字 EPUB") else { return }
+            if wait(button("用原版打开"), "无法按漫画导入", timeout: 20) { shot("H16", "comic-refused") }
         }
     }
 
-    /// Supply the picker result, then exercise the app's actual rebuild and confirmation.
+    /// A legacy conversion kept the first two pictures. Use the original three-page EPUB for preview.
     func testRegenerateConfirm() {
         guard let root = makeFolder() else { return }
         let granted = folderPins(root)
         eachAppearance {
             launch(pins: granted, environment: ["JERREADER_U6_DOCUMENT": "comic"])
-            guard openAll("全部漫画"), openBrowser("导入漫画文件"), tap(button("06 夏の画帖.epub"), "漫画 EPUB"),
-                  wait(text("导入成功"), "漫画导入成功", timeout: 40) else { return }
-            button("好").tap()
-            guard tap(button("夏の画帖的更多操作"), "⋯"),
-                  tap(button("从原 EPUB 重新生成"), "从原 EPUB 重新生成") else { return }
-            if wait(text("从原 EPUB 重新生成？"), "重新生成确认", timeout: 40) {
+            let book = spine(99)
+            guard reveal(book, "夏の画帖") else { return }
+            book.press(forDuration: 1.2)
+            guard tap(button("从原 EPUB 重新生成"), "从原 EPUB 重新生成") else { return }
+            if wait(button("重新生成"), "重新生成确认", timeout: 20) {
                 shot("H17", "regenerate-confirm")
                 cancel()
             }
@@ -343,11 +342,11 @@ final class U6HomeShotsUITests: U6ShotsCase {
         eachAppearance {
             guard openReview(photos) else { return }
             shot("S08", "photo-review")
-            if tap(element("photoScan.addMore"), "添加照片"), wait(button(beginning: "从相册选择"), "添加照片面板") {
+            if needsShot("S07", "add-photos"), tap(app.buttons["photoScan.addMore"].firstMatch, "添加照片"), wait(button(beginning: "从相册选择"), "添加照片面板") {
                 shot("S07", "add-photos")
                 cancel()
             }
-            if tap(element("photoScan.back"), "返回"), wait(button("放弃"), "放弃这批照片") {
+            if needsShot("S09", "discard-photos"), tap(app.buttons["photoScan.back"].firstMatch, "返回"), wait(button("放弃"), "放弃这批照片") {
                 shot("S09", "discard-photos")
                 tap(button("继续编辑"), "继续编辑")
             }
@@ -357,15 +356,16 @@ final class U6HomeShotsUITests: U6ShotsCase {
     func testPhotoReviewStates() {
         guard let photos = makePhotos(broken: true) else { return }
         eachAppearance {
-            launch(environment: ["JERREADER_PHOTO_IMPORT_DIR": photos.path])
-            // On screen only until the first card is made: taken when it can be.
-            if element("photoScan.preview").waitForExistence(timeout: 3) { snap("S08", "photo-review", "preview") }
+            let preview = !dark && needsShot("S08", "photo-review", "preview")
+            launch(environment: ["JERREADER_PHOTO_IMPORT_DIR": photos.path, "JERREADER_U6_HOLD": preview ? "preview" : ""])
+            if preview, wait(element("photoScan.preview"), "原图预览", timeout: 12) { snap("S08", "photo-review", "preview") }
             guard waitForPhotos() else { return }
             if wait(element("photoScan.notice"), "跳过图片的提示") {
                 shot("S08", "photo-review", "skipped", darkToo: true)
             }
+            guard !dark && needsShot("S08", "photo-review", "empty") else { return }
             for _ in 0..<3 {
-                guard tap(element("photoScan.delete.1"), "删除") else { break }
+                guard tap(app.buttons["photoScan.delete.1"].firstMatch, "删除") else { break }
                 Thread.sleep(forTimeInterval: 0.8)
             }
             if wait(text("还没有照片"), "空校对页") { shot("S08", "photo-review", "empty") }
@@ -375,7 +375,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
     func testPhotoFrame() {
         guard let photos = makePhotos(broken: false) else { return }
         eachAppearance {
-            if openReview(photos), tap(element("photoScan.frame.1"), "调整边框"),
+            if openReview(photos), tap(app.buttons["photoScan.frame.1"].firstMatch, "调整边框"),
                wait(element("library-photo-frame"), "调整边框页") {
                 shot("S10", "frame-editor")
                 let presets = element("photoFrame.presets")
@@ -384,7 +384,8 @@ final class U6HomeShotsUITests: U6ShotsCase {
                     cancel()
                 }
             }
-            if openReview(photos, ["--jerreader-photo-frame-magnifier"]), tap(element("photoScan.frame.1"), "调整边框"),
+            if !dark, needsShot("S10", "frame-editor", "dragging"),
+               openReview(photos, ["--jerreader-photo-frame-magnifier"]), tap(app.buttons["photoScan.frame.1"].firstMatch, "调整边框"),
                wait(element("photoFrame.magnifier"), "放大镜") {
                 shot("S10", "frame-editor", "dragging")
             }
@@ -396,9 +397,9 @@ final class U6HomeShotsUITests: U6ShotsCase {
     func testConfirmAndEdit() {
         guard let photos = makePhotos(broken: false) else { return }
         eachAppearance {
-            guard openReview(photos, ["--jerreader-u6-hold-writing"]), tap(element("photoScan.continue"), "继续") else { return }
-            let confirm = element("screenshot-import-confirm")
-            guard wait(confirm, "确认页", timeout: 90) else { return }
+            guard openReview(photos, ["--jerreader-u6-hold-writing"]), tap(app.buttons["photoScan.continue"].firstMatch, "继续") else { return }
+            let confirm = app.buttons["screenshot-import-confirm"].firstMatch
+            guard wait(confirm, "确认页", timeout: 30) else { return }
             Thread.sleep(forTimeInterval: 2)
             shot("S03", "confirm-pages")
             if tap(element("picture-editor"), "编辑页面"), wait(element("page-controls"), "编辑页面控件", timeout: 30) {
@@ -422,8 +423,8 @@ final class U6HomeShotsUITests: U6ShotsCase {
         guard let photos = makePhotos(broken: false) else { return }
         eachAppearance {
             launch(["--jerreader-screenshot-comic-ui-test"], environment: ["JERREADER_PHOTO_IMPORT_DIR": photos.path])
-            guard waitForPhotos(), tap(element("photoScan.continue"), "继续") else { return }
-            if wait(text("放到哪里"), "放到哪里", timeout: 60) { shot("S01", "choose-target") }
+            guard waitForPhotos(), tap(app.buttons["photoScan.continue"].firstMatch, "继续") else { return }
+            if wait(element("放到哪里"), "放到哪里", timeout: 20) { shot("S01", "choose-target") }
         }
     }
 
@@ -537,6 +538,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
             let manager = FileManager.default
             try manager.createDirectory(at: root.appendingPathComponent("8 子文件夹"), withIntermediateDirectories: true)
             try manager.createDirectory(at: root.appendingPathComponent("9 空文件夹"), withIntermediateDirectories: true)
+            try fixture("legacy.cbz").write(to: base.appendingPathComponent("legacy.cbz"))
             try Data("not a picture".utf8).write(to: base.appendingPathComponent("u6-broken.png"))
             for (name, data) in files { try data.write(to: root.appendingPathComponent(name)) }
         } catch {
@@ -605,10 +607,17 @@ final class U6HomeShotsUITests: U6ShotsCase {
     @discardableResult
     private func waitForPhotos() -> Bool {
         guard wait(element("library-photo-review"), "校对照片", timeout: 30) else { return false }
-        let next = element("photoScan.continue")
+        let next = app.buttons["photoScan.continue"].firstMatch
+        let progress = element("photoScan.progress")
         let end = Date().addingTimeInterval(90)
-        while !(next.exists && next.isEnabled) && Date() < end { Thread.sleep(forTimeInterval: 1) }
-        guard next.exists && next.isEnabled else {
+        while Date() < end {
+            if next.exists && next.isEnabled && !progress.exists {
+                Thread.sleep(forTimeInterval: 0.8)
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        guard next.exists && next.isEnabled && !progress.exists else {
             miss("校对照片", "photos not ready")
             return false
         }

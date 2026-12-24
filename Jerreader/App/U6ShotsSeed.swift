@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import CryptoKit
 import SwiftData
 import UIKit
 
@@ -183,7 +184,18 @@ enum U6ShotsSeed {
                                              relativeTo: nil)
             preferences.register(defaults: ["library.authorizedDirectory": data])
             switch ProcessInfo.processInfo.environment["JERREADER_U6_DOCUMENT"] {
-            case "comic": pickedComic = root.appendingPathComponent("06 夏の画帖.epub")
+            case "comic":
+                // Model an earlier conversion that kept pages 1 and 2 only. Its source
+                // fingerprint is of the original EPUB, as it is for a real conversion.
+                let source = root.appendingPathComponent("06 夏の画帖.epub")
+                pickedComic = source
+                let hash = SHA256.hash(data: try Data(contentsOf: source)).map { String(format: "%02x", $0) }.joined()
+                let file = UUID().uuidString.lowercased() + "-converted.cbz"
+                let target = try LibraryPaths.bookURL(fileName: file)
+                try FileManager.default.copyItem(at: parent.appendingPathComponent("legacy.cbz"), to: target)
+                context.insert(BookRecord(id: UUID(uuidString: "00000000-0000-4000-8000-000000000099")!,
+                                          title: "夏の画帖", author: "未知作者", language: "ja", sourceFormat: "comic",
+                                          localFileName: file, fileFingerprint: hash))
             case "broken": brokenPicture = parent.appendingPathComponent("u6-broken.png")
             default: break
             }

@@ -918,6 +918,8 @@ struct LibraryView: View {
             }
             do {
                 let book = try await ScreenshotComicUITest.importFixture(importer: importer, context: modelContext)
+                // When testing the choice of an existing target, leave the photo review on top.
+                if U6ShotsSeed.current != nil && PhotoScanDebugHook.folder != nil { return }
                 showSection(of: book)
                 open(book)
             } catch {

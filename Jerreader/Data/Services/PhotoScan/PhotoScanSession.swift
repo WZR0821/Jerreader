@@ -132,6 +132,13 @@ final class PhotoScanSession: ObservableObject {
         var progress = PhotoScanProgress(phase: .analyzing, processed: 0, total: items.count, unitsDone: 0, unitsTotal: 2 * items.count)
         self.progress = progress
         if pages.isEmpty { analysisPreview = items.first?.url }
+        #if DEBUG && targetEnvironment(simulator)
+        // Let the UI runner observe the real thumbnail before analysis adds the first page.
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-fixture"),
+           ProcessInfo.processInfo.environment["JERREADER_U6_HOLD"] == "preview" {
+            try? await Task.sleep(for: .seconds(9))
+        }
+        #endif
         // 第 1 步：读图、找框、估长宽比
         var added: [PhotoScanPhoto] = []
         for item in items {
