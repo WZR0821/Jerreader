@@ -1970,7 +1970,8 @@ private fun ComicFloatingTranslationLayer(
             canCommit = revisionDraft.text.isNotBlank() && revisionDraft.text.trim() != revisionDraft.original.trim(),
             onTextChange = session::updateCorrectionDraft,
             onConfirm = session::confirmCorrection,
-            onDismiss = session::cancelCorrection
+            onDismiss = session::cancelCorrection,
+            isPartial = cardState?.block?.isPartial == true
         )
     }
 

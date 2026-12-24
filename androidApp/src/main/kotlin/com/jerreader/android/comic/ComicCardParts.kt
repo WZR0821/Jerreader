@@ -209,7 +209,8 @@ internal fun ComicSourceRevisionDialog(
     canCommit: Boolean,
     onTextChange: (String) -> Unit,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isPartial: Boolean = false
 ) {
     val focus = remember { FocusRequester() }
     com.jerreader.shared.ui.JerreaderAlertDialog(
@@ -221,6 +222,7 @@ internal fun ComicSourceRevisionDialog(
                     when {
                         !remembers -> "只翻译这次输入的文字，不会记在这本书里。"
                         isManualEntry -> "输入的原文会记在这本书里，下次点到这里直接用。"
+                        isPartial -> "只读到部分，把缺的字补上。改好的原文会记在这本书里。"
                         else -> "改好的原文会记在这本书里，下次点到这里直接用。"
                     },
                     style = MaterialTheme.typography.bodySmall,

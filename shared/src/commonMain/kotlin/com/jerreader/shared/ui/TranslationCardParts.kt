@@ -215,12 +215,13 @@ class TranslationSourceEditorState(
     /** The line under the field: what becomes of what is typed. */
     val note: String
         get() {
-            val kept = when {
+            // The same lines as iOS `ReaderComicSourceRevision.note`.
+            return when {
                 !remembers -> "只翻译这次输入的文字，不会记在这本书里。"
-                isManualEntry -> "输入的原文会记在这本书里，下次点到这里直接用。"
+                isManualEntry -> "这里没认出字。输入的原文会记在这本书里，下次点到这里直接用。"
+                isPartial -> "只读到部分，把缺的字补上。改好的原文会记在这本书里。"
                 else -> "改好的原文会记在这本书里，下次点到这里直接用。"
             }
-            return if (isPartial && !isManualEntry) "只读到部分，把缺的字补上。$kept" else kept
         }
 }
 

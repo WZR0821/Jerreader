@@ -102,14 +102,14 @@ class TranslationCardSourceTests {
         assertEquals("重新翻译", revision.commitTitle)
         assertEquals("改好的原文会记在这本书里，下次点到这里直接用。", revision.note)
         assertEquals(
-            "只读到部分，把缺的字补上。改好的原文会记在这本书里，下次点到这里直接用。",
+            "只读到部分，把缺的字补上。改好的原文会记在这本书里。",
             editor("こんにちは", partial = true).note
         )
 
         val typed = editor("", original = "", manual = true)
         assertEquals("输入原文", typed.title)
         assertEquals("翻译", typed.commitTitle)
-        assertEquals("输入的原文会记在这本书里，下次点到这里直接用。", typed.note)
+        assertEquals("这里没认出字。输入的原文会记在这本书里，下次点到这里直接用。", typed.note)
         assertEquals(
             "只翻译这次输入的文字，不会记在这本书里。",
             editor("", original = "", manual = true, remembers = false).note
