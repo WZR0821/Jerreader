@@ -22,6 +22,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -182,6 +183,8 @@ fun BookImportOptionsSheet(
      * the chosen format, so only those can be picked. Null hides the switch.
      */
     onChooseFolder: ((LibraryImportRequest) -> Unit)? = null,
+    /** What the folder list above this page is showing; null while it is closed. */
+    folderRequest: LibraryImportRequest? = null,
     /** Whether the page opens on 只看指定格式. */
     initialDirectoryMode: () -> Boolean = { false },
     /** 截图／图片: every picture of one folder. Null hides the card. */
@@ -201,6 +204,10 @@ fun BookImportOptionsSheet(
     var selectedId by rememberSaveable(shelf) { mutableStateOf(LibraryImportChoice.ALL.id) }
     var directory by rememberSaveable { mutableStateOf(initialDirectoryMode()) }
     val browsing = directory && onChooseFolder != null
+    // A format changed on the folder list is the one selected here too, as on iOS.
+    LaunchedEffect(folderRequest) {
+        if (folderRequest != null && folderRequest.shelf == shelf) selectedId = folderRequest.choice.id
+    }
     val columns = if ((LocalHomeWindowDensity.current ?: LocalDensity.current).fontScale >= 28f / 17f) 1 else 3
     val selected = LibraryImportChoice.fromId(selectedId)?.takeIf { it in choices } ?: LibraryImportChoice.ALL
     val photoScanOffered = photoScan != null && shelf == LibraryShelfKind.COMICS

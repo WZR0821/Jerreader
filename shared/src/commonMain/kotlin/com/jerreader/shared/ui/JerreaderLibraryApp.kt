@@ -230,6 +230,8 @@ fun JerreaderLibraryApp(
     onImportPhotos: ((LibraryImportRequest) -> Unit)? = null,
     /** 只看指定格式 (2.10.0 §2.5): the app's own folder list; null hides the switch. */
     onImportFromFolder: ((LibraryImportRequest) -> Unit)? = null,
+    /** What the folder list above is showing; null while it is closed. */
+    importFolderRequest: LibraryImportRequest? = null,
     /** Whether the import page opens on 只看指定格式; read once each time it opens. */
     initialImportDirectoryMode: () -> Boolean = { false },
     /** 截图／图片: the system folder picker, every picture of one folder. Null hides the card. */
@@ -893,6 +895,7 @@ fun JerreaderLibraryApp(
             },
             // The import page stays under the folder list, which 取消 returns to.
             onChooseFolder = onImportFromFolder,
+            folderRequest = importFolderRequest,
             initialDirectoryMode = initialImportDirectoryMode,
             onChooseScreenshotFolder = onImportScreenshotFolder?.let { choose ->
                 {

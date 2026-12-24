@@ -524,6 +524,7 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onImportFromFolder = { request -> beginImportFromFolder(request) },
+                        importFolderRequest = importFolder.request,
                         initialImportDirectoryMode = graph.appSettings::importDirectoryMode,
                         onImportScreenshotFolder = { runCatching { chooseScreenshotFolder.launch(null) } },
                         photoScan = PhotoScanImportActions(
