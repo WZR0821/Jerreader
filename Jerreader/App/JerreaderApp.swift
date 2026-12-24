@@ -41,7 +41,9 @@ struct JerreaderApp: App {
                     config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
                 }
                 let container = try ModelContainer(for: schema, configurations: [config])
-                if !ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-empty") {
+                if U6ShotsSeed.current != nil {
+                    try U6ShotsSeed.seed(container.mainContext)
+                } else if !ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-empty") {
                     try LearningUIFixture.seed(container.mainContext)
                 }
                 if ProcessInfo.processInfo.arguments.contains("--jerreader-cache-practice") {

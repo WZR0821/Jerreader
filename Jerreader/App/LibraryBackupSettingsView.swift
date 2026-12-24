@@ -514,6 +514,12 @@ struct LibraryBackupSettingsView: View {
 
     @MainActor
     private func saveManualBackupToCurrentFolder() async {
+#if DEBUG
+        if let result = U6ShotsSeed.backupResult {
+            message = BackupMessage(title: result.title, body: result.body)
+            return
+        }
+#endif
         guard LibraryBackupDirectoryStore().hasCustomDirectory else {
             pickerAction = .backup
             pickerStart = nil
@@ -713,6 +719,9 @@ struct LibraryBackupSettingsView: View {
 
     @MainActor
     private func refreshBackups() async {
+#if DEBUG
+        if showFixtureBackups() { return }
+#endif
         do {
             backups = try await LibraryBackupVault().listBackups()
             backupLocationError = nil
@@ -726,6 +735,9 @@ struct LibraryBackupSettingsView: View {
 
     @MainActor
     private func pruneAndRefresh() async {
+#if DEBUG
+        if showFixtureBackups() { return }
+#endif
         guard state == .idle, !operationCoordinator.isRunning else { return }
         state = .pruning
         let result = await operationCoordinator.performIfAvailable(.pruning) {
@@ -773,6 +785,18 @@ struct LibraryBackupSettingsView: View {
         reloadBackupLocationDescription()
         Task { await refreshBackups() }
     }
+
+#if DEBUG
+    /// U6 screenshots: the seed's backups in place of the folder's.
+    private func showFixtureBackups() -> Bool {
+        guard let fixture = U6ShotsSeed.backups, let name = U6ShotsSeed.current?.backupFolderName else { return false }
+        backups = fixture
+        hasCustomBackupLocation = true
+        backupLocationName = name
+        backupLocationError = nil
+        return true
+    }
+#endif
 
     private func reloadBackupLocationDescription() {
         let store = LibraryBackupDirectoryStore()

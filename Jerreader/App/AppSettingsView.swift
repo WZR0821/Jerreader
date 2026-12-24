@@ -834,6 +834,9 @@ private struct GlobalReaderDefaultsView: View {
             ReaderAppearanceDefaults.apply(preferences, to: book)
         }
         do {
+#if DEBUG
+            try U6ShotsSeed.failReaderDefaultsIfRequested()
+#endif
             try modelContext.save()
             didApply = showsConfirmation
         } catch {

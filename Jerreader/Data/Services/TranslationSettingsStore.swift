@@ -126,11 +126,19 @@ final class TranslationSettingsStore: ObservableObject {
     private var apiKeys: [String: String]
 
     init(
-        defaults: UserDefaults = .standard,
+        defaults givenDefaults: UserDefaults = .standard,
         credentialStore: (any TranslationCredentialStoring)? = nil
     ) {
-        let resolvedCredentialStore = credentialStore
+#if DEBUG
+        // U6 screenshots: a throwaway suite with keys in memory, never what this device holds.
+        let defaults = U6ShotsSeed.storage?.defaults ?? givenDefaults
+        let resolvedCredentialStore: any TranslationCredentialStoring = credentialStore
+            ?? U6ShotsSeed.storage?.credentials ?? KeychainTranslationCredentialStore()
+#else
+        let defaults = givenDefaults
+        let resolvedCredentialStore: any TranslationCredentialStoring = credentialStore
             ?? KeychainTranslationCredentialStore()
+#endif
         let restoredProviders = Self.restoredProviders(
             defaults: defaults,
             credentialStore: resolvedCredentialStore
