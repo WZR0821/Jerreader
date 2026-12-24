@@ -11,11 +11,14 @@ import com.jerreader.shared.ai.OrganizePrompt
 import com.jerreader.android.learning.OrganizeTaskHandler
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -29,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +54,11 @@ import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderLearningChip
 import com.jerreader.shared.ui.JerreaderLearningType
 import com.jerreader.shared.ui.JerreaderRadius
+import com.jerreader.shared.ui.JerreaderRowSeparator
+import com.jerreader.shared.ui.JerreaderSheetDialog
+import com.jerreader.shared.ui.FormRowMinHeight
+import com.jerreader.shared.ui.SettingsActionRow
+import com.jerreader.shared.ui.SettingsGroup
 import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.jerreaderPaperCard
 import com.jerreader.shared.ui.plainSecondary
@@ -58,19 +67,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** What a failed 整理 task says; the task keeps a category only. */
-internal fun organizeFailureMessage(error: String?): String = when {
-    error == null -> "整理没有成功，请再试一次。"
-    error == "noConsent" -> "还没有同意把读过的句子发给模型。"
-    error == "notConfigured" -> "还没有配置 AI。"
-    error == "dailyLimit" -> "今天的 AI 用量到上限了。"
-    error == "quota" -> "服务商说额度用完了。"
-    else -> "整理没有成功（${error.take(40)}），请再试一次。"
-}
-
 /**
  * 今天 › 整理结果的确认卡 and 「AI 今日一组」 (2.10.0 R3 界面批, PLAN_3.0.0 §3 B, E). The card appears only when the
- * organiser left suggestions; 安静 shows a 整理 button; without AI the cards turn into one line of guidance.
+ * organiser left suggestions; the AI 整理 row appears only while there are sentences to organise.
  */
 @Composable
 fun TodayAIBlock(
@@ -90,8 +89,8 @@ fun TodayAIBlock(
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     var rows by remember { mutableStateOf<List<LearningSuggestion>>(emptyList()) }
-    var organizeNote by remember { mutableStateOf<String?>(null) }
-    var organizing by remember { mutableStateOf(false) }
+    var organizeNote by rememberSaveable { mutableStateOf<String?>(null) }
+    var organizing by rememberSaveable { mutableStateOf(false) }
     var askConsent by remember { mutableStateOf(false) }
     var book by remember { mutableStateOf("") }
     var recent by remember { mutableStateOf(false) }
@@ -105,10 +104,9 @@ fun TodayAIBlock(
         while (true) {
             delay(800)
             val task = dao.taskByDedupeKey("organize|manual") ?: continue
-            if (task.state == "succeeded") { organizeNote = "整理完成。"; organizing = false; return@LaunchedEffect }
-            if (task.state == "failed" || task.state == "cancelled") {
-                organizeNote = organizeFailureMessage(task.lastError); organizing = false; return@LaunchedEffect
-            }
+            if (task.state == "succeeded") { organizeNote = "整理完成"; organizing = false; return@LaunchedEffect }
+            if (task.state == "failed") { organizeNote = "整理失败，已保留原句。"; organizing = false; return@LaunchedEffect }
+            if (task.state == "cancelled") { organizing = false; return@LaunchedEffect }
         }
     }
 
@@ -156,25 +154,25 @@ fun TodayAIBlock(
         }
     }
 
+    val tick = learningClock()
+    val hasSentences by produceState(false, tick, suggested, organizing, organizeNote) {
+        value = dao.unorganizedSentenceCount(null, System.currentTimeMillis() + 1L) > 0
+    }
     val organizeCard: @Composable () -> Unit = {
-        if (!pageEmpty || organizeNote != null || organizing) {
+        if (hasSentences || organizeNote != null || organizing) {
             Column(Modifier.fillMaxWidth().testTag("today-organize")) {
                 Row(
                     Modifier.fillMaxWidth().jerreaderPaperCard(RoundedCornerShape(JerreaderRadius.card)).padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        when {
-                            organizing -> "正在整理读过的句子…"
-                            organizeNote != null -> organizeNote.orEmpty()
-                            else -> "把读过的句子整理成词和语法点"
-                        },
+                        organizeNote ?: "从已译句中提取词和语法点",
                         Modifier.weight(1f), style = JerreaderLearningType.subheadline, color = secondary
                     )
                     LearningButton(
-                        onClick = ::organize, enabled = !organizing, kind = LearningButtonKind.OUTLINE, compact = true,
+                        onClick = ::organize, enabled = hasSentences && !organizing, kind = LearningButtonKind.OUTLINE, compact = true,
                         modifier = Modifier.testTag("today-organize-button")
-                    ) { Text("整理") }
+                    ) { Text("AI 整理") }
                 }
             }
         }
@@ -210,7 +208,7 @@ fun TodayAIBlock(
     if (confirmClear) AlertDialog(
         onDismissRequest = { confirmClear = false },
         title = { Text("清除演示数据？") },
-        text = { Text("将移除演示题组、演示收藏和演示进度，保留真实学习记录。") },
+        text = { Text("演示题组、建议、收藏和复习进度将移除。真实收藏与笔记保留。") },
         confirmButton = { TextButton(onClick = { confirmClear = false; writeDemo(true) }) { Text("确认清除") } },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } }
     )
@@ -270,42 +268,68 @@ fun TodayAIBlock(
             (book.isEmpty() || (it.bookId == book && books.any { b -> b.id == book })) && (!recent || it.firstReadAtEpochMillis >= start)
         }.take(per * OrganizeTaskHandler.DEFAULT_MAX_BATCHES).map { it.sentenceKey }.toList()
         val batches = (selected.size + per - 1) / per
-        AlertDialog(
-            onDismissRequest = { askConsent = false },
-            title = { Text("把读过的句子发给模型？") },
-            text = {
-                Column {
-                    LearningMenuPicker(selected = book, options = listOf("") + books.map { it.id }, description = "书籍",
-                        label = { id -> if (id.isEmpty()) "所有书籍（不限书）" else books.find { it.id == id }?.title ?: "书籍已移除" },
-                        onSelect = { book = it })
-                    LearningMenuPicker(selected = recent, options = listOf(false, true), description = "时间",
-                        label = { if (it) "近七天" else "不限时间" }, onSelect = { recent = it })
-                    Text(when {
-                        candidates == null -> "正在核对原句…"
-                        selected.isEmpty() -> "此范围内没有待整理的译句。"
-                        else -> "本次发送 " + selected.size + " 句原文，最多 $batches 批。提取词和语法点，可能产生费用。仅同意本次整理。"
-                    })
+        JerreaderSheetDialog(
+            title = "AI 整理",
+            onDismiss = { askConsent = false },
+            allowMedium = false,
+            actionLabel = null,
+            leadingLabel = "取消"
+        ) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
+                SettingsGroup("") {
+                    OrganizeChoiceRow("书籍") {
+                        LearningMenuPicker(selected = book, options = listOf("") + books.map { it.id }, description = "书籍",
+                            label = { id -> if (id.isEmpty()) "所有书籍（不限书）" else books.find { it.id == id }?.title ?: "书籍已移除" },
+                            onSelect = { book = it })
+                    }
+                    OrganizeChoiceRow("时间") {
+                        LearningMenuPicker(selected = recent, options = listOf(false, true), description = "时间",
+                            label = { if (it) "近七天" else "不限时间" }, onSelect = { recent = it })
+                    }
+                    Text(
+                        when {
+                            candidates == null -> "正在核对原句…"
+                            selected.isEmpty() -> "此范围内没有待整理的译句。"
+                            else -> "本次发送 " + selected.size + " 句原文，最多 $batches 批。提取词和语法点，可能产生费用。仅同意本次整理。"
+                        },
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    JerreaderRowSeparator(start = 20.dp)
+                    SettingsActionRow(
+                        "确认发送",
+                        onClick = click@{
+                            // One sheet, one request: a second tap before the sheet is gone does nothing.
+                            if (!askConsent) return@click
+                            askConsent = false
+                            organizeNote = null
+                            scope.launch {
+                                try {
+                                    graph.learningAutomation.organizeNow(book.ifBlank { null }, batches, cutoff, selected)
+                                    organizing = true
+                                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                catch (_: Exception) { organizeNote = "未能保存整理任务，请重试。" }
+                            }
+                        },
+                        enabled = batches > 0, showDivider = false, modifier = Modifier.testTag("today-consent-agree")
+                    )
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        askConsent = false
-                        organizeNote = null
-                        scope.launch {
-                            try {
-                                graph.learningAutomation.organizeNow(book.ifBlank { null }, batches, cutoff, selected)
-                                organizing = true
-                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                            catch (_: Exception) { organizeNote = "未能保存整理任务，请重试。" }
-                        }
-                    },
-                    enabled = batches > 0, modifier = Modifier.testTag("today-consent-agree")
-                ) { Text("同意并整理") }
-            },
-            dismissButton = { TextButton(onClick = { askConsent = false }) { Text("不了") } }
-        )
+            }
+        }
     }
+}
+
+/** One Form row of the AI 整理 sheet: the name, then the menu at the far end (a long book title is cut there). */
+@Composable
+private fun OrganizeChoiceRow(title: String, picker: @Composable () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = FormRowMinHeight).padding(start = 20.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Box(Modifier.weight(1f).padding(start = 12.dp), contentAlignment = Alignment.CenterEnd) { picker() }
+    }
+    JerreaderRowSeparator(start = 20.dp)
 }
 
 @Composable

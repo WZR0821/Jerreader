@@ -1995,12 +1995,13 @@ class LearningUiParityTest {
     }
 
     @Test fun organizationWithoutAILeavesTheNotebookIntact() {
-        launch().use { scenario ->
+        // The AI 整理 row is there only while there are read sentences to organise.
+        launch(locations = true).use { scenario ->
             lateinit var fixture: LearningUiFixtureActivity
             scenario.onActivity { fixture = it }
             val before = kotlinx.coroutines.runBlocking { fixture.manualLearningTaskIds() }
-            reveal("整理")
-            tap("整理")
+            reveal("AI 整理")
+            tap("AI 整理")
             waitFor("整理需要 AI，先去配置。")
             capture("organize-unconfigured")
             tap("词句本"); waitFor("新词 2")
