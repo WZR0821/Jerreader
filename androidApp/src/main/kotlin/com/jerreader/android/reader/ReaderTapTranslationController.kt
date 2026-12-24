@@ -1346,7 +1346,7 @@ class ReaderTapTranslationController(
         } catch (error: TranslationFailure) {
             return TranslationCardState.Failure(
                 sourceText = sourceText.trim(),
-                message = error.message ?: "无法翻译这段文字。"
+                message = TranslationCardStreaming.cardMessage(error) ?: "翻译失败，请重试。"
             ).also(onStateChanged)
         }
         val preferences = settings.preferences.value

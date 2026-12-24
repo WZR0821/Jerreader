@@ -7,6 +7,7 @@ import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.translation.AIStreamingPolicy
 import com.jerreader.shared.translation.StandaloneLanguageDetector
 import com.jerreader.shared.translation.TranslationFailure
+import com.jerreader.shared.translation.TranslationInputPolicy
 import com.jerreader.shared.translation.TranslationRequest
 import com.jerreader.shared.translation.TranslationResult
 import com.jerreader.shared.translation.TranslationService
@@ -24,8 +25,18 @@ import kotlinx.coroutines.withContext
  * haptic until the final state.
  */
 internal object TranslationCardStreaming {
-    const val QUIET_MESSAGE = "翻译超过 30 秒未返回，请重试或更换翻译服务。"
+    const val QUIET_MESSAGE = "翻译等待时间过长，本次请求已停止。请检查网络后重试。"
     const val TOO_LONG_MESSAGE = "翻译超过 3 分钟仍未完成，请重试或更换翻译服务。"
+
+    /** What a card says for [error]: iOS `ReaderTranslationDisplayError`, where it has the same case. */
+    fun cardMessage(error: TranslationFailure): String? = when (error) {
+        TranslationFailure.EmptyInput -> "请选择需要翻译的文字。"
+        TranslationFailure.TextTooLong -> "所选段落过长，一次最多翻译 ${TranslationInputPolicy.MAXIMUM_TEXT_LENGTH} 个字符。" +
+            "请切换到“点句”，或长按选择较短内容。"
+        TranslationFailure.UnsupportedLanguage -> "当前文本语言暂不支持翻译。Jerreader 优先支持中文、英语和日语。"
+        TranslationFailure.InvalidConfiguration -> "AI 翻译配置无效，请在阅读设置中检查服务商、API Key、模型和 HTTPS 地址。"
+        else -> error.message
+    }
 
     /**
      * Translates [request] and returns its final state. [publish] gets each
@@ -78,7 +89,7 @@ internal object TranslationCardStreaming {
         } catch (error: TranslationFailure) {
             TranslationCardState.Failure(
                 sourceText = request.text,
-                message = error.message ?: "翻译失败。",
+                message = cardMessage(error) ?: "翻译失败，请重试。",
                 canRetry = !ChatGPTPlanMessages.isStop(error)
             )
         } catch (_: Exception) {

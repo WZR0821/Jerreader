@@ -1718,7 +1718,7 @@ class ComicReaderSession(
                 card = card?.copy(
                     translationState = TranslationCardState.Failure(
                         sourceText = target.block.text,
-                        message = "原文已经是目标语言，不需要翻译。",
+                        message = "原文与目标语言相同，请在设置中选择其他目标语言。",
                         canRetry = false
                     )
                 )
