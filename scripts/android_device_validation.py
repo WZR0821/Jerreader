@@ -221,6 +221,10 @@ SCREEN_CLASSES = [
         "importResults", "comicRefusal", "regenerateConfirm", "editBook", "batchEdit", "photoReview",
         "photoReviewStates", "photoFrame", "confirmAndEdit", "targetChoice", "readFailure"
     )),
+    # 设置 → AI 大模型 (parity/U6AIModelsShotsTest.kt).
+    *("parity.U6AIModelsShotsTest#" + name for name in (
+        "home", "switcherAndHelp", "addPreset", "addCustom", "providerDetail", "credentials", "addModel",
+        "modelDetail", "deleteConfirms", "usage", "planPage", "planWelcome", "planDetail", "planConfirms")),
 ]
 # The instrumentation runner of the test package (androidApp/src/androidTest/.../test/JerreaderTestRunner.kt).
 TEST_RUNNER = "com.jerreader.android.test/com.jerreader.android.test.JerreaderTestRunner"
