@@ -288,13 +288,13 @@ final class StoreIris: NSObject {
         return CGPoint(x: center.x + [offset, -offset, 0, 0][i], y: center.y + [0, 0, offset, -offset][i])
     }
 
-    func fade(milliseconds: Int) {
+    func fade() {
         snapshot.layer.mask = nil
         finish = Task { @MainActor in
             await Task.yield()
             guard !Task.isCancelled else { return }
-            UIView.animate(withDuration: Double(milliseconds) / 1000) { self.snapshot.alpha = 0 }
-            try? await Task.sleep(for: .milliseconds(milliseconds + 10))
+            UIView.animate(withDuration: 0.18) { self.snapshot.alpha = 0 }
+            try? await Task.sleep(for: .milliseconds(190))
             if !Task.isCancelled { stop() }
         }
     }
@@ -351,7 +351,7 @@ final class StoreThemeChange {
     private var accents: CALayer?
 
     func select(_ choice: JerreaderThemeColorChoice, from anchor: UIView?, dark: Bool, textured: Bool,
-                reduced: Bool, nativeChange: Bool, apply: @escaping () -> Void) {
+                reduced: Bool, apply: @escaping () -> Void) {
         change?.cancel()
         accents?.removeFromSuperlayer()
         accents = nil
@@ -367,11 +367,12 @@ final class StoreThemeChange {
             // Capture before removing the previous mask, including an interrupted reveal.
             iris.capture(window, point: center)
             apply()
-            if reduced || nativeChange { iris.fade(milliseconds: nativeChange ? 200 : 180); return }
+            if reduced { iris.fade(); return }
             iris.start(duration: 0.88)
             do {
                 try await Task.sleep(for: .milliseconds(880))
-                guard textured else { return }
+                // 原生 has no scene, so nothing drifts across it after the reveal.
+                guard textured && palette.theme != .native else { return }
                 accent(in: window, theme: palette.theme, point: center)
                 try await Task.sleep(for: .milliseconds(palette.theme == .wisteria ? 4300 : 2000))
                 accents?.removeFromSuperlayer()
@@ -459,9 +460,8 @@ struct StoreThemeButton<Label: View>: View {
         Button {
             guard !isSelected else { return }
             guard let change else { apply(); return }
-            // Into or out of 原生 is a plain fade (reduced already covers leaving it).
             change.select(choice, from: anchor, dark: appearance.dark, textured: appearance.artworkAllowed,
-                          reduced: reduced, nativeChange: appearance.plain || choice.storefront == .native, apply: apply)
+                          reduced: reduced, apply: apply)
         } label: {
             label().background(StoreTapSource(anchor: anchor).allowsHitTesting(false))
         }

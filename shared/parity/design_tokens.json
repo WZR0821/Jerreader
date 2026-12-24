@@ -3661,20 +3661,20 @@
         "searchField": 10,
         "searchRow": 10,
         "translateOuter": 16,
-        "translateInner": 16,
+        "translateInner": 5,
         "translateBar": 10,
         "swapButton": "capsule",
         "shuffleButton": "capsule",
         "reviewCard": 16,
         "gradeButton": "capsule",
         "settingsTile": 16,
-        "todayTabs": 10,
+        "todayTabs": 8,
         "readerCard": 16
       },
       "material": {
         "sign": "plain",
-        "detail": "系统配色，不加场景和特效",
-        "shelfHeight": 0,
+        "detail": "素色背景，书架和动效照旧",
+        "shelfHeight": 10,
         "railHeight": 0,
         "texture": "",
         "light": {
@@ -3682,20 +3682,16 @@
             "#FFFFFF",
             "#FFFFFF"
           ],
-          "edge": "#00000000",
+          "edge": "#14000000",
           "label": [
             "#E9E9EE",
             "#E9E9EE"
           ],
           "rail": [
             "#00000000",
-            "#00000000",
-            "#00000000",
             "#00000000"
           ],
           "letters": [
-            "#1C1C1E",
-            "#1C1C1E",
             "#1C1C1E",
             "#1C1C1E"
           ],
@@ -3704,19 +3700,14 @@
             "#00000000"
           ],
           "shelf": [
-            "#00000000",
-            "#00000000",
-            "#00000000",
-            "#00000000",
-            "#00000000"
+            "#DDDDE2",
+            "#CDCDD3"
           ],
-          "frame": "#00000000",
-          "lens": "#E9E9EE",
+          "frame": "#D8D8DE",
+          "lens": "#29787880",
           "buttonEdge": "#00000000",
-          "shadow": "#00000000",
+          "shadow": "#1A000000",
           "mat": [
-            "#FFFFFF",
-            "#FFFFFF",
             "#FFFFFF",
             "#FFFFFF"
           ]
@@ -3726,20 +3717,16 @@
             "#1C1C1E",
             "#1C1C1E"
           ],
-          "edge": "#00000000",
+          "edge": "#24FFFFFF",
           "label": [
             "#2C2C2E",
             "#2C2C2E"
           ],
           "rail": [
             "#00000000",
-            "#00000000",
-            "#00000000",
             "#00000000"
           ],
           "letters": [
-            "#F5F5F7",
-            "#F5F5F7",
             "#F5F5F7",
             "#F5F5F7"
           ],
@@ -3748,19 +3735,14 @@
             "#00000000"
           ],
           "shelf": [
-            "#00000000",
-            "#00000000",
-            "#00000000",
-            "#00000000",
-            "#00000000"
+            "#48484A",
+            "#3A3A3C"
           ],
-          "frame": "#00000000",
-          "lens": "#2C2C2E",
+          "frame": "#48484A",
+          "lens": "#52787880",
           "buttonEdge": "#00000000",
-          "shadow": "#00000000",
+          "shadow": "#80000000",
           "mat": [
-            "#1C1C1E",
-            "#1C1C1E",
             "#1C1C1E",
             "#1C1C1E"
           ]

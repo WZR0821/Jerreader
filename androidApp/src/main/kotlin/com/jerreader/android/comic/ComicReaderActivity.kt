@@ -236,10 +236,8 @@ class ComicReaderActivity : ComponentActivity() {
         if (entry == null) {
             super.finish()
             if (android.os.Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                val plain = (application as com.jerreader.android.JerreaderApplication).graph.appSettings
-                    .preferences.value.theme == com.jerreader.shared.ui.JerreaderAccent.NATIVE
                 @Suppress("DEPRECATION")
-                overridePendingTransition(0, if (plain) android.R.anim.fade_out else com.jerreader.android.R.anim.reader_return)
+                overridePendingTransition(0, com.jerreader.android.R.anim.reader_return)
             }
         } else entry.close(entryPage == null || entryPage == session?.currentPage) { super.finish() }
     }

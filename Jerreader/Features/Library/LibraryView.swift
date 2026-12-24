@@ -6,9 +6,7 @@ import UIKit
 import ImageIO
 
 struct LibraryView: View {
-    @Environment(\.storeReducedMotion) private var reduceMotion
-    @Environment(\.storePlain) private var plain
-    @State private var shelfAnchor = UIView()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.modelContext) private var modelContext
@@ -483,7 +481,6 @@ struct LibraryView: View {
                 }
             }
         }
-        .background(ReaderWindowAnchor(view: shelfAnchor).allowsHitTesting(false).accessibilityHidden(true))
         .fullScreenCover(item: $readerSession, onDismiss: {
             // A translation can be newer than the last locator saved by Readium.
             deskRevision &+= 1
@@ -1372,23 +1369,7 @@ struct LibraryView: View {
         // already closed it, leaving its initial `.loading` state unable to
         // start another attempt.
         pickedBook = book.id
-        let target = LibraryReaderSession(book: book, coverSource: plain ? nil : coverSource)
-        guard plain, let window = shelfAnchor.window,
-              let shelf = window.snapshotView(afterScreenUpdates: false) else {
-            readerSession = target
-            return
-        }
-        // Mirror closeReader in the tapped window. Keep the reader's own page-turn setting.
-        shelf.frame = window.bounds
-        shelf.isUserInteractionEnabled = false
-        shelf.accessibilityElementsHidden = true
-        window.addSubview(shelf)
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { readerSession = target }
-        UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-            shelf.alpha = 0
-        } completion: { _ in shelf.removeFromSuperview() }
+        readerSession = LibraryReaderSession(book: book, coverSource: coverSource)
     }
 
     @ViewBuilder

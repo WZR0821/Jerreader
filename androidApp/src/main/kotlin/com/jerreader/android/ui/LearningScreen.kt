@@ -1,6 +1,5 @@
 package com.jerreader.android.ui
 
-import com.jerreader.shared.ui.plain
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -849,15 +848,12 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
         }
 
         InputFooter(Modifier.fillMaxWidth().drawWithContent {
-            // 原生: the tool row sits on the page between two cards.
-            if (!palette.store.plain) {
-                val half = size.height / 2
-                drawRect(palette.store.homePaper, size = androidx.compose.ui.geometry.Size(size.width, half + 1))
-                drawRect(palette.store.homePaper.copy(alpha = .74f), topLeft = androidx.compose.ui.geometry.Offset(0f, half),
-                    size = androidx.compose.ui.geometry.Size(size.width, half))
-            }
+            val half = size.height / 2
+            drawRect(palette.store.homePaper, size = androidx.compose.ui.geometry.Size(size.width, half + 1))
+            drawRect(palette.store.homePaper.copy(alpha = .74f), topLeft = androidx.compose.ui.geometry.Offset(0f, half),
+                size = androidx.compose.ui.geometry.Size(size.width, half))
             drawContent()
-        }.padding(horizontal = 8.dp, vertical = if (palette.store.plain) 8.dp else 0.dp)
+        }.padding(horizontal = 8.dp)
             .glassSurface(RoundedCornerShape(palette.store.radii.translateBar.dp), GlassRole.Track, palette.store.homePaper)
             .padding(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

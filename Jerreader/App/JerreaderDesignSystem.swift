@@ -135,7 +135,7 @@ extension JerreaderMotion {
 /// The app's icons are drawn images rather than SF Symbols, so this scales
 /// the view instead of using a symbol effect.
 private struct JerreaderBounceModifier<Trigger: Equatable & Sendable>: ViewModifier {
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let trigger: Trigger
 
     func body(content: Content) -> some View {
@@ -254,7 +254,7 @@ struct JerreaderStatValue: View {
 
 /// A capsule progress bar that grows from zero to its value.
 struct JerreaderProgressBar: View {
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown: Double = 0
 
     let progress: Double
@@ -288,7 +288,7 @@ struct JerreaderProgressBar: View {
 
 /// A ring that grows from zero to its value.
 struct JerreaderProgressRing: View {
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown: Double = 0
 
     let progress: Double
@@ -340,7 +340,7 @@ struct JerreaderPillPicker<Value: Hashable>: View {
         case stacked
     }
 
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var dragX: CGFloat? = nil
     var appearance = StoreAppearance()
 
@@ -361,7 +361,7 @@ struct JerreaderPillPicker<Value: Hashable>: View {
                     let width = geo.size.width / CGFloat(max(1, options.count))
                     let index = options.firstIndex { $0.value == selection } ?? 0
                     let x = min(max(0, (dragX ?? 0) - width / 2), max(0, geo.size.width - width))
-                    StoreLens(segment: true)
+                    StoreLens()
                         .frame(width: width)
                         .scaleEffect(x: dragX == nil || reduceMotion ? 1 : 1.04,
                                      y: dragX == nil || reduceMotion ? 1 : 0.98)
@@ -385,7 +385,6 @@ struct JerreaderPillPicker<Value: Hashable>: View {
             .background {
                 let shape = RoundedRectangle(cornerRadius: appearance.palette.radii.segmentBar)
                 if surface.solid { shape.fill(JerreaderTheme.mutedSurface) }
-                else if appearance.plain { shape.fill(appearance.palette.label[0].storeColor) }
                 else if #available(iOS 26, *), JerreaderGlass.isActive { Color.clear.glassEffect(.regular, in: shape) }
                 else { shape.fill(.regularMaterial) }
             }

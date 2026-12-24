@@ -7,7 +7,7 @@ extension EnvironmentValues {
     @Entry var shelfZoomSource: Bool? = nil
 }
 
-struct ReaderWindowAnchor: UIViewRepresentable {
+private struct ReaderWindowAnchor: UIViewRepresentable {
     let view: UIView
     func makeUIView(context: Context) -> UIView { view }
     func updateUIView(_ uiView: UIView, context: Context) {}
@@ -15,7 +15,6 @@ struct ReaderWindowAnchor: UIViewRepresentable {
 
 struct EPUBReaderScreen: View {
     @Environment(\.shelfZoomSource) private var zoomSource
-    @Environment(\.storePlain) private var plain
     @State private var closeAnchor = UIView()
     @State private var showOpeningStatus = false
     @State private var closing = false
@@ -213,7 +212,7 @@ struct EPUBReaderScreen: View {
             if !Task.isCancelled { showOpeningStatus = true }
         }
         .animation(
-            plain ? JerreaderMotion.reduced : (reduceMotion ? nil : JerreaderMotion.stateChange),
+            reduceMotion ? nil : JerreaderMotion.stateChange,
             value: model.presentedTranslationRequest?.id
         )
         .animation(
@@ -581,7 +580,7 @@ struct EPUBReaderScreen: View {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) { dismiss() }
-        let reduced = reduceMotion || plain
+        let reduced = reduceMotion
         UIView.animate(withDuration: reduced ? 0.18 : (zoomSource ? 0.36 : 0.24), delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
             page.alpha = 0
             if !reduced { page.transform = CGAffineTransform(scaleX: 0.94, y: 0.94) }
@@ -1332,7 +1331,7 @@ struct EPUBReaderScreen: View {
 }
 
 private struct ReaderTranslationLayer: View {
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let model: EPUBReaderViewModel
     /// The bars' measured heights, which the card keeps clear of while they show.
@@ -1831,7 +1830,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     private var japaneseFuriganaEnabled = false
     /// 窗口不透明度 (2.10.0): nil until the slider is moved.
     @Environment(\.readerPaper) private var preference
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var surface = JerreaderSurfacePolicy()
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize

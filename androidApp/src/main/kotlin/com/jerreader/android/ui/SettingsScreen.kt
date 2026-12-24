@@ -1,6 +1,5 @@
 package com.jerreader.android.ui
 
-import com.jerreader.shared.ui.plain
 import com.jerreader.shared.translation.ReaderEdgeMode
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
@@ -1005,44 +1004,24 @@ private fun SettingsHome(
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
             horizontalPadding = margin
         ) {
-            if (jerreaderPalette.store.plain) {
-                // 原生: a grouped list of the seven entries with their current values; no shop window.
-                PlainHomeGroup(Modifier.padding(top = 8.dp), listOf(
-                    StoreRoute("界面主题", appPreferences.theme.title, JerreaderIcon.PALETTE_FILLED, "themeSettingsLink", SettingsRoute.THEME),
-                    StoreRoute("默认阅读排版", readerSummary, JerreaderIcon.TEXT_FORMAT, "readerDefaultsLink", SettingsRoute.READER_DEFAULTS)
-                ), onRouteChanged)
-                HomeGroupTitle("翻译")
-                PlainHomeGroup(Modifier, listOf(
-                    StoreRoute("翻译与 AI", providerModeTitle(preferences.providerMode), JerreaderIcon.TRANSLATION_BUBBLE_FILLED,
-                        "translationSettingsLink", SettingsRoute.TRANSLATION),
-                    StoreRoute("AI 大模型", aiSummary, JerreaderIcon.SPARKLES, "aiModelsSettingsLink", SettingsRoute.AI_MODELS, aiNeedsKey)
-                ), onRouteChanged)
-                HomeGroupTitle("数据与帮助")
-                PlainHomeGroup(Modifier, listOf(
-                    StoreRoute("备份与恢复", null, JerreaderIcon.EXTERNAL_DRIVE_FILLED, "backupSettingsLink", SettingsRoute.BACKUP),
-                    StoreRoute("数据与隐私", null, JerreaderIcon.HAND_FILLED, "privacySettingsLink", SettingsRoute.PRIVACY),
-                    StoreRoute("操作指南", null, JerreaderIcon.QUESTION, "guideSettingsLink", SettingsRoute.GUIDE)
-                ), onRouteChanged)
-            } else {
-                HomeBrand(appPreferences.theme.canonical, appearance, Modifier.stretch(16.dp).padding(top = 8.dp))
-                HomePlates(large, Modifier.stretch(10.dp).padding(top = 8.dp), listOf(
-                    StoreRoute("界面主题", appPreferences.theme.title, JerreaderIcon.PALETTE_FILLED, "themeSettingsLink", SettingsRoute.THEME),
-                    StoreRoute("默认阅读排版", readerSummary, JerreaderIcon.TEXT_FORMAT, "readerDefaultsLink", SettingsRoute.READER_DEFAULTS)
-                ), onRouteChanged)
-                HomeGroupTitle("翻译", Modifier.stretch(6.dp))
-                HomePlates(large, Modifier.stretch(18.dp), listOf(
-                    StoreRoute("翻译与 AI", providerModeTitle(preferences.providerMode), JerreaderIcon.TRANSLATION_BUBBLE_FILLED,
-                        "translationSettingsLink", SettingsRoute.TRANSLATION),
-                    StoreRoute("AI 大模型", aiSummary, JerreaderIcon.SPARKLES, "aiModelsSettingsLink", SettingsRoute.AI_MODELS, aiNeedsKey)
-                ), onRouteChanged, prominent = true)
-                HomeGroupTitle("数据与帮助", Modifier.stretch(6.dp))
-                HomePlates(large, Modifier.stretch(12.dp), listOf(
-                    StoreRoute("备份与恢复", null, JerreaderIcon.EXTERNAL_DRIVE_FILLED, "backupSettingsLink", SettingsRoute.BACKUP),
-                    StoreRoute("数据与隐私", null, JerreaderIcon.HAND_FILLED, "privacySettingsLink", SettingsRoute.PRIVACY),
-                    StoreRoute("操作指南", null, JerreaderIcon.QUESTION, "guideSettingsLink", SettingsRoute.GUIDE)
-                ), onRouteChanged)
-                StoreShelf()
-            }
+            HomeBrand(appPreferences.theme.canonical, appearance, Modifier.stretch(16.dp).padding(top = 8.dp))
+            HomePlates(large, Modifier.stretch(10.dp).padding(top = 8.dp), listOf(
+                StoreRoute("界面主题", appPreferences.theme.title, JerreaderIcon.PALETTE_FILLED, "themeSettingsLink", SettingsRoute.THEME),
+                StoreRoute("默认阅读排版", readerSummary, JerreaderIcon.TEXT_FORMAT, "readerDefaultsLink", SettingsRoute.READER_DEFAULTS)
+            ), onRouteChanged)
+            HomeGroupTitle("翻译", Modifier.stretch(6.dp))
+            HomePlates(large, Modifier.stretch(18.dp), listOf(
+                StoreRoute("翻译与 AI", providerModeTitle(preferences.providerMode), JerreaderIcon.TRANSLATION_BUBBLE_FILLED,
+                    "translationSettingsLink", SettingsRoute.TRANSLATION),
+                StoreRoute("AI 大模型", aiSummary, JerreaderIcon.SPARKLES, "aiModelsSettingsLink", SettingsRoute.AI_MODELS, aiNeedsKey)
+            ), onRouteChanged, prominent = true)
+            HomeGroupTitle("数据与帮助", Modifier.stretch(6.dp))
+            HomePlates(large, Modifier.stretch(12.dp), listOf(
+                StoreRoute("备份与恢复", null, JerreaderIcon.EXTERNAL_DRIVE_FILLED, "backupSettingsLink", SettingsRoute.BACKUP),
+                StoreRoute("数据与隐私", null, JerreaderIcon.HAND_FILLED, "privacySettingsLink", SettingsRoute.PRIVACY),
+                StoreRoute("操作指南", null, JerreaderIcon.QUESTION, "guideSettingsLink", SettingsRoute.GUIDE)
+            ), onRouteChanged)
+            StoreShelf()
             HomeCredit(versionName)
         }
     }
@@ -1206,25 +1185,6 @@ private fun HomeGroupTitle(title: String, modifier: Modifier = Modifier) {
 
 private data class StoreRoute(val title: String, val value: String?, val icon: JerreaderIcon, val tag: String,
                               val route: SettingsRoute, val warn: Boolean = false)
-
-@Composable
-private fun PlainHomeGroup(modifier: Modifier, routes: List<StoreRoute>, onOpen: (SettingsRoute) -> Unit) {
-    val p = jerreaderPalette.store
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(p.radii.panel.dp)).background(p.homePaper)) {
-        routes.forEachIndexed { index, entry ->
-            if (index > 0) Box(Modifier.padding(start = 52.dp).fillMaxWidth().height(.5.dp).background(p.separator))
-            Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(entry.route) }.testTag(entry.tag)
-                .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                JerreaderGlyph(entry.icon, p.text, Modifier.size(22.dp))
-                Text(entry.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = p.text)
-                if (entry.value != null) Text(entry.value, style = MaterialTheme.typography.bodyMedium,
-                    color = if (entry.warn) p.gold else p.secondaryText)
-                JerreaderGlyph(JerreaderIcon.CHEVRON_FORWARD, p.secondaryText, Modifier.size(13.dp))
-            }
-        }
-    }
-}
 
 @Composable
 private fun HomePlates(large: Boolean, modifier: Modifier, routes: List<StoreRoute>,

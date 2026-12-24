@@ -851,10 +851,13 @@ final class JerreaderParityShotsUITests: XCTestCase {
         }
         let prefix = "u4-native-" + (dark ? "dark-" : "light-")
         shelfLaunch("native")
+        // 原生 keeps the shared home: spines on both shelves and the book on the desk.
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@", "银河铁道之夜，还没读")).firstMatch
+            .waitForExistence(timeout: 8))
+        XCTAssertTrue(element("home-primary").exists)
         attach(prefix + "home")
         storeLaunch("native", "today", touchOnly: true)
         XCTAssertTrue(element("today-ring").waitForExistence(timeout: 8))
-        XCTAssertFalse(element("home-bead").exists)
         attach(prefix + "today")
         element("today-start-review").tap()
         XCTAssertTrue(element("review-reveal").waitForExistence(timeout: 8))

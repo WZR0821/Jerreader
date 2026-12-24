@@ -132,7 +132,7 @@ fun StoreThumbnail(choice: JerreaderAccent, modifier: androidx.compose.ui.Modifi
     val dark = jerreaderPalette.isDark
     val p = StoreTokens.palette(choice.storefront, dark)
     if (p.plain) {
-        // Match iOS: leave the top corner clear for the selection checkmark.
+        // Match iOS: the title and both shelves, the top corner clear for the selection checkmark.
         androidx.compose.foundation.Canvas(modifier.background(p.canvas)) {
             val w = size.width / 78f
             val h = size.height / 125f
@@ -141,19 +141,16 @@ fun StoreThumbnail(choice: JerreaderAccent, modifier: androidx.compose.ui.Modifi
                 drawRoundRect(color, Offset(x * w, y * h), Size(width * w, height * h),
                     CornerRadius(radius * minOf(w, h)))
             }
-            tile(6, 25, 66, 31, p.homePaper, 4f)
-            tile(10, 29, 16, 23, p.accent)
-            tile(30, 31, 31, 3, p.text)
-            tile(30, 38, 22, 2, p.secondaryText)
-            tile(30, 47, 35, 2, p.separator)
-            tile(30, 47, 15, 2, p.accent)
-            val inks = listOf(p.gold, p.success, p.accent, p.danger)
+            tile(8, 13, 24, 6, p.text, 2f)
+            val inks = listOf(p.accent, p.gold, p.success, p.danger)
+            val heights = listOf(33, 28, 36, 30)
             repeat(2) { row ->
-                val top = 61 + row * 31
-                tile(6, top, 15, 2, p.text)
+                val board = 68 + row * 46
                 repeat(4) { index ->
-                    tile(6 + index * 17, top + 5, 14, 21, inks[(index + row * 2) % 4])
+                    val tall = heights[(index + row) % 4]
+                    tile(10 + index * 13, board - tall, 11, tall, inks[(index + row * 2) % 4])
                 }
+                tile(0, board, 78, 3, p.shelf.first(), 0f)
             }
         }
         return

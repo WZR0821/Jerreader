@@ -18,7 +18,7 @@ struct StoreAppearance: DynamicProperty {
     var dark: Bool { scheme == .dark }
     var palette: StorePalette { StoreTheme.resolve(choice).palette(dark: dark) }
     var solid: Bool { policy.solid }
-    /// 原生: flat surfaces, no scene, shelf, signboard or shadow.
+    /// 原生: a flat background and a system title. Shelves, cards and motion are the shared ones.
     var plain: Bool { palette.sign == .plain }
     var scenes: Bool { textured && !solid && !plain }
     /// The reader's backdrop choice, whichever theme is showing now.
@@ -108,8 +108,8 @@ struct StoreThumbnail: View {
         ZStack {
             if choice.storefront == .native {
                 p.canvas.storeColor
-                // A miniature of the continue card and both cover rows. Leave the
-                // top corner clear for the overlaid selection checkmark.
+                // The title and both shelves. Leave the top corner clear for the
+                // overlaid selection checkmark.
                 Canvas { context, size in
                     let w = size.width / 78, h = size.height / 125
                     func tile(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat,
@@ -118,19 +118,16 @@ struct StoreThumbnail: View {
                         context.fill(Path(roundedRect: area, cornerRadius: radius * min(w, h)),
                                      with: .color(color.storeColor))
                     }
-                    tile(6, 25, 66, 31, p.homePaper, 4)
-                    tile(10, 29, 16, 23, p.accent)
-                    tile(30, 31, 31, 3, p.text)
-                    tile(30, 38, 22, 2, p.secondaryText)
-                    tile(30, 47, 35, 2, p.separator)
-                    tile(30, 47, 15, 2, p.accent)
-                    let inks = [p.gold, p.success, p.accent, p.danger]
+                    tile(8, 13, 24, 6, p.text, 2)
+                    let inks = [p.accent, p.gold, p.success, p.danger]
+                    let heights: [CGFloat] = [33, 28, 36, 30]
                     for row in 0..<2 {
-                        let top = CGFloat(61 + row * 31)
-                        tile(6, top, 15, 2, p.text)
+                        let board = CGFloat(68 + row * 46)
                         for index in 0..<4 {
-                            tile(CGFloat(6 + index * 17), top + 5, 14, 21, inks[(index + row * 2) % 4])
+                            let tall = heights[(index + row) % 4]
+                            tile(CGFloat(10 + index * 13), board - tall, 11, tall, inks[(index + row * 2) % 4])
                         }
+                        tile(0, board, 78, 3, p.shelf[0], 0)
                     }
                 }
             } else {
@@ -250,9 +247,6 @@ struct StorePanel: View {
             if appearance.solid {
                 shape.fill(kind == .label ? p.label[0].storeColor : p.homePaper.storeColor)
                 shape.strokeBorder(p.separator.storeColor, lineWidth: 2)
-            } else if appearance.plain {
-                let filled = kind == .label || kind == .tile || kind == .secondary
-                shape.fill((filled ? p.label[0] : p.homePaper).storeColor)
             } else {
                 // A fixed gradient under the bottom edge, never a live shadow.
                 if kind != .tile && kind != .secondary {
@@ -285,15 +279,6 @@ struct StoreGroupLabel: View {
     var appearance = StoreAppearance()
 
     var body: some View {
-        if appearance.plain {
-            // 原生: a system-style section caption, not a plate.
-            Text(text).font(.system(size: 13)).foregroundStyle(appearance.palette.secondaryText.storeColor)
-        } else {
-            plate
-        }
-    }
-
-    private var plate: some View {
         Text(text).font(.system(size: 13, weight: .semibold))
             .foregroundStyle(appearance.palette.shelfLabelText.storeColor)
             .padding(.horizontal, 9)
@@ -327,12 +312,7 @@ struct StoreButtonFill: View {
 
 struct StoreShelf: View {
     var appearance = StoreAppearance()
-    // 原生 has no shelves and leaves no gap for one.
     var body: some View {
-        if !appearance.plain { board }
-    }
-
-    private var board: some View {
         let p = appearance.palette
         return ZStack(alignment: .top) {
             if appearance.solid {
@@ -340,7 +320,7 @@ struct StoreShelf: View {
             } else {
                 LinearGradient(colors: p.shelf.map(\.storeColor), startPoint: .top, endPoint: .bottom)
                 if p.sign == .inlay || p.sign == .curtain { StoreTexture(name: "wood") }
-                if p.sign != .cutout {
+                if p.sign != .cutout && p.sign != .plain {
                     HStack {
                         ForEach(0..<2, id: \.self) { index in
                             if index == 1 { Spacer() }
@@ -369,16 +349,12 @@ struct StoreDesk: View {
 /// the buttons so the native selected state, hit targets and labels survive.
 struct StoreLens: View {
     var appearance = StoreAppearance()
-    /// The thumb of a segmented track, as opposed to the dock's selection.
-    var segment = false
     var body: some View {
         let p = appearance.palette
         let shape = RoundedRectangle(cornerRadius: p.radii.segmentLens, style: .continuous)
         Group {
             if appearance.solid {
                 shape.fill(p.homePaper.storeColor).overlay { shape.strokeBorder(p.accent.storeColor, lineWidth: 2) }
-            } else if appearance.plain {
-                shape.fill(segment ? (appearance.dark ? UInt32(0xFF636366) : p.homePaper).storeColor : p.lens.storeColor)
             } else if #available(iOS 26, *), JerreaderGlass.isActive {
                 Color.clear.glassEffect(.regular.tint(p.lens.storeColor).interactive(), in: shape)
             } else {
@@ -408,10 +384,7 @@ struct StoreDock<Content: View>: View {
                 }
             }
             .jerreaderGlass(in: shape, interactive: true) { view in
-                if appearance.solid || appearance.plain {
-                    view.background(appearance.palette.homePaper.storeColor, in: shape)
-                        .overlay { shape.strokeBorder(appearance.palette.separator.storeColor, lineWidth: 0.5) }
-                }
+                if appearance.solid { view.background(appearance.palette.homePaper.storeColor, in: shape) }
                 else {
                     view.background(appearance.palette.homePaper.storeColor.opacity(0.97), in: shape)
                         .background(.regularMaterial, in: shape)

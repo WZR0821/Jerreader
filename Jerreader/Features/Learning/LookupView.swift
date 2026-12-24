@@ -92,7 +92,7 @@ struct CardCountedLookup: Equatable, Sendable {
 
 @MainActor
 struct LookupView: View {
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modelContext) private var modelContext
     @Query private var lookupRecords: [WordLookupRecord]
 

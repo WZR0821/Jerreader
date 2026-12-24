@@ -11,7 +11,7 @@ struct LearningAlert: Identifiable {
 /// The search field of 生词本 and 历史: a magnifying glass, the field and a
 /// clear button that scales in once there is text, on mutedSurface, radius 14.
 struct LearningSearchField: View {
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var text: String
     let prompt: String
 
@@ -64,7 +64,7 @@ struct LearningSearchField: View {
 
 /// The number of records beside a search field; it rolls when it changes.
 struct LearningCountBadge: View {
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let count: Int
     let noun: String
 
@@ -107,7 +107,7 @@ struct LearningToolbarIcon: View {
 /// secondary, the meaning in 17, then language and part-of-speech chips. In
 /// 历史 an 8pt dot before the word tells the kind of record.
 struct WordRecordRow: View {
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var record: WordLookupRecord
     var dotTint: Color?
 
@@ -178,7 +178,7 @@ struct WordRecordRow: View {
 }
 
 struct WordRecordCard: View {
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var record: WordLookupRecord
     let onSpeak: () -> Void
     let onCopy: () -> Void

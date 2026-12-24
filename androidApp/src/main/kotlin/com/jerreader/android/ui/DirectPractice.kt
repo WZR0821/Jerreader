@@ -1,6 +1,5 @@
 package com.jerreader.android.ui
 
-import com.jerreader.shared.ui.plain
 import com.jerreader.shared.ai.QuizTextGate
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -425,17 +424,6 @@ private fun PracticeManuscript(source: String, prompt: String, modifier: Modifie
     LaunchedEffect(sample, reduced) {
         visible = if (reduced) letters.size else 0
         if (!reduced) for (index in letters.indices) { visible = index + 1; kotlinx.coroutines.delay(46) }
-    }
-    if (p.plain) {
-        // 原生: an ordinary card; the blanks are underlines, no manuscript grid.
-        Column(modifier.background(p.homePaper, RoundedCornerShape(p.radii.heroPanel.dp)).heightIn(min = 143.dp)
-            .padding(16.dp).clearAndSetSemantics { contentDescription = prompt + " " + sample },
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(prompt, color = p.secondaryText, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(sample, color = p.text, fontSize = 20.sp, lineHeight = 32.sp, fontFamily = FontFamily.Serif,
-                maxLines = 4, overflow = TextOverflow.Ellipsis)
-        }
-        return
     }
     val rule = when (p.theme) {
         com.jerreader.shared.ui.StoreTheme.GLASS -> p.danger

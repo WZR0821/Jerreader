@@ -20,7 +20,7 @@ enum LearningStagger {
 }
 
 private struct LearningStaggerModifier: ViewModifier {
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
 
     let order: Int?
@@ -177,7 +177,7 @@ struct LearningDailyReviewProgress: Equatable, Sendable {
 
 /// The white ring on the 今日练习 hero card, with 已复习 / 目标 inside.
 struct LearningReviewRing: View {
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title2) private var diameter: CGFloat = 76
 
     let progress: LearningDailyReviewProgress

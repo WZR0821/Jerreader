@@ -11,7 +11,7 @@ struct LearningTodayView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.learningOpenLibrary) private var openLibrary
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var overview = LearningOverview()
     @State private var loaded = false
@@ -269,74 +269,20 @@ struct LearningTodayView: View {
 
     // MARK: 复习
 
-    @ViewBuilder
     private var reviewCard: some View {
-        if look.plain { plainReviewCard } else { boxedReviewCard }
-    }
-
-    var look = StoreAppearance()
-
-    private var reviewTitle: some View {
-        HStack {
-            Text("今天复习").font(look.plain ? .title3.weight(.bold) : .headline)
-            Spacer(minLength: 4)
-            Text("已复习 \(overview.summary.reviewed) 张").font(.subheadline.monospacedDigit())
-                .foregroundStyle(look.plain ? JerreaderTheme.secondaryText : JerreaderTheme.text)
-        }
-    }
-
-    private var reviewActions: some View {
-        let summary = overview.summary
-        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
-        return layout {
-            if summary.hasWork {
-                NavigationLink {
-                    ReviewSessionView(mode: .mixed, bookID: nil, bookTitle: nil, showsIntro: false)
-                } label: { Text(summary.buttonTitle).frame(maxWidth: .infinity) }
-                .buttonStyle(LearningActionStyle(kind: .filled))
-                .accessibilityIdentifier("today-start-review")
-            }
-            NavigationLink("自己选") { ReviewPickerView() }
-                .buttonStyle(LearningActionStyle(kind: .tinted))
-                .accessibilityIdentifier("today-manual-review")
-        }
-    }
-
-    /// 原生: one card, no card box or dividers.
-    private var plainReviewCard: some View {
-        let summary = overview.summary
-        return VStack(alignment: .leading, spacing: 10) {
-            reviewTitle
-            if !summary.hasWork && summary.reviewed > 0 {
-                Text("今天的做完了").font(.title3.weight(.semibold)).accessibilityIdentifier("today-finished")
-            }
-            HStack(spacing: 16) {
-                Text("到期 \(summary.due)")
-                Text("新 \(summary.new)")
-            }
-            .font(.subheadline.monospacedDigit())
-            .accessibilityElement(children: .ignore).accessibilityLabel(summary.detail)
-            .accessibilityIdentifier("today-due-new")
-            JerreaderProgressBar(progress: summary.fraction, tint: look.palette.accent.storeColor,
-                                 track: look.palette.label[0].storeColor)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("今天已复习 \(summary.reviewed) 张，共 \(summary.total) 张")
-                .accessibilityIdentifier("today-ring")
-            reviewActions.padding(.top, 4)
-        }
-        .padding(18)
-        .background(StorePanel(kind: .hero))
-    }
-
-    private var boxedReviewCard: some View {
         let summary = overview.summary
         let done = !summary.hasWork && summary.reviewed > 0
+        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
         let cap: CGFloat = typeSize >= .xxLarge ? 64 : 34
         let span: CGFloat = done ? 174 : typeSize >= .xxLarge ? 166 : 138
         return VStack(spacing: 0) {
             Color.clear.frame(height: cap + span)
             VStack(alignment: .leading, spacing: 10) {
-                reviewTitle
+                HStack {
+                    Text("今天复习").font(.headline)
+                    Spacer(minLength: 4)
+                    Text("已复习 \(summary.reviewed) 张").font(.subheadline.monospacedDigit())
+                }
                 Canvas { context, size in
                     let n = min(max(1, summary.total), max(1, Int(size.width / 2)))
                     let step = size.width / CGFloat(n)
@@ -349,7 +295,18 @@ struct LearningTodayView: View {
                 .frame(height: 7).accessibilityElement(children: .ignore)
                 .accessibilityLabel("今天已复习 \(summary.reviewed) 张，共 \(summary.total) 张")
                 .accessibilityIdentifier("today-ring")
-                reviewActions
+                layout {
+                    if summary.hasWork {
+                        NavigationLink {
+                            ReviewSessionView(mode: .mixed, bookID: nil, bookTitle: nil, showsIntro: false)
+                        } label: { Text(summary.buttonTitle).frame(maxWidth: .infinity) }
+                        .buttonStyle(LearningActionStyle(kind: .filled))
+                        .accessibilityIdentifier("today-start-review")
+                    }
+                    NavigationLink("自己选") { ReviewPickerView() }
+                        .buttonStyle(LearningActionStyle(kind: .tinted))
+                        .accessibilityIdentifier("today-manual-review")
+                }
             }
             .padding(.horizontal, 17).padding(.vertical, 12)
             .frame(minHeight: done ? 66 : 118)
@@ -363,8 +320,8 @@ struct LearningTodayView: View {
 
     private func smallHeading(_ title: String) -> some View {
         Text(title)
-            .font(look.plain ? .footnote : .subheadline.weight(.semibold))
-            .foregroundStyle(look.plain ? JerreaderTheme.secondaryText : JerreaderTheme.text)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(JerreaderTheme.text)
             .padding(.horizontal, 4)
             .padding(.top, 2)
             .accessibilityAddTraits(.isHeader)
@@ -633,7 +590,7 @@ struct RecentPracticePanel: View {
         return Array(filtered.filter { $0.date >= start }.prefix(5))
     }
 
-    @Environment(\.storeReducedMotion) private var reduce
+    @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var swap: Task<Void, Never>?
     @State private var turning = false
     private var sample: String {
@@ -1089,7 +1046,7 @@ private struct TodayDividers: View {
     let overview: LearningOverview
     let cap: CGFloat
     let done: Bool
-    @Environment(\.storeReducedMotion) private var reduced
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var inPlace = false
     var look = StoreAppearance()
 
@@ -1187,7 +1144,7 @@ private struct PracticeManuscript: View {
     let source: String
     let prompt: String
     var look = StoreAppearance()
-    @Environment(\.storeReducedMotion) private var reduced
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var visible = 0
 
     var body: some View {
@@ -1195,27 +1152,14 @@ private struct PracticeManuscript: View {
         let term = ReaderPracticeRules.missingWord(source)
         let text = term.count >= 2 && term != source ? source.replacingOccurrences(of: term, with: String(repeating: "＿", count: term.count)) : source
         let letters = Array(text.prefix(20))
-        if look.plain {
-            return AnyView(VStack(alignment: .leading, spacing: 10) {
-                Text(prompt).font(.callout).lineLimit(2).foregroundStyle(p.secondaryText.storeColor)
-                Text(text).font(.system(size: 20, design: .serif)).lineSpacing(6).lineLimit(4)
-                    .foregroundStyle(p.text.storeColor)
-            }
-            .frame(maxWidth: .infinity, minHeight: 143, alignment: .topLeading)
-            .padding(16)
-            .background(p.homePaper.storeColor,
-                        in: RoundedRectangle(cornerRadius: p.radii.heroPanel, style: .continuous))
-            .accessibilityElement(children: .ignore).accessibilityLabel(prompt + " " + text))
-        }
         let ink: UInt32 = switch p.theme {
         case .glass: p.danger
         case .library: p.gold
         case .wisteria: p.accent
-        case .concrete: p.paperSecondary
-        case .native: p.accent
+        case .concrete, .native: p.paperSecondary
         }
         let rule = ink.storeColor.opacity(0.48)
-        return AnyView(VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 8) {
             Text(prompt).font(.callout.weight(.medium)).lineLimit(2).foregroundStyle(p.paperText.storeColor)
             Rectangle().fill(rule).frame(height: 1)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 10), spacing: 8) {
@@ -1244,6 +1188,6 @@ private struct PracticeManuscript: View {
                     try? await Task.sleep(for: .milliseconds(46))
                 }
             }
-        })
+        }
     }
 }

@@ -55,11 +55,6 @@ internal fun HomeShelf(
     LaunchedEffect(reveal) {
         if (reveal != null) compactKind = if (comics.any { it.id == reveal }) LibraryShelfKind.COMICS else LibraryShelfKind.BOOKS
     }
-    if (jerreaderPalette.store.plain) {
-        HomePlain(novels, comics, book, loading, reveal, info, { transfer.finish(); open(it, null) },
-            actions, showAll, add, restore, cover, toolbar)
-        return
-    }
     CompositionLocalProvider(LocalDensity provides homeDensity()) {
         BoxWithConstraints(Modifier.fillMaxSize().storeScene(home = true)
             .onGloballyPositioned { transfer.root = it.positionInRoot() }) {

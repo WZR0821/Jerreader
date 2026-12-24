@@ -377,7 +377,7 @@ struct TranslateToolView: View {
     @AppStorage(ReaderInterfaceDefaults.japaneseFuriganaKey)
     private var japaneseFuriganaEnabled = false
     @Environment(\.modelContext) private var modelContext
-    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Query private var lookupRecords: [WordLookupRecord]
     @ObservedObject var translationSettings: TranslationSettingsStore
@@ -576,7 +576,7 @@ struct TranslateToolView: View {
                     if storeLook.scenes { StoreTexture(name: "paper").opacity(0.24) }
                 }.clipShape(shape)
             }
-            .overlay { shape.strokeBorder(JerreaderTheme.line, lineWidth: storeLook.plain ? 0 : 0.7) }
+            .overlay { shape.strokeBorder(JerreaderTheme.line, lineWidth: 0.7) }
             .overlay {
                 if !reduceMotion {
                     GeometryReader { proxy in
@@ -609,20 +609,17 @@ struct TranslateToolView: View {
             if wide {
                 HStack(spacing: -14) {
                     sourcePaper(wide: true).padding(.trailing, 14).frame(maxWidth: .infinity)
-                        .background { if !storeLook.plain { JerreaderTheme.paper.padding(.leading, 24) } }
+                        .background(JerreaderTheme.paper.padding(.leading, 24))
                     translationBar(vertical: true).padding(.vertical, 8).zIndex(1)
                     glassPage(wide: true).padding(.leading, 14).frame(maxWidth: .infinity)
-                        .background { if !storeLook.plain { JerreaderTheme.paper.opacity(0.74).padding(.trailing, 24) } }
+                        .background(JerreaderTheme.paper.opacity(0.74).padding(.trailing, 24))
                 }.padding(.top, 8).frame(minHeight: 310, maxHeight: .infinity).stretch(.infinity)
             } else {
                 sourcePaper(wide: false).padding(.top, 6).stretch(110)
                 translationBar(vertical: false).padding(.horizontal, 8)
                     .background {
-                        // 原生: the tool row sits on the page between two cards.
-                        if !storeLook.plain {
-                            VStack(spacing: 0) { JerreaderTheme.paper; JerreaderTheme.paper.opacity(0.74) }
-                        }
-                    }.padding(.vertical, storeLook.plain ? 4 : 0).zIndex(1)
+                        VStack(spacing: 0) { JerreaderTheme.paper; JerreaderTheme.paper.opacity(0.74) }
+                    }.zIndex(1)
                 glassPage(wide: false).stretch(.infinity).squeezes()
             }
         }
@@ -779,8 +776,8 @@ struct TranslateToolView: View {
         }
         .padding(7)
         .frame(maxWidth: vertical ? 112 : .infinity, maxHeight: vertical ? .infinity : nil)
-        .background(storeLook.plain ? AnyShapeStyle(JerreaderTheme.paper) : AnyShapeStyle(.regularMaterial), in: shape)
-        .overlay { shape.strokeBorder(JerreaderTheme.line, lineWidth: storeLook.plain ? 0 : 0.7) }
+        .background(.regularMaterial, in: shape)
+        .overlay { shape.strokeBorder(JerreaderTheme.line, lineWidth: 0.7) }
     }
 
     private func languageMenu<Content: View>(

@@ -329,9 +329,8 @@ fun JerreaderTheme(
         LocalJerreaderColors provides colors,
         LocalGlassLevel provides glass,
         LocalDensity provides interfaceDensity,
-        // 原生 has no backdrop and takes the reduced-motion path.
-        LocalJerreaderBackdropGlow provides (backdropGlow && !colors.store.plain),
-        LocalJerreaderReduceMotion provides (LocalJerreaderReduceMotion.current || colors.store.plain)
+        // 原生 has no backdrop.
+        LocalJerreaderBackdropGlow provides (backdropGlow && !colors.store.plain)
     ) {
         MaterialTheme(
             colorScheme = scheme,
