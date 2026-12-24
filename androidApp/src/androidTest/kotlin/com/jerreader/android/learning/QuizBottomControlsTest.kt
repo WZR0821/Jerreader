@@ -88,8 +88,8 @@ class QuizBottomControlsTest {
                 press("配置 AI", "setup-action")
                 waitForNode("AI 大模型") { it.says("添加供应商") }
                 capture("quiz-edge-ai-settings")
-                click("学习")
-                // The tab preserves its navigation stack and scroll position.
+                click("返回")
+                // The panel closes over the same setup page, at the same scroll position.
                 waitForNode("回到出题设置") { it.says("AI 出题") }
                 waitForNode("恢复底部操作") { it.says("配置 AI") && it.isVisibleToUser }
                 check(selected(reveal("10 题")))

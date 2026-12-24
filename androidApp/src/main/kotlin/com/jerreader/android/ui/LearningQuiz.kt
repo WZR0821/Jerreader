@@ -156,7 +156,7 @@ fun LearningQuizScreen(
     var rechecks by remember { mutableStateOf(0) }
     fun rangeKey() = QuizScopeJson.toJson(range.copy(kinds = range.kinds.sorted(), levels = range.levels.sorted(), states = range.states.sorted()))
         .put("count", count).toString()
-    val configured = remember(graph) { runCatching { graph.translationSettings.isAIFeatureConfigured() }.getOrDefault(false) }
+    val configured = rememberAIConfigured(graph)
     val books by produceState<List<LibraryBook>>(emptyList(), graph) { graph.repository.observeBooks().collect { value = it } }
     val prepared by produceState<QuizSetEntity?>(null, stage, madeSet) {
         if (stage == QuizStage.Setup) value = dao.preparedSetSince(0L)

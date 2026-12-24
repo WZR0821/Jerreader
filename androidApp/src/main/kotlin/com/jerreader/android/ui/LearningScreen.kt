@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -136,6 +138,8 @@ import com.jerreader.shared.ui.JerreaderRecordCard
 import com.jerreader.shared.ui.JerreaderRelativeTime
 import com.jerreader.shared.ui.JerreaderSearchField
 import com.jerreader.shared.ui.JerreaderSegmentedPicker
+import com.jerreader.shared.ui.JerreaderSheetDialog
+import com.jerreader.shared.ui.LocalDockClearance
 import com.jerreader.shared.ui.JerreaderSwapButton
 import com.jerreader.shared.ui.JerreaderToolbarIconButton
 import com.jerreader.shared.ui.JerreaderTranslationFavoriteRow
@@ -200,20 +204,22 @@ fun LearningScreen(
     /** The 复习提醒 notification's tap (2.10.0): opens the review of due words at once. */
     openReview: Boolean = false,
     onGoLibrary: () -> Unit = {},
-    /** 去配置 AI: opens the AI 大模型 page of the settings (一键出题、整理确认 point here when no AI is set up). */
-    onOpenAISettings: () -> Unit = {},
     bottomBar: @Composable () -> Unit
 ) {
     com.jerreader.shared.ui.DockPage(bottomBar) { reserve ->
-        LearningContent(graph, initialSection, initialWordKey, openReview, onGoLibrary, onOpenAISettings, reserve)
+        LearningContent(graph, initialSection, initialWordKey, openReview, onGoLibrary, reserve)
     }
 }
 
 @Composable
 private fun LearningContent(
     graph: AppGraph, initialSection: String, initialWordKey: String?, openReview: Boolean,
-    onGoLibrary: () -> Unit, onOpenAISettings: () -> Unit, bottomBar: @Composable () -> Unit
+    onGoLibrary: () -> Unit, bottomBar: @Composable () -> Unit
 ) {
+    // 去配置 AI (出题、讲题、AI 整理 when none is set up): the AI 大模型 panel over this page, as on iOS.
+    var showAISetup by rememberSaveable { mutableStateOf(false) }
+    val onOpenAISettings = { showAISetup = true }
+    if (showAISetup) AIModelsPanel(graph) { showAISetup = false }
     val sectionStates = rememberSaveableStateHolder()
     var studyTool by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedSentence by rememberSaveable { mutableStateOf<String?>(null) }
@@ -482,6 +488,30 @@ private fun LearningContent(
                 }
             }
         }
+    }
+}
+
+/** The AI 大模型 pages in a large panel (iOS `showAISetup`). The pages bring their own navigation bar. */
+@Composable
+private fun AIModelsPanel(graph: AppGraph, onClose: () -> Unit) {
+    JerreaderSheetDialog(title = "", onDismiss = onClose, allowMedium = false, actionLabel = null) {
+        val requests = remember(graph) { AIProviderRequests.live(graph.configuredTranslationService) }
+        CompositionLocalProvider(LocalDockClearance provides 0.dp) {
+            Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.statusBars)) {
+                AIModelsScreen(store = graph.translationSettings, requests = requests, backTitle = "学习", onBack = onClose)
+            }
+        }
+    }
+}
+
+/** 「已配置 AI」, worked out again when a provider or its key changes, so the panel's result shows at once. */
+@Composable
+internal fun rememberAIConfigured(graph: AppGraph): Boolean {
+    val providers by graph.translationSettings.aiProviders.collectAsStateWithLifecycle()
+    val keyed by graph.translationSettings.keyedProviderIDs.collectAsStateWithLifecycle()
+    val preferences by graph.translationSettings.preferences.collectAsStateWithLifecycle()
+    return remember(graph, providers, keyed, preferences) {
+        runCatching { graph.translationSettings.isAIFeatureConfigured() }.getOrDefault(false)
     }
 }
 

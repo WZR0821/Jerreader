@@ -100,7 +100,7 @@ fun TodayAIBlock(
     }
 
     fun organize() {
-        if (!configured) { organizeNote = "整理需要 AI，先去配置。"; return }
+        if (!configured) { onOpenAISettings(); return }
         cutoff = System.currentTimeMillis() + 1L
         book = ""
         recent = false

@@ -154,7 +154,7 @@ fun LearningTodayScreen(
         }
     }
     val aiSettings by graph.learningAISettings.settings.collectAsStateWithLifecycle()
-    val aiConfigured = remember(graph) { runCatching { graph.translationSettings.isAIFeatureConfigured() }.getOrDefault(false) }
+    val aiConfigured = rememberAIConfigured(graph)
 
     LearningTypography {
         BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {

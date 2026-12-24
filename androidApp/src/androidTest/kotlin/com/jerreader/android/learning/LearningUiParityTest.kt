@@ -2002,8 +2002,10 @@ class LearningUiParityTest {
             val before = kotlinx.coroutines.runBlocking { fixture.manualLearningTaskIds() }
             reveal("AI 整理")
             tap("AI 整理")
-            waitFor("整理需要 AI，先去配置。")
+            // No AI yet: the AI 大模型 panel opens over the page, and closing it lands on 今天 again.
+            waitFor("添加供应商")
             capture("organize-unconfigured")
+            back()
             tap("词句本"); waitFor("新词 2")
             tap("今天"); waitFor("开始复习 · 5")
             assertEquals(before, kotlinx.coroutines.runBlocking { fixture.manualLearningTaskIds() })

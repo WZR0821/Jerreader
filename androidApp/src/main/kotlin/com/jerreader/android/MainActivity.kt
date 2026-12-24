@@ -622,10 +622,6 @@ class MainActivity : ComponentActivity() {
                             initialWordKey = learningWordKey,
                             openReview = learningReviewRequested,
                             onGoLibrary = { selectedTab = AndroidAppTab.LIBRARY },
-                            onOpenAISettings = {
-                                settingsRoute = com.jerreader.android.ui.SettingsRoute.TRANSLATION_AI_MODELS
-                                selectedTab = AndroidAppTab.SETTINGS
-                            },
                             bottomBar = bottomBar
                         )
                     }
