@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -144,7 +143,7 @@ fun GrammarNotebookScreen(graph: AppGraph) {
         }
     }
     pendingDeletion?.let { note ->
-        AlertDialog(onDismissRequest = { pendingDeletion = null }, title = { Text("删除这条语法收藏？") },
+        com.jerreader.shared.ui.JerreaderAlertDialog(onDismissRequest = { pendingDeletion = null }, title = { Text("删除这条语法收藏？") },
             text = { Text("只删除这条收藏，原书内容不会改变。") },
             dismissButton = { TextButton(onClick = { pendingDeletion = null }) { Text("取消") } },
             confirmButton = { TextButton(onClick = {

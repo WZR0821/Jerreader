@@ -19,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -188,15 +187,15 @@ fun TodayAIBlock(
             }
         }
     }
-    if (confirmClear) AlertDialog(
+    if (confirmClear) com.jerreader.shared.ui.JerreaderAlertDialog(
         onDismissRequest = { confirmClear = false },
         title = { Text("清除演示数据？") },
         text = { Text("演示题组、建议、收藏和复习进度将移除。真实收藏与笔记保留。") },
-        confirmButton = { TextButton(onClick = { confirmClear = false; writeDemo(true) }) { Text("确认清除") } },
+        confirmButton = { TextButton(onClick = { confirmClear = false; writeDemo(true) }) { Text("确认清除", color = androidx.compose.material3.MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } }
     )
     if (demoWriteFailed) {
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = { demoWriteFailed = false },
             title = { Text("演示数据未能保存") },
             text = { Text("本次操作未完成，原有学习记录已保留。请稍后重试。") },

@@ -671,9 +671,9 @@ private fun QuizQuestionPage(
     val scope = rememberCoroutineScope()
     val secondary = MaterialTheme.colorScheme.plainSecondary
     var confirmRemoval by remember { mutableStateOf(false) }
-    if (confirmRemoval) androidx.compose.material3.AlertDialog(onDismissRequest = { confirmRemoval = false },
+    if (confirmRemoval) com.jerreader.shared.ui.JerreaderAlertDialog(onDismissRequest = { confirmRemoval = false },
         title = { Text("移除此题？") }, text = { Text("此题将从当前题组和成绩中移除。已保存的笔记会保留。") },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmRemoval = false; onRemove() }) { Text("确认移除") } },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmRemoval = false; onRemove() }) { Text("确认移除", color = androidx.compose.material3.MaterialTheme.colorScheme.error) } },
         dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmRemoval = false }) { Text("取消") } })
     val startedAt = remember { System.currentTimeMillis() }
     var answer by remember { mutableStateOf(feedback) }

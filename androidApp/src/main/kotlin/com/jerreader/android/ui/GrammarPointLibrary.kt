@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -98,14 +97,16 @@ fun GrammarPointLibrarySection(graph: AppGraph, points: List<com.jerreader.andro
         }
     }
     if (confirmKnown) {
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = { confirmKnown = false },
             title = { Text("把这些语法点都标为已认识？") },
             text = { Text("这些语法点将移出语法点库，已收藏的例句和复习进度会保留。") },
             confirmButton = {
                 TextButton(onClick = { confirmKnown = false; scope.launch { actions.dismissAll(points) } }) { Text("都认识，移出语法点库") }
             },
-            dismissButton = { TextButton(onClick = { confirmKnown = false }) { Text("取消") } }
+            dismissButton = { TextButton(onClick = { confirmKnown = false }) { Text("取消") } },
+            // iOS 的确认菜单上下排按钮，这一条字长，并排放不下。
+            extraButtons = {}
         )
     }
 }

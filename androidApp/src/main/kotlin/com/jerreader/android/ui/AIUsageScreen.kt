@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -299,7 +298,7 @@ internal fun AIUsagePage(backTitle: String, onBack: () -> Unit, bottomBar: @Comp
         }
     }
     if (confirmClear) {
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("清空用量记录？") },
             text = { Text("本机记下的所有用量和明细都会删除，无法恢复。") },

@@ -59,7 +59,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -344,7 +343,7 @@ fun LearningNotebookScreen(
             }
         }
         notice?.let { message ->
-            AlertDialog(
+            com.jerreader.shared.ui.JerreaderAlertDialog(
                 onDismissRequest = { notice = null },
                 title = { Text("无法打开") },
                 text = { Text(message) },
@@ -352,7 +351,7 @@ fun LearningNotebookScreen(
             )
         }
         if (confirmingClear) {
-            AlertDialog(
+            com.jerreader.shared.ui.JerreaderAlertDialog(
                 onDismissRequest = { confirmingClear = false },
                 title = { Text("清空查词历史？") },
                 text = { Text("未收藏的记录会被删除；已收藏词条仍会保留在词句本中。") },
@@ -400,7 +399,7 @@ private fun NotebookWordsList(
         if (menu == NotebookWordMenuFilter.RECENT) notebookHistoryDays(rows, nowMillis) else emptyList()
     }
     if (askKnowAll) {
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = { askKnowAll = false },
             title = { Text("这些词都已经认识？") },
             text = { Text("当前筛选出的 ${rows.size} 个词会标为“已掌握”，不再进入复习。可以在词条里恢复。") },
@@ -1373,9 +1372,9 @@ internal fun QuizNoteEditor(graph: AppGraph, row: LearningAnswer, back: String =
             }
         }
     }
-    if (remove) AlertDialog(onDismissRequest = { remove = false },
+    if (remove) com.jerreader.shared.ui.JerreaderAlertDialog(onDismissRequest = { remove = false },
         title = { Text("只删除这条笔记，保留原题、讲解和评分。") },
-        confirmButton = { TextButton(onClick = { remove = false; save(null) }) { Text("删除笔记") } },
+        confirmButton = { TextButton(onClick = { remove = false; save(null) }) { Text("删除笔记", color = androidx.compose.material3.MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { remove = false }) { Text("取消") } })
 }
 
@@ -1457,10 +1456,10 @@ internal fun CardNoteButton(graph: AppGraph, seed: PersonalCardNote, preview: Bo
             }
         }
     }
-    if (deleting) AlertDialog(
+    if (deleting) com.jerreader.shared.ui.JerreaderAlertDialog(
         onDismissRequest = { deleting = false },
         title = { Text("只删除这条笔记，保留收藏和进度。") },
-        confirmButton = { TextButton(onClick = { deleting = false; save(true) }) { Text("删除笔记") } },
+        confirmButton = { TextButton(onClick = { deleting = false; save(true) }) { Text("删除笔记", color = androidx.compose.material3.MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { deleting = false }) { Text("取消") } }
     )
 }

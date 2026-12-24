@@ -18,7 +18,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -318,7 +317,7 @@ internal fun LearningAISettingsPage(
     }
 
     askConsent?.let { level ->
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = { askConsent = null; wantsAutoQuiz = false },
             title = { Text(if (wantsAutoQuiz) "译后自动用 AI 出题？" else "发送读过的句子？") },
             text = { Text(if (wantsAutoQuiz) "自动出题会把点译的原句和译文发送给已配置的模型，可能计费。安静模式将切到适中，允许自动整理。可随时关闭。" else "整理会把你在书里点过翻译的句子（不是整章）发给你配置的 AI 模型，找出值得学的词和语法点。书籍文件、API Key 和备份不会发送。可以随时在这里关掉。") },
@@ -351,7 +350,7 @@ internal fun LearningAISettingsPage(
         reload()
     }
     if (confirmClear) {
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("清空读过的句子？") },
             text = { Text("清除对应的已译句和已译句复习安排。保留词句本、收藏、答题记录和独立的翻译缓存。要删除缓存，请到「备份与恢复」中清理。") },
@@ -361,14 +360,14 @@ internal fun LearningAISettingsPage(
                     scope.launch {
                         eraseHistory(null)
                     }
-                }) { Text("清空全部") }
+                }) { Text("清空全部", color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } }
         )
     }
 
     clearBook?.let { (id, title) ->
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = { clearBook = null },
             title = { Text("清空《$title》读过的句子？") },
             text = { Text("清除对应的已译句和已译句复习安排。保留词句本、收藏、答题记录和独立的翻译缓存。要删除缓存，请到「备份与恢复」中清理。") },
@@ -378,7 +377,7 @@ internal fun LearningAISettingsPage(
                     scope.launch {
                         eraseHistory(id)
                     }
-                }) { Text("清空这本书") }
+                }) { Text("清空这本书", color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { clearBook = null }) { Text("取消") } }
         )
@@ -431,7 +430,7 @@ internal fun TranslationCacheStorageGroup(graph: AppGraph) {
         )
     }
     if (confirm) {
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("清理翻译缓存？") },
             text = { Text("包括缓存下来的讲解。书架、词句本和收藏不受影响。") },
@@ -442,7 +441,7 @@ internal fun TranslationCacheStorageGroup(graph: AppGraph) {
                         runCatching { graph.translationCache.clear() }
                         count = runCatching { graph.translationCache.entryCount() }.getOrDefault(0)
                     }
-                }) { Text("清理") }
+                }) { Text("清理", color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } }
         )

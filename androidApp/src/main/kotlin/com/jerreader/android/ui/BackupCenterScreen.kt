@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -384,7 +383,7 @@ fun BackupCenterScreen(
     }
 
     pendingDeletion?.let { info ->
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = { pendingDeletion = null },
             title = { Text("删除这份备份？") },
             text = { Text("只删除这一个备份文件，不会删除书架或阅读数据。") },
@@ -400,7 +399,7 @@ fun BackupCenterScreen(
                             .getOrDefault(emptyList())
                         busy = false
                     }
-                }) { Text("删除") }
+                }) { Text("删除", color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeletion = null }) { Text("取消") }
@@ -409,7 +408,7 @@ fun BackupCenterScreen(
     }
 
     pendingRestore?.let { info ->
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = { pendingRestore = null; restoringFolder = null },
             title = { Text("从这份备份恢复？") },
             text = {

@@ -23,7 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -864,7 +863,7 @@ internal fun ChatGPTPlanDetailPage(
         }
     }
     if (confirmSignOut) {
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = { confirmSignOut = false },
             title = { Text("退出 ChatGPT 登录？") },
             text = { Text("本机删除登录信息，并请 OpenAI 作废这次登录。模型列表会保留，重新登录后接着用。") },
@@ -881,7 +880,7 @@ internal fun ChatGPTPlanDetailPage(
         )
     }
     if (confirmDelete) {
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("删除 ChatGPT 套餐？") },
             text = { Text("会退出登录，并从本机移除它的模型设置。") },

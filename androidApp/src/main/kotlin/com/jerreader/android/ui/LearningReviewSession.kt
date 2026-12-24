@@ -465,10 +465,10 @@ fun ReviewSessionScreen(
 
     var resetting by remember { mutableStateOf<WordLookupEntity?>(null) }
     resetting?.let { word ->
-        androidx.compose.material3.AlertDialog(onDismissRequest = { resetting = null }, title = { Text("重置复习进度？") },
+        com.jerreader.shared.ui.JerreaderAlertDialog(onDismissRequest = { resetting = null }, title = { Text("重置复习进度？") },
             text = { Text("“" + word.surfaceForm + "”会从新词开始，保留收藏、历史评级、手动标记和暂停状态。") },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { resetting = null }) { Text("取消") } },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { resetting = null; saveManaged(word, null) }) { Text("确认重置") } })
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { resetting = null; saveManaged(word, null) }) { Text("确认重置", color = androidx.compose.material3.MaterialTheme.colorScheme.error) } })
     }
     val continueBookId = remember(votes, shelfIds) { reviewContinueBookId(votes, shelfIds) }
 

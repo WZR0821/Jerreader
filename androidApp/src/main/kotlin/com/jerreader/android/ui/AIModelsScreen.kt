@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -840,7 +839,7 @@ private fun ProviderDetailPage(
         }
     }
     if (confirmDelete) {
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("删除 ${entry.displayName}？") },
             text = { Text("它的 API Key、地址和模型设置都会从本机移除，无法恢复。") },
@@ -1231,7 +1230,7 @@ private fun ModelDetailPage(
         }
     }
     if (confirmDelete) {
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("删除 $shownTitle？") },
             text = { Text("只是从这个供应商的列表里移除，以后可以再添加。") },
