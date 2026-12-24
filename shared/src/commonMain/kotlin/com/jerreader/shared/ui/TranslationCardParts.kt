@@ -307,7 +307,9 @@ fun TranslationCardSurface(
                 LocalReaderWindowRow provides row, content = content
             )
         }
-        corners?.invoke(this)
+        // The box above hands its minimum size on to what it holds, and a 44dp target would
+        // be stretched over the whole card (its buttons and its text with it).
+        if (corners != null) Box(Modifier.matchParentSize(), content = corners)
     }
 }
 
