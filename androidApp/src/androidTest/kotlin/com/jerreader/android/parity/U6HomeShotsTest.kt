@@ -169,9 +169,8 @@ class U6HomeShotsTest : U6ShotsCase() {
     fun emptyLibrary() = eachAppearance {
         answerFolderPicker()
         launch { database.openHelper.writableDatabase.execSQL("DELETE FROM books") }
-        if (!seen("空书架", "从备份恢复")) return@eachAppearance
+        if (!waitFor("导入书籍")) return@eachAppearance
         shot("H09", "empty-library")
-        if (tapStarting("漫画")) shot("H09", "empty-library", "comics")
         if (tap("从备份恢复")) {
             SystemClock.sleep(1_500)
             shot("H09", "empty-library", "restore")
