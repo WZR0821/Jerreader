@@ -39,11 +39,11 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** One button behind a row, as an iOS `swipeActions` button. */
-internal class SwipeAction(val title: String, val icon: JerreaderIcon, val color: Color, val run: () -> Unit)
+internal class SwipeAction(val title: String, val icon: JerreaderIcon?, val color: Color, val run: () -> Unit)
 
 /**
  * iOS `swipeActions` on a list row: a drag to the right shows [leading], to the left [trailing]; let go past half
- * the button and it stays open, drag past 60% of the row and the action runs at once (`allowsFullSwipe`). Vertical
+ * the button and it stays open, drag past 55% of the row and the action runs at once (`allowsFullSwipe`). Vertical
  * drags stay with the list.
  */
 @Composable
@@ -74,7 +74,7 @@ internal fun SwipeActionRow(
                 val action = if (x > 0) leading else trailing
                 when {
                     action == null || x == 0f -> shift.animateTo(0f)
-                    rowWidth > 0 && abs(x) > rowWidth * 0.6f -> {
+                    rowWidth > 0 && abs(x) > rowWidth * 0.55f -> {
                         action.run()
                         shift.animateTo(0f)
                     }
@@ -102,7 +102,7 @@ internal fun SwipeActionRow(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
             ) {
-                JerreaderGlyph(action.icon, Color.White, Modifier.size(20.dp))
+                action.icon?.let { JerreaderGlyph(it, Color.White, Modifier.size(20.dp)) }
                 Text(action.title, color = Color.White, style = JerreaderLearningType.caption, maxLines = 1, overflow = TextOverflow.Clip)
             }
         }
