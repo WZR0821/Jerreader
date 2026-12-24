@@ -738,7 +738,6 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
     val palette = jerreaderPalette
     val secondary = MaterialTheme.colorScheme.plainSecondary
     val noteStyle = JerreaderLearningType.caption
-    val noteLine = with(LocalDensity.current) { noteStyle.lineHeight.toDp() }
     val resultLeast = if (wordMode) 104.dp else 126.dp
     val reducedMotion = LocalJerreaderReduceMotion.current
     val outer = palette.store.radii.translateOuter.dp
@@ -1304,9 +1303,9 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
 
         status?.let { JerreaderErrorCard(it, Modifier.padding(top = 12.dp)) }
 
-        // On a short screen the note keeps one line and ends in an ellipsis.
+        // Keeps both its lines; the card above gives up the height.
         Row(
-            modifier = Modifier.padding(top = 12.dp).shrinks(12.dp + noteLine).padding(horizontal = 2.dp),
+            modifier = Modifier.padding(top = 12.dp).padding(horizontal = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Top
         ) {
@@ -1319,6 +1318,7 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                 providerNote(providerMode, providers),
                 style = noteStyle,
                 color = palette.store.text,
+                maxLines = if (com.jerreader.shared.ui.largeInterfaceLayout) Int.MAX_VALUE else 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
