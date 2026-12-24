@@ -2192,12 +2192,17 @@ class LearningUiParityTest {
             waitFor("语言：不限语言")
             revealAbove("来源：收藏")
             waitFor("哪本书：所有书籍（不限书）")
-            reveal("查看将发送的材料")
-            tap("查看将发送的材料")
+            // The label carries the number of rows, which depends on the fixture.
+            settleScreen()
+            repeat(12) {
+                if (findAll("查看将发送的材料（", partial = true).none { it.isVisibleToUser }) scrollForward()
+            }
+            val materials = waitForContaining("查看将发送的材料（").text.toString()
+            tap(materials)
             waitFor("收起材料")
             capture("learning-scope-sources")
             tap("收起材料")
-            waitFor("查看将发送的材料")
+            waitFor(materials)
             reveal("配置 AI")
             // The help text is a separate line below the button and may still be below the fold.
             reveal("也可以回到练习页，选择免费的本机练习。")
