@@ -166,21 +166,25 @@ struct QuizSessionView: View {
 
     private func orderBody(_ payload: QuizPayloadView) -> some View {
         VStack(alignment: .leading, spacing: JerreaderSpacing.sm) {
-            Text(picks.map { payload.parts.indices.contains($0) ? payload.parts[$0] : "" }.joined())
+            let placed = picks.map { payload.parts.indices.contains($0) ? payload.parts[$0] : "" }.joined()
+            Text(placed.isEmpty ? "点下面的小段，按原句顺序排。" : placed)
                 .font(.body).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(JerreaderSpacing.sm)
                 .background(JerreaderTheme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous))
                 .accessibilityIdentifier("quiz-order-tray")
             LearningFlowLayout(spacing: 8) {
                 ForEach(Array(payload.parts.enumerated()), id: \.offset) { offset, part in
-                    Button { pickPart(offset, payload: payload) } label: { LearningTagLabel(text: part) }
+                    Button { pickPart(offset) } label: { LearningTagLabel(text: part, selected: picks.contains(offset)) }
                         .buttonStyle(.plain)
-                        .disabled(picks.contains(offset) || answered != nil)
-                        .opacity(picks.contains(offset) ? 0.35 : 1)
+                        .disabled(answered != nil)
                         .accessibilityIdentifier("quiz-part-\(offset)")
+                        .accessibilityAddTraits(picks.contains(offset) ? .isSelected : [])
                 }
             }
-            if answered == nil, !picks.isEmpty {
-                Button("重来") { picks = [] }.buttonStyle(LearningActionStyle(kind: .plain)).accessibilityIdentifier("quiz-order-reset")
+            if answered == nil {
+                Button("确定") { confirmOrder(payload) }
+                    .buttonStyle(LearningActionStyle(kind: .filled))
+                    .disabled(picks.count != payload.parts.count)
+                    .accessibilityIdentifier("quiz-order-confirm")
             }
         }
     }
@@ -191,10 +195,15 @@ struct QuizSessionView: View {
         finishAnswer(QuizAnswerRules.isCorrect(chosen: offset, payload: payload))
     }
 
-    private func pickPart(_ offset: Int, payload: QuizPayloadView) {
-        guard answered == nil, !picks.contains(offset) else { return }
-        picks.append(offset)
-        if picks.count == payload.parts.count { finishAnswer(QuizAnswerRules.isCorrect(picks: picks, payload: payload)) }
+    /// A picked piece is taken back by tapping it again; only 确定 judges the order (as Android).
+    private func pickPart(_ offset: Int) {
+        guard answered == nil else { return }
+        if picks.contains(offset) { picks.removeAll { $0 == offset } } else { picks.append(offset) }
+    }
+
+    private func confirmOrder(_ payload: QuizPayloadView) {
+        guard answered == nil, picks.count == payload.parts.count else { return }
+        finishAnswer(QuizAnswerRules.isCorrect(picks: picks, payload: payload))
     }
 
     private func finishAnswer(_ correct: Bool) {

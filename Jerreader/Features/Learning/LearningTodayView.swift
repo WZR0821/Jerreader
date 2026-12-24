@@ -498,6 +498,7 @@ struct LearningTodayView: View {
 struct LearningTagLabel: View {
     let text: String
     var plus = false
+    var selected = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -506,10 +507,10 @@ struct LearningTagLabel: View {
                 Text("＋").font(.subheadline.weight(.bold)).foregroundStyle(JerreaderTheme.accent)
             }
         }
-        .foregroundStyle(JerreaderTheme.text)
+        .foregroundStyle(selected ? Color.white : JerreaderTheme.text)
         .padding(.horizontal, 10)
         .frame(minHeight: 32)
-        .background(JerreaderTheme.accent.opacity(0.10), in: Capsule())
+        .background(selected ? JerreaderTheme.accent : JerreaderTheme.accent.opacity(0.10), in: Capsule())
         .contentShape(Capsule())
     }
 }

@@ -187,14 +187,15 @@ final class JerreaderLearningUIUITests: XCTestCase {
         select("quiz-option-0", "quiz-session-second")
         XCTAssertTrue(element("quiz-result").waitForExistence(timeout: 5))
         select("quiz-next", "quiz-session-second-next")
-        // The tray is an empty SwiftUI Text until the first choice. Check
-        // both the available part and the resulting nonempty tray.
+        // The tray holds a hint until the first choice; only 确定 judges.
         XCTAssertTrue(element("quiz-part-1").waitForExistence(timeout: 6))
         for part in [1, 2, 0] {
             XCTAssertFalse(element("quiz-result").exists)
             select("quiz-part-\(part)", "quiz-order-before-\(part)")
             if part == 1 { XCTAssertTrue(element("quiz-order-tray").waitForExistence(timeout: 4)) }
         }
+        XCTAssertFalse(element("quiz-result").exists)
+        select("quiz-order-confirm", "quiz-order-confirm")
         XCTAssertTrue(element("quiz-result").waitForExistence(timeout: 5))
         select("quiz-next", "quiz-session-result-action")
         let score = element("quiz-score")
@@ -246,6 +247,7 @@ final class JerreaderLearningUIUITests: XCTestCase {
         element("quiz-next").tap()
         // 3 排序：按 1,2,0 点。
         for part in [1, 2, 0] { element("quiz-part-\(part)").tap() }
+        element("quiz-order-confirm").tap()
         XCTAssertTrue(element("quiz-result").waitForExistence(timeout: 3))
         element("quiz-next").tap()
         XCTAssertTrue(element("quiz-score").waitForExistence(timeout: 3))
@@ -361,10 +363,14 @@ extension JerreaderLearningUIUITests {
         element("quiz-option-0").tap()
         element("quiz-next").tap()
         let first = element("quiz-part-1")
-        first.doubleTap()
-        XCTAssertFalse(first.isEnabled)
+        first.tap()
+        XCTAssertTrue(first.isSelected)
+        first.tap()
+        XCTAssertFalse(first.isSelected, "a second tap takes the piece back")
+        first.tap()
         XCTAssertFalse(element("quiz-result").exists)
         for part in [2, 0] { element("quiz-part-\(part)").tap() }
+        element("quiz-order-confirm").tap()
         element("quiz-next").tap()
         XCTAssertTrue(element("quiz-score").waitForExistence(timeout: 5))
         attach("fresh-summary")
