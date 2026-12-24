@@ -73,7 +73,6 @@ struct ReaderWordWindowLayer: View {
                     .modifier(ReaderWindowResizing(
                         layoutState: layoutState,
                         safe: base.safe,
-                        layerMidX: geometry.frame(in: .global).midX,
                         userSize: $userSize,
                         userOrigin: $manualOrigin,
                         start: $resizeStart
@@ -238,7 +237,10 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
             paperOpacity: Double(preference.wrappedValue.percent) / 100,
             contribution: preference.wrappedValue.contribution
         )
-        .animation(reduceMotion || isDragging ? nil : JerreaderMotion.stateChange, value: window.phase)
+        .animation(
+            reduceMotion || isDragging || ReaderWindowMotion.isGrowing ? nil : JerreaderMotion.stateChange,
+            value: window.phase
+        )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("word-window")
     }

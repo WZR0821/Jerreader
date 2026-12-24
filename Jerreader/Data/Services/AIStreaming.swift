@@ -515,6 +515,8 @@ final class AIPartialTextThrottle {
 
     private let interval: Duration
     private let publish: @MainActor (String) -> Void
+    /// Text is kept until then, as within the interval; nil: it is not.
+    var heldUntil: @MainActor () -> ContinuousClock.Instant? = { nil }
     private var lastPublished: ContinuousClock.Instant?
     private var pending: String?
     private var flushTask: Task<Void, Never>?
@@ -530,9 +532,10 @@ final class AIPartialTextThrottle {
     func submit(_ text: String) {
         guard !isCancelled else { return }
         let now = ContinuousClock.now
-        if let lastPublished, now - lastPublished < interval {
+        let next = [lastPublished.map { $0 + interval }, heldUntil()].compactMap { $0 }.max()
+        if let next, now < next {
             pending = text
-            scheduleFlush(at: lastPublished + interval)
+            scheduleFlush(at: next)
             return
         }
         emit(text, now: now)
@@ -553,7 +556,7 @@ final class AIPartialTextThrottle {
             guard !Task.isCancelled, let self else { return }
             self.flushTask = nil
             guard !self.isCancelled, let text = self.pending else { return }
-            self.emit(text, now: ContinuousClock.now)
+            self.submit(text)
         }
     }
 

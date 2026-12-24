@@ -2360,7 +2360,9 @@ final class EPUBReaderViewModel {
                 result,
                 contextText: cacheContext(for: request)
             )
-            guard isLoadingTranslation(requestID) else { return }
+            guard isLoadingTranslation(requestID),
+                  await windowHasGrown(for: requestID)
+            else { return }
             cancelTranslationWatchdog(matching: requestID)
 #if DEBUG
             ReaderOpeningTrace.mark("answer")
@@ -3893,14 +3895,31 @@ final class EPUBReaderViewModel {
                 self.logTranslationTiming(requestID: requestID, "first text", since: timing.started)
             }
         }
+        throttle.heldUntil = { ReaderWindowMotion.growthEnds }
         translationThrottle = (requestID, throttle)
         let activity = translationStreamActivity?.requestID == requestID
             ? translationStreamActivity?.activity
             : nil
         return { text in
             activity?.touch()
+#if DEBUG
+            await ReaderOpeningTrace.mark("partialArrived")
+#endif
             await throttle.submit(text)
         }
+    }
+
+    /// Waits for a window still growing out of its character (3.0.0 SPEC
+    /// 9.3) before the whole answer goes in. False when the card has moved
+    /// on, or was closed, meanwhile.
+    private func windowHasGrown(for requestID: UUID) async -> Bool {
+        guard ReaderWindowMotion.isGrowing else { return true }
+        // Partial text held back until then has nothing to add any more.
+        if translationThrottle?.requestID == requestID {
+            translationThrottle?.throttle.cancel()
+        }
+        await ReaderWindowMotion.grown()
+        return isLoadingTranslation(requestID) && !Task.isCancelled
     }
 
     /// Drops the partial text of a request that has ended, whichever way.

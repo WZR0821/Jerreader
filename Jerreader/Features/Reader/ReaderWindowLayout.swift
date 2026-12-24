@@ -437,14 +437,13 @@ struct ReaderResizeTextWidth: ViewModifier {
 struct ReaderWindowResizing: ViewModifier {
     let layoutState: ReaderWindowLayoutState
     let safe: ReaderWindowPlacement.Rect
-    /// The middle of the window's layer on screen.
-    let layerMidX: CGFloat
     @Binding var userSize: CGSize?
     @Binding var userOrigin: CGPoint?
     /// The window's frame when the drag in progress began; nil: none.
     @Binding var start: CGRect?
 
-    @State private var arcOnLeft = false
+    /// From `ReaderWindowAppear`, which reads it clear of its own transforms.
+    @Environment(\.readerWindowOnRight) private var arcOnLeft
     @State private var dragged: ReaderWindowPlacement.Corner?
 
     static func textWidth(_ size: CGSize?, start: CGRect?) -> CGFloat? {
@@ -454,11 +453,6 @@ struct ReaderWindowResizing: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: Bool.self) { [layerMidX] proxy in
-                proxy.frame(in: .global).midX > layerMidX
-            } action: { onLeft in
-                arcOnLeft = onLeft
-            }
             .overlay(alignment: .bottomLeading) {
                 corner(.bottomLeft).offset(x: -28, y: 20)
             }

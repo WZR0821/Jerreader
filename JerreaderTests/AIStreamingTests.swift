@@ -896,6 +896,22 @@ final class AIStreamingDecoderTests: XCTestCase {
         XCTAssertEqual(published.values.count, countAfterSubmit)
     }
 
+    func testThrottleKeepsTextWhileItIsHeld() async {
+        let published = PublishedTexts()
+        let throttle = AIPartialTextThrottle(interval: .milliseconds(10)) { text in
+            published.values.append(text)
+        }
+        let end = ContinuousClock.now + .milliseconds(200)
+        throttle.heldUntil = { end }
+        throttle.submit("夜")
+        throttle.submit("夜晚")
+        XCTAssertEqual(published.values, [])
+        let flushed = await waitUntil { throttle.publishCount == 1 }
+        XCTAssertTrue(flushed, "the held text must follow once it is let go")
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now, end)
+        XCTAssertEqual(published.values, ["夜晚"])
+    }
+
     private func checkEnding(
         _ format: AIStreamFormat,
         _ events: [(String?, String)],

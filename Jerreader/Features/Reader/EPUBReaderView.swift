@@ -1638,23 +1638,11 @@ private struct ReaderTranslationLayer: View {
                     enlargedComicImage: $enlargedComicImage,
                     previousEncounterWord: $previousEncounterWord
                 )
-#if DEBUG
-                .background {
-                    GeometryReader { cardGeometry in
-                        Color.clear
-                            .preference(
-                                key: TranslationCardFrameKey.self,
-                                value: cardGeometry.frame(in: .global)
-                            )
-                    }
-                }
-#endif
                 .environment(\.readerResizeTextWidth,
                              ReaderWindowResizing.textWidth(userSize, start: resizeStart))
                 .modifier(ReaderWindowResizing(
                     layoutState: layoutState,
                     safe: base.safe,
-                    layerMidX: geometry.frame(in: .global).midX,
                     userSize: $userSize,
                     userOrigin: $manualOrigin,
                     start: $resizeStart
@@ -1668,6 +1656,17 @@ private struct ReaderTranslationLayer: View {
                     ),
                     layer: geometry.frame(in: .global)
                 ))
+#if DEBUG
+                .background {
+                    GeometryReader { cardGeometry in
+                        Color.clear
+                            .preference(
+                                key: TranslationCardFrameKey.self,
+                                value: cardGeometry.frame(in: .global)
+                            )
+                    }
+                }
+#endif
                 // While the native selection handles are moving, make the card
                 // almost transparent and non-interactive so it cannot trap a
                 // handle underneath itself. It returns after the frame settles.
@@ -2125,7 +2124,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         .onAppear { ReaderOpeningTrace.mark("surfaceMounted") }
 #endif
         .animation(
-            reduceMotion || isDragging ? nil : JerreaderMotion.stateChange,
+            reduceMotion || isDragging || ReaderWindowMotion.isGrowing ? nil : JerreaderMotion.stateChange,
             value: translationPhaseIdentity
         )
         // Into and out of 原文修订: the old content goes in 0.12s, the new
