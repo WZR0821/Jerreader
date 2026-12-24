@@ -74,23 +74,28 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     func testAllPageMenus() {
         eachAppearance {
-            launch()
-            if openAll("全部小说") {
-                if tap(button("书架更多操作"), "全部页更多"), wait(button(beginning: "批量整理"), "全部页菜单") {
-                    shot("H05", "all-menu")
-                    cancel()
+            if needsShot("H05", "all-menu") || needsShot("H06", "sort-menu") {
+                launch()
+                if openAll("全部小说") {
+                    if needsShot("H05", "all-menu"), tap(button("书架更多操作"), "全部页更多"),
+                       wait(button(beginning: "批量整理"), "全部页菜单") {
+                        shot("H05", "all-menu")
+                        // The button at 50%, 7% belongs to the open menu on a 430 pt phone.
+                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.62)).tap()
+                        Thread.sleep(forTimeInterval: 0.6)
+                    }
+                    if needsShot("H06", "sort-menu"), tap(button("排序方式"), "排序胶囊"),
+                       wait(button("书名"), "排序菜单") {
+                        shot("H06", "sort-menu")
+                    }
                 }
-                if tap(button("排序方式"), "排序胶囊") {
-                    Thread.sleep(forTimeInterval: 0.6)
-                    shot("H06", "sort-menu")
-                    cancel()
-                }
-                back()
             }
-            if openAll("全部漫画"), tap(button("书架更多操作"), "漫画全部页更多"),
-               wait(button(beginning: "批量整理"), "漫画全部页菜单") {
-                shot("H05", "all-menu", "comics")
-                cancel()
+            if !dark && needsShot("H05", "all-menu", "comics") {
+                launch()
+                if openAll("全部漫画"), tap(button("书架更多操作"), "漫画全部页更多"),
+                   wait(button(beginning: "批量整理"), "漫画全部页菜单") {
+                    shot("H05", "all-menu", "comics")
+                }
             }
         }
     }
@@ -481,6 +486,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
     /// A still frame without the base's pause, for what is on screen only for a moment.
     private func snap(_ id: String, _ name: String, _ state: String = "default") {
         if dark && state != "default" { return }
+        guard needsShot(id, name, state) else { return }
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = "\(id)-\(name)__\(state)\(dark ? "-dark" : "")__ios"
         attachment.lifetime = .keepAlways
