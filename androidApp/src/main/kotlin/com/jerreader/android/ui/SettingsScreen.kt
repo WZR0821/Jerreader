@@ -1259,7 +1259,7 @@ private fun HomeCredit(versionName: String) {
     ) {
         com.jerreader.shared.ui.StoreGroupLabel("Jerry Wong", Modifier.testTag("developerCredit"))
         Text(
-            "Jerreader $versionName 测试版",
+            "Jerreader $versionName",
             modifier = Modifier.testTag("appVersionLabel"),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurface
