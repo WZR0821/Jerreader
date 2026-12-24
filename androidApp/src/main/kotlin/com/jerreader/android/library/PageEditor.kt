@@ -260,13 +260,15 @@ internal fun PageEditor(model: ScreenshotComicImportViewModel, close: () -> Unit
             CircularProgressIndicator()
             Text("正在处理副本…")
         }
-        else Column(Modifier.fillMaxSize().padding(14.dp)) {
+        else Column(Modifier.fillMaxSize().padding(16.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ index-- }, enabled = index > 0) { Text("上一页") }
                 Text((index+1).toString() + " / " + rows.size)
                 TextButton({ index++ }, enabled = index+1 < rows.size) { Text("下一页") }
             }
-            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            // iOS: the picture at most 340 high, the controls under it; a spinner until it is drawn.
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 340.dp), contentAlignment = Alignment.Center) {
+                if (photo == null) CircularProgressIndicator(Modifier.padding(24.dp))
                 photo?.let { bitmap ->
                     val ratio = bitmap.width.toFloat() / bitmap.height
                     val w = minOf(maxWidth, maxHeight * ratio)

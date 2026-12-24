@@ -9,7 +9,6 @@ import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -201,20 +200,20 @@ private fun PhotoScanChoiceRow(
     glyph: (@Composable (Color, Modifier) -> Unit)? = null
 ) {
     val colors = LocalJerreaderColors.current
-    val shape = RoundedCornerShape(16.dp)
+    // iOS `PhotoScanSourceRow`: a light accent wash with no outline, a 36pt icon block.
+    val shape = RoundedCornerShape(14.dp)
     Row(
         Modifier
             .fillMaxWidth()
             .jerreaderCardClickable(onClick = onClick)
             .clip(shape)
-            .background(colors.paper)
-            .border(0.75.dp, colors.line, shape)
-            .padding(16.dp)
+            .background(colors.accentFill.copy(alpha = colors.accentFill.alpha * 0.35f))
+            .padding(14.dp)
             .testTag(tag),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(40.dp).background(colors.accentFill, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(36.dp).background(colors.accentFill, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
             if (glyph != null) glyph(colors.accent, Modifier.size(20.dp)) else JerreaderGlyph(icon, colors.accent, Modifier.size(20.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
