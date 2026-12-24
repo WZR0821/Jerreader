@@ -69,6 +69,7 @@
 		F25B00000000000000000003 /* LibraryShelfPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000002 /* LibraryShelfPolicy.swift */; };
 		F25B00000000000000000002 /* ReaderSelectionOutline.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000001 /* ReaderSelectionOutline.swift */; };
 		F26B00000000000000000001 /* ReaderWindowPlacement.swift in Sources */ = {isa = PBXBuildFile; fileRef = F26A00000000000000000001 /* ReaderWindowPlacement.swift */; };
+		F26B00000000000000000003 /* ReaderRuler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F26A00000000000000000003 /* ReaderRuler.swift */; };
 		F27B00000000000000000001 /* ReaderWindowInteraction.swift in Sources */ = {isa = PBXBuildFile; fileRef = F27A00000000000000000001 /* ReaderWindowInteraction.swift */; };
 		F29B00000000000000000001 /* ReaderWindowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = F29A00000000000000000001 /* ReaderWindowLayout.swift */; };
 		F2A300000000000000000001 /* ReaderWordWindowLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2A200000000000000000001 /* ReaderWordWindowLayer.swift */; };
@@ -388,6 +389,7 @@
 		F25A00000000000000000002 /* LibraryShelfPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryShelfPolicy.swift; sourceTree = "<group>"; };
 		F25A00000000000000000001 /* ReaderSelectionOutline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSelectionOutline.swift; sourceTree = "<group>"; };
 		F26A00000000000000000001 /* ReaderWindowPlacement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderWindowPlacement.swift; sourceTree = "<group>"; };
+		F26A00000000000000000003 /* ReaderRuler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderRuler.swift; sourceTree = "<group>"; };
 		F27A00000000000000000001 /* ReaderWindowInteraction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderWindowInteraction.swift; sourceTree = "<group>"; };
 		F29A00000000000000000001 /* ReaderWindowLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderWindowLayout.swift; sourceTree = "<group>"; };
 		F2A200000000000000000001 /* ReaderWordWindowLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderWordWindowLayer.swift; sourceTree = "<group>"; };
@@ -931,6 +933,7 @@
 				F25A00000000000000000006 /* MangaPageEraser.swift */,
 				F25A00000000000000000001 /* ReaderSelectionOutline.swift */,
 				F26A00000000000000000001 /* ReaderWindowPlacement.swift */,
+				F26A00000000000000000003 /* ReaderRuler.swift */,
 				F27A00000000000000000001 /* ReaderWindowInteraction.swift */,
 				F29A00000000000000000001 /* ReaderWindowLayout.swift */,
 				F2A200000000000000000001 /* ReaderWordWindowLayer.swift */,
@@ -1352,6 +1355,7 @@
 				F25B00000000000000000003 /* LibraryShelfPolicy.swift in Sources */,
 				F25B00000000000000000002 /* ReaderSelectionOutline.swift in Sources */,
 				F26B00000000000000000001 /* ReaderWindowPlacement.swift in Sources */,
+				F26B00000000000000000003 /* ReaderRuler.swift in Sources */,
 				F27B00000000000000000001 /* ReaderWindowInteraction.swift in Sources */,
 				F29B00000000000000000001 /* ReaderWindowLayout.swift in Sources */,
 				F2A300000000000000000001 /* ReaderWordWindowLayer.swift in Sources */,
