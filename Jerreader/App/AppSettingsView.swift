@@ -1486,6 +1486,9 @@ extension View {
             }
             .ignoresSafeArea(.container, edges: .bottom)
         }
+        // The mask cuts the page's own scene off under the bar too; drawn again
+        // behind it, the scene runs on to the top and only the rows fade.
+        .background(JerreaderCanvasBackground())
     }
 }
 
