@@ -2,7 +2,9 @@ package com.jerreader.android.reader
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -200,10 +202,17 @@ internal object ReaderTapEffect {
               before += line.length;
             });
 
+            // Opaque pieces under one opacity, their shared edges on whole pixels: no
+            // seams where two of them meet.
+            const tint = /^rgba\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)[\s,/]+([\d.]+)/.exec(options.fill);
+            const ink = tint ? 'rgb(' + tint[1] + ',' + tint[2] + ',' + tint[3] + ')' : options.fill;
+            const pixels = globalThis.devicePixelRatio || 1;
+            const snap = (value) => Math.round(value * pixels) / pixels;
             spread = viewport();
             const clip = "path('" + outline + "')";
             spread.style.cssText = css(boxed(0, 0, width, height).concat([
-              ['overflow', 'hidden'], ['-webkit-clip-path', clip], ['clip-path', clip]
+              ['overflow', 'hidden'], ['-webkit-clip-path', clip], ['clip-path', clip],
+              ['opacity', tint ? tint[4] : '1']
             ]));
             layer.appendChild(spread);
             // A long passage hurries: its furthest character starts within 480 ms.
@@ -226,8 +235,8 @@ internal object ReaderTapEffect {
               const count = Math.max(1, Math.round(line.length / step));
               const size = line.length / count;
               for (let k = 0; k < count; k += 1) {
-                const from = line.run + k * size - (k === 0 ? pad : 0);
-                const to = line.run + (k + 1) * size + (k === count - 1 ? pad : 0);
+                const from = snap(line.run + k * size) - (k === 0 ? pad : 0);
+                const to = snap(line.run + (k + 1) * size) + (k === count - 1 ? pad : 0);
                 const delay = Math.round(Math.abs(before + (k + 0.5) * size - start) / advance) * stepDelay;
                 longest = Math.max(longest, delay);
                 const cell = document.createElementNS(NS, 'rect');
@@ -236,7 +245,7 @@ internal object ReaderTapEffect {
                 cell.setAttribute('width', vertical ? high - low : to - from);
                 cell.setAttribute('height', vertical ? to - from : high - low);
                 cell.setAttribute('shape-rendering', 'crispEdges');
-                cell.style.cssText = css([['fill', options.fill], ['stroke', 'none']]);
+                cell.style.cssText = css([['fill', ink], ['stroke', 'none']]);
                 spread.appendChild(cell);
                 cell.animate([{ opacity: 0 }, { opacity: 1 }],
                   { duration: 440, delay: delay, easing: 'ease-out', fill: 'both' });
@@ -304,11 +313,20 @@ internal object ReaderTapEffect {
 
 /** The marker's [fill] as far as it has spread [elapsed] ms after the tap, within its [outline]. */
 internal fun DrawScope.drawTapSpread(outline: Path, cells: List<ReaderTapEffect.Cell>, elapsed: Float, fill: Color) {
+    val canvas = drawContext.canvas
     clipPath(outline) {
+        // Opaque pieces under one alpha: no seams where two of them meet.
+        canvas.saveLayer(outline.getBounds(), Paint().apply { alpha = fill.alpha })
         cells.forEach { cell ->
             val shown = ReaderTapEffect.easeOut((elapsed - cell.delayMillis) / ReaderTapEffect.CHARACTER_MILLIS)
-            if (shown > 0f) drawRect(fill.copy(alpha = fill.alpha * shown), cell.rect.topLeft, cell.rect.size)
+            if (shown > 0f) {
+                drawRect(
+                    fill.copy(alpha = shown), cell.rect.topLeft,
+                    Size(cell.rect.width + 0.5f, cell.rect.height + 0.5f)
+                )
+            }
         }
+        canvas.restore()
     }
 }
 

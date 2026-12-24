@@ -260,7 +260,7 @@ fun TranslationCardSurface(
 ) {
     val palette = jerreaderPalette
     val appear = if (origin != null) rememberReaderWindowAppear() else null
-    val shape = RoundedCornerShape(appear?.corner(JerreaderRadius.card) ?: JerreaderRadius.card)
+    val shape = RoundedCornerShape(JerreaderRadius.card)
     val row = remember(appear) { { index: Int -> appear?.row(index) ?: 1f } }
     val blurred = blurLevel > 0 && surfaceHasBlur()
     val paper = translationCardPaper(palette)

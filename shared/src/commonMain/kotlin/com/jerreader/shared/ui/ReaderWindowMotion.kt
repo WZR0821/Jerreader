@@ -26,7 +26,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -37,7 +36,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // 3.0.0 SPEC 9.3 and A.5: a reader window grows out of the tapped character and goes back into it.
-// The window is laid out at its final size from the start; only scale, corner and opacity move.
+// The window is laid out at its final size from the start; only scale, place and opacity move, all of
+// it in the layer, so no frame composes the window or redraws its glass.
 
 /** The size of the character the window starts from and ends in. */
 private val WINDOW_SEED = 24.dp
@@ -66,8 +66,6 @@ internal class ReaderWindowAppear {
 
     fun row(index: Int): Float =
         ((rows.value - ROW_FIRST_MILLIS - index * ROW_STEP_MILLIS) / ROW_FADE_MILLIS).coerceIn(0f, 1f)
-
-    fun corner(card: Dp): Dp = lerp(WINDOW_SEED_CORNER, card, size.value.coerceIn(0f, 1f))
 }
 
 @Composable

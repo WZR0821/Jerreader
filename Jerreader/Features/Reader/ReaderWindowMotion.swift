@@ -2,7 +2,7 @@ import SwiftUI
 
 // 3.0.0 SPEC 9.3 and A.5: a reader window grows out of the tapped character and
 // goes back into it. The window is laid out at its final size from the start;
-// only scale, corner and opacity move.
+// only scale, place and opacity move, so no frame redraws its glass or shadow.
 
 @MainActor
 enum ReaderWindowMotion {
@@ -29,8 +29,6 @@ enum ReaderWindowMotion {
 }
 
 extension EnvironmentValues {
-    /// The window's corner while it grows; nil: its own.
-    @Entry var readerWindowCorner: CGFloat? = nil
     /// Whether the window's rows have been told to come in.
     @Entry var readerWindowRowsShown = true
 }
@@ -55,7 +53,6 @@ struct ReaderWindowAppear: ViewModifier {
         let scale = startScale
         let offset = startOffset
         content
-            .environment(\.readerWindowCorner, grown || reduced ? nil : 48)
             .environment(\.readerWindowRowsShown, shown)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { new in
                 if frame == nil, !new.isEmpty { frame = new }
@@ -87,9 +84,14 @@ struct ReaderWindowAppear: ViewModifier {
             withAnimation(.easeInOut(duration: 0.18)) { shown = true }
             return
         }
-        withAnimation(.easeOut(duration: 0.09)) { shown = true }
-        withAnimation(.interpolatingSpring(stiffness: 330, damping: 29)) { placed = true }
-        withAnimation(.interpolatingSpring(stiffness: 210, damping: 21.5).delay(0.07)) { grown = true }
+        // A window's first layout (its text, its glass) can hold the main thread
+        // for a while, and a spring started before that is over by the next frame.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(16))
+            withAnimation(.easeOut(duration: 0.09)) { shown = true }
+            withAnimation(.interpolatingSpring(stiffness: 330, damping: 29)) { placed = true }
+            withAnimation(.interpolatingSpring(stiffness: 210, damping: 21.5).delay(0.07)) { grown = true }
+        }
     }
 
     private func aimClose() {

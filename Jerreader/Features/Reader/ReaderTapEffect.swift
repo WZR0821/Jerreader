@@ -109,6 +109,10 @@ enum ReaderTapEffect {
         container.frame = CGRect(origin: marker.frame.origin, size: host.bounds.size)
         let colour = CALayer()
         colour.frame = container.bounds
+        // Opaque pieces under one opacity: no seams where two of them meet.
+        let alpha = marker.fillColor?.alpha ?? 1
+        let ink = marker.fillColor?.copy(alpha: 1)
+        colour.opacity = Float(alpha)
         let mask = CAShapeLayer()
         mask.frame = container.bounds
         mask.path = outline
@@ -133,8 +137,11 @@ enum ReaderTapEffect {
         let now = container.convertTime(CACurrentMediaTime(), from: nil)
         for cell in cells {
             let piece = CALayer()
-            piece.frame = cell.rect
-            piece.backgroundColor = marker.fillColor
+            piece.frame = CGRect(
+                x: cell.rect.minX, y: cell.rect.minY,
+                width: cell.rect.width + 0.5, height: cell.rect.height + 0.5
+            )
+            piece.backgroundColor = ink
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0
             fade.toValue = 1
@@ -283,10 +290,17 @@ enum ReaderTapEffect {
           before += line.length;
         });
 
+        // Opaque pieces under one opacity, their shared edges on whole pixels: no
+        // seams where two of them meet.
+        const tint = /^rgba\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)[\s,/]+([\d.]+)/.exec(options.fill);
+        const ink = tint ? 'rgb(' + tint[1] + ',' + tint[2] + ',' + tint[3] + ')' : options.fill;
+        const pixels = globalThis.devicePixelRatio || 1;
+        const snap = (value) => Math.round(value * pixels) / pixels;
         spread = viewport();
         const clip = "path('" + outline + "')";
         spread.style.cssText = css(boxed(0, 0, width, height).concat([
-          ['overflow', 'hidden'], ['-webkit-clip-path', clip], ['clip-path', clip]
+          ['overflow', 'hidden'], ['-webkit-clip-path', clip], ['clip-path', clip],
+          ['opacity', tint ? tint[4] : '1']
         ]));
         layer.appendChild(spread);
         // A long passage hurries: its furthest character starts within 480 ms.
@@ -309,8 +323,8 @@ enum ReaderTapEffect {
           const count = Math.max(1, Math.round(line.length / step));
           const size = line.length / count;
           for (let k = 0; k < count; k += 1) {
-            const from = line.run + k * size - (k === 0 ? pad : 0);
-            const to = line.run + (k + 1) * size + (k === count - 1 ? pad : 0);
+            const from = snap(line.run + k * size) - (k === 0 ? pad : 0);
+            const to = snap(line.run + (k + 1) * size) + (k === count - 1 ? pad : 0);
             const delay = Math.round(Math.abs(before + (k + 0.5) * size - start) / advance) * stepDelay;
             longest = Math.max(longest, delay);
             const cell = document.createElementNS(NS, 'rect');
@@ -319,7 +333,7 @@ enum ReaderTapEffect {
             cell.setAttribute('width', vertical ? high - low : to - from);
             cell.setAttribute('height', vertical ? to - from : high - low);
             cell.setAttribute('shape-rendering', 'crispEdges');
-            cell.style.cssText = css([['fill', options.fill], ['stroke', 'none']]);
+            cell.style.cssText = css([['fill', ink], ['stroke', 'none']]);
             spread.appendChild(cell);
             cell.animate([{ opacity: 0 }, { opacity: 1 }],
               { duration: 440, delay: delay, easing: 'ease-out', fill: 'both' });

@@ -2069,7 +2069,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     @State private var sourceDialogDraftKey: String?
     /// 更多 is open: the small floating layer with the slider and the rows.
     @Environment(\.readerPanelOpen) private var paperPanel
-    @Environment(\.readerWindowCorner) private var windowCorner
     /// 更多 › 其他操作 is showing in place of the first rows.
     @State private var showsOtherActions = false
 
@@ -2101,7 +2100,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     @ViewBuilder
     private var card: some View {
-        let shape = RoundedRectangle(cornerRadius: windowCorner ?? JerreaderRadius.card, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: JerreaderRadius.card, style: .continuous)
         let dark = colorScheme == .dark
         VStack(spacing: 0) {
             overlayHeader

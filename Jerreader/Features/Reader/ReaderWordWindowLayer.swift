@@ -216,10 +216,9 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
     let isResized: Bool
     let handleGesture: HandleGesture
     let onMore: () -> Void
-    @Environment(\.readerWindowCorner) private var windowCorner
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: windowCorner ?? JerreaderRadius.card, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: JerreaderRadius.card, style: .continuous)
         VStack(spacing: 0) {
             header
                 .readerWindowRow(0)
