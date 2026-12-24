@@ -50,6 +50,8 @@ struct VocabularyView: View {
     @State private var exportFormat: LearningExportFormat = .csv
     @State private var isExporting = false
     @State private var reader: LearningReaderRequest?
+    /// The sentence whose note is being edited.
+    @State private var noteSeed: PersonalCardNote?
     /// Open only just after the page appears; see `LearningStagger`.
     @State private var staggerActive = true
 
@@ -94,6 +96,9 @@ struct VocabularyView: View {
         }
         .tint(JerreaderTheme.accent)
         .learningReaderCover($reader)
+        .navigationDestination(isPresented: Binding(get: { noteSeed != nil }, set: { if !$0 { noteSeed = nil } })) {
+            if let noteSeed { CardNoteEditor(seed: noteSeed) }
+        }
         .task {
             reload()
             try? await Task.sleep(for: LearningStagger.window)
@@ -629,7 +634,8 @@ struct VocabularyView: View {
                     NotebookSentenceRow(
                         item: item,
                         canOpen: LearningSourceAccess.canOpen(bookID: item.bookID, locatorJSON: item.locatorJSON, pageIndex: item.pageIndex, shelfIDs: shelf),
-                        onOpen: { open(item) }
+                        onOpen: { open(item) },
+                        onNote: { noteSeed = $0 }
                     )
                     .learningListCard(order: LearningStagger.order(of: item, in: items), active: staggerActive)
                     .swipeActions(edge: .trailing) {
@@ -827,6 +833,7 @@ private struct NotebookSentenceRow: View {
     let item: NotebookSentenceItem
     let canOpen: Bool
     let onOpen: () -> Void
+    let onNote: (PersonalCardNote) -> Void
 
     private func sentenceText(limit: Int?) -> some View {
         VStack(alignment: .leading, spacing: JerreaderSpacing.xs) {
@@ -869,21 +876,27 @@ private struct NotebookSentenceRow: View {
                 }
                 HStack(spacing: 8) {
                     if let title = item.bookTitle, !title.isEmpty {
-                        JerreaderLabel(title: title, icon: "book.closed", size: 13)
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
+                        HStack(spacing: 4) {
+                            JerreaderSymbol(name: "book.closed", size: 13)
+                            Text(title).lineLimit(1)
+                        }
+                        .font(.caption)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
+                        .accessibilityElement(children: .combine)
                     }
                     Spacer(minLength: 4)
+                    // A button, not a link: a link in a list row draws a chevron and takes the row's width.
                     if !item.favoriteKey.isEmpty && !item.favoriteKey.hasPrefix("demo|") {
-                        NavigationLink("笔记") {
-                            CardNoteEditor(seed: PersonalCardNote(word: false, card: item.favoriteKey,
+                        Button("笔记") {
+                            onNote(PersonalCardNote(word: false, card: item.favoriteKey,
                                 title: item.sourceText, book: item.bookTitle ?? ""))
-                        }.buttonStyle(.borderless)
+                        }
+                        .buttonStyle(.borderless).frame(minHeight: 34).fixedSize()
                     }
                     if canOpen {
                         Button("回到原文", action: onOpen)
                             .buttonStyle(LearningOutlineButtonStyle(compact: true))
+                            .fixedSize()
                             .accessibilityIdentifier("notebook-open-source")
                     }
                 }
