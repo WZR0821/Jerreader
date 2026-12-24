@@ -22,15 +22,25 @@ import kotlin.math.roundToInt
  * like the iOS identifiers) over what the layout does, the status-bar switch
  * (the immersive layout always hides the status bar, so the switch shows in
  * the standard one only, coming and going with the card's spring), the two
- * bar transparencies and 日语注音. These apply to every book.
+ * bar transparencies and 日语注音. These apply to every book. Where the bars are
+ * glass ([showsBarTransparency] false) the transparencies are left out, as on
+ * iOS; the stored values stay.
  */
 @Composable
-fun ReaderInterfaceSection(store: AndroidAppSettingsStore, modifier: Modifier = Modifier) {
+fun ReaderInterfaceSection(
+    store: AndroidAppSettingsStore,
+    modifier: Modifier = Modifier,
+    showsBarTransparency: Boolean = true
+) {
     val state by store.preferences.collectAsStateWithLifecycle()
     ReaderSheetCard(
         title = "阅读界面",
         modifier = modifier,
-        footer = "只调整控制栏背景，按钮保持清晰。日语注音仅显示在翻译卡片中；这些选项对所有书生效。"
+        footer = if (showsBarTransparency) {
+            "只调整控制栏背景，按钮保持清晰。日语注音仅显示在翻译卡片中；这些选项对所有书生效。"
+        } else {
+            "日语注音仅显示在翻译卡片中；这些选项对所有书生效。"
+        }
     ) {
         ReaderSheetPillRow(
             title = "界面布局",
@@ -45,10 +55,12 @@ fun ReaderInterfaceSection(store: AndroidAppSettingsStore, modifier: Modifier = 
             ReaderSheetDivider()
             ReaderSheetToggleRow("隐藏状态栏", state.immersiveReading, store::updateImmersiveReading)
         }
-        ReaderSheetDivider()
-        TransparencyRow("顶部栏透明度", state.topBarTransparency, store::updateTopBarTransparency)
-        ReaderSheetDivider()
-        TransparencyRow("底部栏透明度", state.bottomBarTransparency, store::updateBottomBarTransparency)
+        if (showsBarTransparency) {
+            ReaderSheetDivider()
+            TransparencyRow("顶部栏透明度", state.topBarTransparency, store::updateTopBarTransparency)
+            ReaderSheetDivider()
+            TransparencyRow("底部栏透明度", state.bottomBarTransparency, store::updateBottomBarTransparency)
+        }
         ReaderSheetDivider()
         ReaderSheetToggleRow("日语注音", state.japaneseFuriganaEnabled, store::updateJapaneseFurigana)
     }

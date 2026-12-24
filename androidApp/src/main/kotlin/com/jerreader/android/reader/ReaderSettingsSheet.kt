@@ -326,7 +326,8 @@ internal fun ReaderSettingsSheet(
                             if (comicSettings != null) {
                                 ComicBookSection(comicSettings, bookTitle)
                                 ComicDefaultsSection(comicSettings)
-                                ReaderInterfaceSection(graph.appSettings)
+                                // Over a comic page the bars are glass where the device can blur.
+                                ReaderInterfaceSection(graph.appSettings, showsBarTransparency = !comicBlur)
                                 BackgroundSection(appearance, onAppearanceChange)
                                 TranslationSection(
                                     graph,
