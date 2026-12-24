@@ -588,7 +588,7 @@ internal fun LibraryShelfSectionHeader(
                 text = detail,
                 modifier = Modifier.alignByBaseline().semantics { heading() },
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = jerreaderPalette.store.text,
+                color = jerreaderPalette.secondaryText,
                 maxLines = 1,
                 // A format filter puts its name before the count (2.5.0).
                 overflow = TextOverflow.Ellipsis
