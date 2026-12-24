@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -124,6 +125,8 @@ class ScreenshotComicImportViewModel(
         data object Reviewing : Stage
         /** [done] of [total] pages written; at the end, saving (not cancelled any more). */
         data class Writing(val done: Int, val total: Int) : Stage
+        /** The pictures could not be read: said on a page of its own, which ends the flow. */
+        data class Failed(val message: String) : Stage
     }
 
     var stage by mutableStateOf<Stage>(Stage.Idle)
@@ -379,8 +382,14 @@ class ScreenshotComicImportViewModel(
     }
 
     private fun fail(error: Throwable, backToReview: Boolean) {
-        errorMessage = error.message?.takeIf(String::isNotBlank) ?: "没有完成，请稍后重试。"
-        if (backToReview && analysis != null) stage = Stage.Reviewing else reset(cancelled = true)
+        val message = error.message?.takeIf(String::isNotBlank) ?: "没有完成，请稍后重试。"
+        if (backToReview && analysis != null) {
+            // Writing failed: the pages stay as they were set out.
+            errorMessage = message
+            stage = Stage.Reviewing
+        } else {
+            stage = Stage.Failed(message)
+        }
     }
 
     /** [cancelled]: left without writing anything, so 拍照导入's review page is told to come back. */
@@ -517,6 +526,7 @@ private fun ScreenshotImportStage(stage: ScreenshotComicImportViewModel.Stage, m
                     onCancel = if (saving) null else model::cancel
                 )
             }
+            is ScreenshotComicImportViewModel.Stage.Failed -> ScreenshotFailurePage(stage.message, model)
             ScreenshotComicImportViewModel.Stage.Idle -> Unit
         }
 }
@@ -535,6 +545,23 @@ private fun ScreenshotTopBar(title: String, onCancel: () -> Unit, action: String
                 emphasized = true,
                 modifier = Modifier.align(Alignment.CenterEnd).testTag("screenshot-comic-confirm")
             )
+        }
+    }
+}
+
+@Composable
+private fun ScreenshotFailurePage(message: String, model: ScreenshotComicImportViewModel) {
+    val colors = LocalJerreaderColors.current
+    Column(Modifier.fillMaxSize()) {
+        ScreenshotTopBar(title = if (model.source == ScreenshotComicSource.PHOTO) "拍照成册" else "截图成册", onCancel = model::cancel)
+        Column(
+            Modifier.fillMaxSize().padding(20.dp).testTag("screenshot-comic-failed"),
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            JerreaderGlyph(JerreaderIcon.WARNING, colors.secondaryText, Modifier.size(34.dp))
+            Text(message, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+            Button(onClick = model::cancel) { Text("好") }
         }
     }
 }
@@ -587,11 +614,14 @@ private fun ScreenshotTargetPage(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                if (model.source == ScreenshotComicSource.PHOTO) "共 ${stage.count} 页。" else "选了 ${stage.count} 张图片。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.secondaryText
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("放到哪里", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
+                Text(
+                    if (model.source == ScreenshotComicSource.PHOTO) "共 ${stage.count} 页。" else "选了 ${stage.count} 张图片。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.secondaryText
+                )
+            }
             ScreenshotChoiceRow(
                 title = "新建一本",
                 detail = if (model.source == ScreenshotComicSource.PHOTO) "排成一本新的拍照漫画" else "排成一本新的截图漫画",
@@ -734,13 +764,6 @@ private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel) {
                     )
                 }
         ) {
-            item(key = "edit", span = { GridItemSpan(maxLineSpan) }) {
-                Row {
-                    TextButton({ editing = true }, enabled = model.items.isNotEmpty(), modifier = Modifier.testTag("picture-editor")) { Text("编辑页面") }
-                    TextButton({ model.restoreEdit(true) }, enabled = model.edits.previous.isNotEmpty()) { Text("撤销编辑") }
-                    TextButton({ model.restoreEdit(false) }, enabled = model.edits.following.isNotEmpty()) { Text("重做") }
-                }
-            }
             item(key = "summary", span = { GridItemSpan(maxLineSpan) }) {
                 val lines = ScreenshotComicPlanning.summary(
                     model.items.map { read.batch.items[it.picture] },
@@ -760,6 +783,13 @@ private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel) {
                             color = if (index == 0) MaterialTheme.colorScheme.onSurface else colors.secondaryText
                         )
                     }
+                }
+            }
+            item(key = "edit", span = { GridItemSpan(maxLineSpan) }) {
+                Row {
+                    TextButton({ editing = true }, enabled = model.items.isNotEmpty(), modifier = Modifier.testTag("picture-editor")) { Text("编辑页面") }
+                    TextButton({ model.restoreEdit(true) }, enabled = model.edits.previous.isNotEmpty()) { Text("撤销编辑") }
+                    TextButton({ model.restoreEdit(false) }, enabled = model.edits.following.isNotEmpty()) { Text("重做") }
                 }
             }
             if (model.leftOut > 0) item(key = "too-many", span = { GridItemSpan(maxLineSpan) }) {
@@ -835,10 +865,8 @@ private fun ScreenshotReviewSettings(model: ScreenshotComicImportViewModel, read
                 Text(
                     when {
                         read.source == ScreenshotComicSource.PHOTO -> "每张照片按页面边框裁正，一页一张，不再裁边。"
-                        model.direction.isWebtoon && read.batch.suggestWebtoon ->
-                            "这批截图像是条漫（上下相接或很长），会去掉相邻截图重叠的部分，再重新切成页。"
-                        model.direction.isWebtoon -> "竖向条漫：截图上下拼接，去掉重叠的部分，再重新切成页。"
-                        else -> "一张截图一页，裁掉状态栏、工具栏和黑边。"
+                        model.direction.isWebtoon -> "竖向条漫：把截图上下拼成一条，去掉相邻截图重复的部分，再按空白处切页。"
+                        else -> "每张截图一页，裁掉状态栏和黑边、白边。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.secondaryText
@@ -863,28 +891,22 @@ private fun ScreenshotReviewSettings(model: ScreenshotComicImportViewModel, read
             is ScreenshotComicTarget.Existing -> {
                 Text("加到《${target.title}》", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    if (read.source == ScreenshotComicSource.PHOTO) {
-                        "现有 ${target.pageCount} 页 · ${target.direction.shortTitle}。每张照片一页，原有的页不变。"
-                    } else {
-                        "现有 ${target.pageCount} 页 · ${target.direction.shortTitle}。原来的页不会改动。"
+                    when {
+                        read.source == ScreenshotComicSource.PHOTO -> "每张照片一页，原有的页不变。"
+                        target.direction.isWebtoon -> "这本是竖向条漫：新截图接在条漫后面，和前一页重复的部分会去掉，再按空白处切页。原有的页不变。"
+                        else -> "每张截图一页，原有的页不变。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.secondaryText
                 )
-                JerreaderPillPicker(
-                    options = ScreenshotAppendPosition.entries.map { JerreaderPillOption(it, it.title) },
-                    selected = model.position,
-                    onSelect = { model.position = it }
-                )
-                Text(
-                    if (model.position == ScreenshotAppendPosition.END) {
-                        "加在第 ${target.pageCount} 页之后。"
-                    } else {
-                        "当前读到第 ${target.currentPage + 1} 页，加在这一页之后。"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.secondaryText
-                )
+                // Only when the page being read is not the last: otherwise both places are the same.
+                if (target.positionKnown && target.currentPage + 1 < target.pageCount) {
+                    JerreaderPillPicker(
+                        options = ScreenshotAppendPosition.entries.map { JerreaderPillOption(it, it.title) },
+                        selected = model.position,
+                        onSelect = { model.position = it }
+                    )
+                }
             }
         }
     }

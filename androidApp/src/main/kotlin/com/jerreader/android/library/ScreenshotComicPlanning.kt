@@ -132,36 +132,17 @@ object ScreenshotComicPlanning {
         else -> null
     }
 
-    /**
-     * The lines above the grid: how many pictures go in and, per kind of
-     * mark, how many and what was done with them.
-     */
+    /** The lines above the grid, as on iOS: how many go in, then how to change that. */
     fun summary(
         items: List<ScreenshotBatchItem>,
         included: List<Boolean>,
         source: ScreenshotComicSource = ScreenshotComicSource.SCREENSHOT
     ): List<String> {
-        val photo = source == ScreenshotComicSource.PHOTO
-        val lines = mutableListOf(
-            "共 ${items.size} ${if (photo) "页" else "张"}，收入 ${included.count { it }} ${if (photo) "页" else "张"}。" +
-                "长按拖动调整顺序，点一下切换收与不收。"
+        val unit = if (source == ScreenshotComicSource.PHOTO) "页" else "张"
+        return listOf(
+            "共 ${items.size} $unit，收入 ${included.count { it }} $unit。",
+            "长按拖动调整顺序，点一下切换收与不收。"
         )
-        if (photo) {
-            val dark = items.count { it.blank != ScreenshotBlankKind.NONE }
-            val repeated = items.count { it.blank == ScreenshotBlankKind.NONE && it.duplicate != ScreenshotDuplicate.NONE }
-            if (dark > 0) lines += "$dark 页几乎全黑或是空白，默认不收。"
-            if (repeated > 0) lines += "$repeated 页可能重复，请自己决定收不收。"
-            return lines
-        }
-        val black = items.count { it.blank == ScreenshotBlankKind.BLACK }
-        val solid = items.count { it.blank == ScreenshotBlankKind.SOLID }
-        val identical = items.count { it.blank == ScreenshotBlankKind.NONE && it.duplicate == ScreenshotDuplicate.IDENTICAL }
-        val similar = items.count { it.blank == ScreenshotBlankKind.NONE && it.duplicate == ScreenshotDuplicate.SIMILAR }
-        if (black > 0) lines += "$black 张是黑屏，可能是禁止截图的 App，默认不收。"
-        if (solid > 0) lines += "$solid 张是空白图，默认不收。"
-        if (identical > 0) lines += "$identical 张与其他图片完全相同，已跳过。"
-        if (similar > 0) lines += "$similar 张疑似重复，请自己决定收不收。"
-        return lines
     }
 
     /** Where added pages start: after the last page, or after the page being read. */

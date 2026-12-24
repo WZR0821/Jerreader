@@ -64,8 +64,7 @@ import com.jerreader.shared.ui.GlassBarTextButton
 import com.jerreader.shared.ui.JerreaderCameraGlyph
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderRotateRightGlyph
-import com.jerreader.shared.ui.JerreaderSheetDetent
-import com.jerreader.shared.ui.JerreaderSheetDialog
+import com.jerreader.shared.ui.JerreaderActionSheetDialog
 import com.jerreader.shared.ui.jerreaderCardClickable
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderPrimaryButton
@@ -150,17 +149,23 @@ fun PhotoScanSourceSheet(
     onTakePhoto: () -> Unit,
     onChooseFromAlbum: () -> Unit
 ) {
-    JerreaderSheetDialog(
-        title = "添加照片",
-        onDismiss = onDismiss,
-        initialDetent = JerreaderSheetDetent.Medium,
-        actionLabel = null
-    ) {
+    JerreaderActionSheetDialog(onDismiss = onDismiss) {
+        val scroll = rememberScrollState()
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp).testTag("photoScan.source"),
+            // Scrolls only when it must, so a pull on a row still pulls the card down.
+            Modifier.fillMaxWidth().verticalScroll(scroll, enabled = scroll.maxValue > 0)
+                .padding(bottom = 12.dp).testTag("photoScan.source"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Box(Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+                GlassBarTextButton(
+                    text = "取消",
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.CenterStart).testTag("photoScan.source.cancel")
+                )
+                Text("添加照片", modifier = Modifier.align(Alignment.Center),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+            }
             if (canTakePhoto) {
                 PhotoScanChoiceRow(
                     title = "拍照",
@@ -178,9 +183,6 @@ fun PhotoScanSourceSheet(
                 tag = "photoScan.source.library",
                 onClick = onChooseFromAlbum
             )
-            TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End).testTag("photoScan.source.cancel")) {
-                Text("取消")
-            }
         }
     }
 }

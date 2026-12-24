@@ -104,11 +104,8 @@ class ScreenshotComicPlanningTest {
         val items = listOf(plain, black, solid, identical, similar)
         assertEquals(
             listOf(
-                "共 5 张，收入 2 张。长按拖动调整顺序，点一下切换收与不收。",
-                "1 张是黑屏，可能是禁止截图的 App，默认不收。",
-                "1 张是空白图，默认不收。",
-                "1 张与其他图片完全相同，已跳过。",
-                "1 张疑似重复，请自己决定收不收。"
+                "共 5 张，收入 2 张。",
+                "长按拖动调整顺序，点一下切换收与不收。"
             ),
             ScreenshotComicPlanning.summary(items, items.map(ScreenshotComicPlanning::includedByDefault))
         )
@@ -160,9 +157,8 @@ class ScreenshotComicPlanningTest {
         val items = listOf(plain, black, solid, similar)
         assertEquals(
             listOf(
-                "共 4 页，收入 2 页。长按拖动调整顺序，点一下切换收与不收。",
-                "2 页几乎全黑或是空白，默认不收。",
-                "1 页可能重复，请自己决定收不收。"
+                "共 4 页，收入 2 页。",
+                "长按拖动调整顺序，点一下切换收与不收。"
             ),
             ScreenshotComicPlanning.summary(items, items.map(ScreenshotComicPlanning::includedByDefault), photo)
         )

@@ -80,7 +80,9 @@ sealed interface ScreenshotComicTarget {
         /** The page the reader is on, 0 first. */
         val currentPage: Int,
         val direction: ComicReadingDirection,
-        val language: String?
+        val language: String?,
+        /** False when no reading position was kept ([currentPage] is then 0). */
+        val positionKnown: Boolean = true
     ) : ScreenshotComicTarget
 }
 
@@ -217,13 +219,15 @@ class ScreenshotComicService(
         val file = store.resolvePublication(book.publicationFileName)
         val count = runCatching { ComicArchive.open(file).use { ComicArchive.pageEntries(it).size } }.getOrNull()
             ?.takeIf { it > 0 } ?: return null
+        val page = ComicPageRemap.pageIndex(book.locatorJson, count)
         return ScreenshotComicTarget.Existing(
             bookId = book.id,
             title = book.title,
             pageCount = count,
-            currentPage = ComicPageRemap.pageIndex(book.locatorJson, count) ?: 0,
+            currentPage = page ?: 0,
             direction = effectiveDirection(book),
-            language = book.language
+            language = book.language,
+            positionKnown = page != null
         )
     }
 
