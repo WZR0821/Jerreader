@@ -1047,10 +1047,12 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                                                     usageNote = "释义来自本次译文。",
                                                     providerIdentifier = translated.providerIdentifier
                                                 )
+                                                status = null
                                                 runCatchingActive {
                                                     graph.learningRecords.recordLookup(
                                                         entry,
-                                                        favorite = true
+                                                        favorite = true,
+                                                        counted = false
                                                     )
                                                 }.onSuccess { addedToVocabulary = true }
                                                     .onFailure { error ->
@@ -1076,6 +1078,7 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                                                     onFinished = { analyzing = false }
                                                 ) {
                                                     analyzing = true
+                                                    status = null
                                                     runCatchingActive {
                                                         service.explain(
                                                             ContextExplanationRequest(
