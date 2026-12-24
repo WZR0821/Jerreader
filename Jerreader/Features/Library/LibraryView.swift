@@ -1939,7 +1939,7 @@ private struct BookManagementView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(JerreaderCanvasBackground())
+            .background(JerreaderTheme.canvas)
             .navigationTitle("管理书籍")
             .navigationBarTitleDisplayMode(.inline)
             .disabled(isSaving)
@@ -2199,7 +2199,7 @@ private struct BatchBookManagementView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(JerreaderCanvasBackground())
+            .background(JerreaderTheme.canvas)
             .navigationTitle("批量整理")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

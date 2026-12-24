@@ -182,7 +182,8 @@ private struct ShelfViewport: View {
                         Text(kind.importTitle).font(.caption)
                     }.frame(width: 94, height: height * 0.84)
                         // Dark: the label board stays pale in most themes, so the card is dark paper.
-                        .foregroundStyle((appearance.dark ? appearance.palette.paperText : appearance.palette.text).storeColor)
+                        // Light: the board can be dark (清水展厅), so the words take the board's own colour.
+                        .foregroundStyle((appearance.dark ? appearance.palette.paperText : appearance.palette.shelfLabelText).storeColor)
                         .background { importCardFill }
                 }.buttonStyle(.plain).padding(.leading, 22).padding(.top, 34 + height * 0.16)
             } else {
