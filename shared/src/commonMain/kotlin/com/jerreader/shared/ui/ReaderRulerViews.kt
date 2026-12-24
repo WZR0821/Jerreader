@@ -325,7 +325,7 @@ fun ReaderRulerOverlay(
                     modifier = Modifier
                         .layout { measurable, constraints ->
                             val placeable = measurable.measure(
-                                constraints.copy(minWidth = 0, minHeight = 0, maxWidth = min(240.dp.roundToPx(), constraints.maxWidth))
+                                constraints.copy(minWidth = 0, minHeight = 0, maxWidth = min(drag.bounds.width.roundToInt(), constraints.maxWidth))
                             )
                             val inset = (ReaderRuler.THUMB_SIZE / 2).toFloat().dp.toPx()
                             val usable = max(drag.bounds.width - inset * 2, 1f)
@@ -339,12 +339,12 @@ fun ReaderRulerOverlay(
                                 placeable.place(x, (bottom - placeable.height).roundToInt())
                             }
                         }
-                        .jerreaderElevation(JerreaderElevation.CARD, CircleShape)
+                        // iOS's capsule is material with no shadow; the hairline keeps it off the page here.
                         .background(pageColor, CircleShape)
                         .border(0.5.dp, colors.line, CircleShape)
                         .padding(horizontal = 13.dp, vertical = 5.dp)
                         .testTag("reader-ruler-tip"),
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = ink,
                     maxLines = 1,
