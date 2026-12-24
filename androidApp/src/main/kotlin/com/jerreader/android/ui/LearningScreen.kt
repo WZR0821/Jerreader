@@ -714,7 +714,7 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                 ) {
                     runWordLookup(prepared, false)
                 }
-            }.onFailure { status = it.message ?: "翻译失败，请重试。" }
+            }.onFailure { status = it.message ?: "翻译没有完成，请稍后重试。" }
         }
     }
 
@@ -1270,7 +1270,7 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                                             savedFavorite = true
                                             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                                         }.onFailure { error ->
-                                            status = "收藏失败：${error.message ?: "请稍后重试。"}"
+                                            status = error.message ?: "收藏没有保存成功，请稍后重试。"
                                         }
                                     }
                                 }
