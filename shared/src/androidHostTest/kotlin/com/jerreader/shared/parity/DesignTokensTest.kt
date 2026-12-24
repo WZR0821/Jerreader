@@ -151,10 +151,13 @@ class DesignTokensTest {
                 val values = mapOf("canvas" to palette.canvas, "text" to palette.text,
                     "secondaryText" to palette.secondaryText, "accent" to palette.accent,
                     "homePaper" to palette.homePaper, "paperText" to palette.paperText,
-                    "paperSecondary" to palette.paperSecondary, "ribbon" to palette.ribbon,
+                    "paperSecondary" to palette.paperSecondary, "placeholder" to palette.placeholder, "ribbon" to palette.ribbon,
                     "success" to palette.success, "gold" to palette.gold, "danger" to palette.danger)
                 for ((key, value) in values) {
                     assertEquals(hexOf(source.getJSONObject(key)), value.toArgb().toLong() and 0xFFFFFF, "$theme $key")
+                }
+                for (surface in listOf(palette.homePaper, palette.canvas)) {
+                    assertTrue(SpineArt.contrast(palette.placeholder.toArgb(), surface.toArgb()) >= 3.0, theme.name)
                 }
                 val stops = source.getJSONObject("primaryButton").getJSONArray("stops")
                 assertEquals(stops.length(), palette.button.size)

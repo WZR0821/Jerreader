@@ -83,7 +83,7 @@ fun LearningPracticeScreen(
     onOpen: (String) -> Unit
 ) {
     val palette = jerreaderPalette
-    LearningPage(modifier) {
+    LearningPage(modifier, underDock = true) {
         item(key = "local") {
             Column {
                 Text(LearningLoop.LOCAL, style = JerreaderLearningType.headline)

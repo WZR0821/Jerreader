@@ -147,7 +147,7 @@ fun WordRecordDetailScreen(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         WordEntryActionTile("复制", JerreaderIcon.COPY, modifier = Modifier.weight(1f), onClick = {
                             clipboard.setText(AnnotatedString(listOfNotNull(record.surfaceForm, record.surfaceReading,
-                                record.definitionsText.replace(LearningRecordRepository.DEFINITION_SEPARATOR, "；"),
+                                record.definitionsText.replace(LearningRecordRepository.DEFINITION_SEPARATOR, "；").replace("。；", "。"),
                                 record.usageNote, record.inflectionNote, record.sentenceContext, record.aiAnalysis).joinToString("\n")))
                             notice = "已复制" to "词条内容已复制到剪贴板。"
                         })

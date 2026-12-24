@@ -305,13 +305,7 @@ fun SettingsScreen(
         // the reader's paper. The paper is a link rather than a control so
         // that 默认阅读排版's 同步应用到现有书籍 rule stays the only way a
         // paper reaches the books.
-        SettingsRoute.THEME -> SettingsPage(title = "界面主题", onBack = back, bottomBar = bottomBar) {
-            SettingsGroup(title = "预览", icon = JerreaderIcon.PALETTE) {
-                ThemePreviewCard(
-                    themeTitle = appPreferences.theme.title,
-                    readerTheme = appPreferences.defaultReaderAppearance.theme
-                )
-            }
+        SettingsRoute.THEME -> SettingsPage(title = "界面主题", underDock = true, onBack = back, bottomBar = bottomBar) {
             SettingsGroup(
                 title = "外观模式",
                 icon = JerreaderIcon.PALETTE,
@@ -817,7 +811,7 @@ private fun ThemeSwatch(
         val shape = RoundedCornerShape(10.dp)
         Box(Modifier.fillMaxWidth().padding(horizontal = 5.dp).height(104.dp).clip(shape)
             .border(if (isSelected) 2.dp else .7.dp, if (isSelected) tint else jerreaderPalette.line, shape),
-            contentAlignment = Alignment.TopEnd) {
+            contentAlignment = Alignment.TopStart) {
             Row(Modifier.fillMaxSize()) {
                 Box(Modifier.width(78.dp).fillMaxHeight()) {
                     com.jerreader.shared.ui.StoreThumbnail(choice, Modifier.fillMaxSize())
@@ -834,7 +828,7 @@ private fun ThemeSwatch(
             JerreaderGlyph(
                 JerreaderIcon.CHECK,
                 check,
-                Modifier
+                Modifier.padding(5.dp)
                     .size(28.dp)
                     .graphicsLayer {
                         val scale = 0.5f + 0.5f * shown

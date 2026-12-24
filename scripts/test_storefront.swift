@@ -163,6 +163,7 @@ enum StorefrontChecks {
                         check(label, surface)
                     }
                     check(p.accent, surface, 3)
+                    check(p.placeholder, surface, 3)
                 }
                 check(p.paperText, p.homePaper)
                 check(p.paperSecondary, p.homePaper)

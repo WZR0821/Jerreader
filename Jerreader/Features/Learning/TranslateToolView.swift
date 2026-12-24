@@ -802,7 +802,7 @@ struct TranslateToolView: View {
 
     private var sourceInput: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField(mode.placeholder, text: $inputText, axis: .vertical)
+            TextField(mode.placeholder, text: $inputText, prompt: Text(mode.placeholder).foregroundColor(JerreaderTheme.color(\.placeholder)), axis: .vertical)
                 .lineLimit(mode == .word ? 2 ... 4 : 3 ... 10)
                 .focused($isInputFocused)
                 .font(.body)

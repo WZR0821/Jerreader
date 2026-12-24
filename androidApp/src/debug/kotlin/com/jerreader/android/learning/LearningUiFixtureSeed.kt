@@ -51,7 +51,7 @@ internal object LearningUiFixtureSeed {
      * Writes the seed. [extraWords] > 1 adds new notebook words 単語2 ... 単語N (for the large-list test).
      * Returns the crop files it wrote under learning_media, so the caller can remove them.
      */
-    suspend fun seed(graph: AppGraph, db: JerreaderDatabase, now: Long, extraWords: Int, longCards: Boolean = false): List<String> {
+    suspend fun seed(graph: AppGraph, db: JerreaderDatabase, now: Long, extraWords: Int, longCards: Boolean = false, stress: String? = null): List<String> {
         val crops = mutableListOf<String>()
         val dao = db.learningDao()
 
@@ -115,6 +115,29 @@ internal object LearningUiFixtureSeed {
             )
         }
 
+        if (stress in listOf("word", "line", "comic")) {
+            val crop = if (stress == "comic") makeCrop(graph, "ドキドキ", tall = true).also { crops += it } else null
+            val text = "朝の駅で電車を待ちながら、毎日少しずつ日本語の本を読む。".repeat(4)
+            for (index in 1..20) {
+                when (stress) {
+                    "line" -> dao.upsertTranslationFavorite(TranslationFavoriteEntity(
+                        favoriteKey = "stress-" + index, sourceText = text + index, translatedText = "我每天等车时都会读一会儿书。".repeat(10),
+                        sourceLanguage = "ja", targetLanguage = "zh-Hans", providerIdentifier = "ui-fixture",
+                        bookId = BOOK_ID, bookTitle = BOOK_TITLE, locatorJson = BOOK_LOCATOR,
+                        createdAtEpochMillis = now - index, updatedAtEpochMillis = now - index))
+                    "comic" -> {
+                        val surface = "ドキドキ" + index
+                        val k = word(surface, "どきどき", "扑通，扑通。".repeat(15), surface, null, bookId = COMIC_ID, bookTitle = COMIC_TITLE)
+                        encounter("stress-" + index, k, COMIC_ID, COMIC_TITLE, surface, surface, "（心跳声）",
+                            COMIC_LOCATOR, page = 2, region = REGION, crop = crop, sound = true, firstSeen = now - DAY)
+                    }
+                    else -> word("食べる" + index, "たべる", (1..6).joinToString(LearningRecordRepository.DEFINITION_SEPARATOR) {
+                        "第" + it + "义。用餐，引申为依靠某种工作维持生活。たとえば小説を書いて食べる。"
+                    }, text, null)
+                }
+            }
+            return crops
+        }
         // 学习中, due today: answered once two days ago.
         val eat = word(
             "食べる", "たべる", if (!longCards) "吃" else listOf(
@@ -232,13 +255,14 @@ internal object LearningUiFixtureSeed {
     }
 
     /** A comic balloon drawn as a JPEG in the learning media folder (iOS `makeCrop`). */
-    private fun makeCrop(graph: AppGraph, text: String): String {
-        val bitmap = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)
+    private fun makeCrop(graph: AppGraph, text: String, tall: Boolean = false): String {
+        val bitmap = Bitmap.createBitmap(320, if (tall) 360 else 180, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.rgb(237, 237, 237))
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
         val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 3f }
         val bubble = RectF(30f, 24f, 290f, 156f)
+        if (tall) canvas.translate(0f, 90f)
         canvas.drawOval(bubble, fill)
         canvas.drawOval(bubble, stroke)
         val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {

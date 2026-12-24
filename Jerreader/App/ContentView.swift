@@ -97,12 +97,14 @@ struct ContentView: View {
                 Tab("学习", systemImage: AppTab.learning.symbol, value: AppTab.learning) {
                     LearningHubView(translationSettings: translationSettings, reminderReview: $reminderReview)
                         .environment(\.learningOpenLibrary, { selectedTab = .library })
+                        .environment(\.phoneDockInset, bottom)
                         .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: bottom).allowsHitTesting(false) }
                         .jerreaderTabSurface(themeColor)
                         .toolbar(pad ? .automatic : .hidden, for: .tabBar)
                 }
                 Tab("设置", systemImage: AppTab.settings.symbol, value: AppTab.settings) {
                     AppSettingsView(translationSettings: translationSettings, resetCount: settingsVisit)
+                        .environment(\.phoneDockInset, bottom)
                         .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: bottom).allowsHitTesting(false) }
                         .jerreaderTabSurface(themeColor)
                         .toolbar(pad ? .automatic : .hidden, for: .tabBar)

@@ -22,6 +22,8 @@ struct VocabularyView: View {
 
     @State private var data = NotebookData()
     @State private var paperOffset: CGFloat = 0
+    @Environment(\.phoneDockInset) private var dockInset
+    @State private var shelfOverflows = false
     @State private var previousFilter: String?
     @Environment(\.dynamicTypeSize) private var sizeCategory
     private var filterKey: String {
@@ -191,24 +193,42 @@ struct VocabularyView: View {
             .listRowSeparator(.hidden)
     }
 
-    /// 全部 and a cover for each book with words or sentences, by recent activity.
+    private var sheetMargin: CGFloat { JerreaderTheme.pagePadding + 11 }
+
+    private func paperRow<Content: View>(last: Bool = false, @ViewBuilder _ content: () -> Content) -> some View {
+        let radius: CGFloat = last ? drawerLook.palette.radii.drawer : 0
+        let shape = UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius)
+        return content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .listRowInsets(EdgeInsets(top: 0, leading: sheetMargin + 10, bottom: 0, trailing: sheetMargin + 10))
+            .listRowBackground(
+                shape.fill(JerreaderTheme.paper)
+                    .overlay(alignment: .bottom) {
+                        if !last { Rectangle().fill(JerreaderTheme.line).frame(height: 0.5).padding(.horizontal, 10) }
+                    }
+                    .padding(.horizontal, sheetMargin)
+            )
+            .listRowSeparator(.hidden)
+    }
+
+    /// The book and its cached spine stay identifiable after a filter change.
     @ViewBuilder
     private var shelfStrip: some View {
         let drawers = segment == .words && (menuFilter == .none || menuFilter == .soundEffect)
         if !data.shelf.isEmpty || drawers {
-            controlRow {
+            Group {
                 let layout = sizeCategory >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
                 VStack(spacing: 0) {
                     layout {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 10) {
-                                Button { bookID = nil } label: { shelfChip(title: "全部", count: nil, book: nil, selected: bookID == nil) }
+                            LazyHStack(alignment: .bottom, spacing: 3) {
+                                Button { bookID = nil } label: { NotebookSpine(selected: bookID == nil) }
                                     .accessibilityIdentifier("shelf-all")
                                     .accessibilityLabel("全部书籍")
                                 ForEach(data.shelf) { entry in
                                     Button { bookID = entry.bookID } label: {
-                                        shelfChip(
-                                            title: entry.title, count: entry.count,
+                                        NotebookSpine(
+                                            entry: entry,
                                             book: books.first { $0.id == entry.bookID }, selected: bookID == entry.bookID
                                         )
                                     }
@@ -216,7 +236,20 @@ struct VocabularyView: View {
                                     .accessibilityLabel("\(entry.title)，\(entry.count) 条")
                                 }
                             }
-                            .padding(.vertical, 2)
+                            .padding(2)
+                        }
+                        .frame(height: 136)
+                        .onScrollGeometryChange(for: Bool.self) { g in
+                            g.visibleRect.maxX + 1 < g.contentSize.width
+                        } action: { _, more in shelfOverflows = more }
+                        .mask {
+                            HStack(spacing: 0) {
+                                Color.black
+                                if shelfOverflows {
+                                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                                        .frame(width: 21)
+                                }
+                            }
                         }
                         .buttonStyle(.plain)
                         .frame(maxWidth: .infinity)
@@ -225,43 +258,45 @@ struct VocabularyView: View {
                     StoreShelf().accessibilityHidden(true)
                 }.background(StorePanel(kind: .hero))
             }
+            .listRowInsets(EdgeInsets(top: 4, leading: JerreaderTheme.pagePadding, bottom: 0, trailing: JerreaderTheme.pagePadding))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 
-    private func shelfChip(title: String, count: Int?, book: BookRecord?, selected: Bool) -> some View {
-        VStack(spacing: 4) {
-            ZStack(alignment: .topTrailing) {
-                Group {
-                    if let book {
-                        LibraryBookCoverView(book: book)
-                    } else {
-                        JerreaderTheme.mutedSurface.overlay { Text("全部").font(.footnote.weight(.semibold)) }
-                    }
-                }
-                .frame(width: 44, height: 62)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(selected ? JerreaderTheme.accent : JerreaderTheme.line, lineWidth: selected ? 2.5 : 0.5)
-                }
-                if let count {
-                    Text("\(count)")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundStyle(JerreaderTheme.onPrimaryAction)
-                        .padding(.horizontal, 5)
-                        .frame(minWidth: 18, minHeight: 18)
-                        .background(JerreaderTheme.accent, in: Capsule())
-                        .offset(x: 6, y: -6)
+    private struct NotebookSpine: View {
+        var entry: NotebookShelfEntry?
+        var book: BookRecord?
+        let selected: Bool
+        @State private var cached: SpineArt?
+
+        var body: some View {
+            VStack(spacing: 0) {
+                if let entry {
+                    let source = book ?? BookRecord(id: entry.bookID, title: entry.title, author: "",
+                                                    localFileName: "", fileFingerprint: entry.bookID.uuidString)
+                    let art = cached ?? SpineArt(fingerprint: source.fileFingerprint)
+                    let size = SpineArt.size(source.sourceFormat, pages: art.pages, shelf: 110)
+                    let slot = ShelfSlot(book: source, art: art, x: 0, width: size.width, height: size.height, face: false)
+                    BookBinding(slot: slot, angle: 0)
+                        .frame(width: slot.width, height: slot.height)
+                        .task(id: book.map { SpineCache.Source($0) }) {
+                            guard let book else { cached = nil; return }
+                            let loaded = await SpineCache.shared.art(SpineCache.Source(book))
+                            if !Task.isCancelled { cached = loaded }
+                        }
+                    Text("\(entry.count)").font(.caption2.monospacedDigit()).lineLimit(1)
+                } else {
+                    Text("全\n部").font(.footnote.bold()).frame(width: 32, height: 105)
+                        .background(JerreaderTheme.paper, in: RoundedRectangle(cornerRadius: 4))
                 }
             }
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(JerreaderTheme.text)
-                .lineLimit(1)
-                .frame(width: 58)
+            .foregroundStyle(JerreaderTheme.text)
+            .padding(3)
+            .overlay { if selected { RoundedRectangle(cornerRadius: 4).strokeBorder(JerreaderTheme.text, lineWidth: 1.4) } }
+            .contentShape(Rectangle())
+            .accessibilityAddTraits(selected ? .isSelected : [])
         }
-        .padding(.top, 6)
-        .contentShape(Rectangle())
     }
 
     /// 《书名》 48 词 · 7 句 · 待复习 6, with 练这本 and 继续读.
@@ -304,7 +339,7 @@ struct VocabularyView: View {
         return List {
             shelfStrip
             bookHeader
-            controlRow {
+            paperRow {
                 HStack(spacing: JerreaderSpacing.xs) {
                     LearningSearchField(text: $searchText, prompt: "搜索词语、原文或译文")
                     Menu {
@@ -338,15 +373,14 @@ struct VocabularyView: View {
                     .accessibilityIdentifier("notebook-filter-menu")
                     exportMenu
                 }
-                .padding(8).background(JerreaderTheme.paper)
-                .overlay(alignment: .top) { Rectangle().fill(JerreaderTheme.line).frame(height: 1) }
+                .padding(.vertical, 4)
                 .offset(y: paperOffset).clipped()
             }
             if items.isEmpty {
-                controlRow { wordsEmpty }
+                paperRow(last: true) { wordsEmpty }
             } else if menuFilter == .recent {
                 ForEach(historyDays(items)) { day in
-                    LearningDayHeading(title: day.title)
+                    paperRow { LearningDayHeading(title: day.title) }
                     ForEach(day.items) { wordRow($0, ordered: items) }
                 }
             } else {
@@ -357,6 +391,7 @@ struct VocabularyView: View {
         .frame(maxWidth: 960)
         .frame(maxWidth: .infinity)
         .scrollContentBackground(.hidden)
+        .contentMargins(.bottom, dockInset > 0 ? 25 : nil, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("notebook-words")
     }
@@ -463,12 +498,15 @@ struct VocabularyView: View {
     }
 
     private func wordRow(_ item: NotebookWordItem, ordered: [NotebookWordItem]) -> some View {
-        NavigationLink {
-            LearningWordDetailLoader(lookupKey: item.lookupKey)
-        } label: {
-            NotebookWordRow(item: item, showsStatus: item.isFavorite, dotTint: menuFilter == .recent ? dotTint(item) : nil)
+        paperRow(last: item.lookupKey == ordered.last?.lookupKey) {
+            NavigationLink {
+                LearningWordDetailLoader(lookupKey: item.lookupKey)
+            } label: {
+                NotebookWordRow(item: item, showsStatus: item.isFavorite, dotTint: menuFilter == .recent ? dotTint(item) : nil)
+                    .frame(minHeight: 68)
+            }
         }
-        .learningListCard(order: LearningStagger.order(of: item, in: ordered), active: staggerActive)
+        .learningStagger(order: LearningStagger.order(of: item, in: ordered), active: staggerActive)
         .swipeActions(edge: .trailing) {
             if menuFilter == .recent {
                 Button(role: .destructive) { removeFromHistory(item) } label: { Label("删除历史", systemImage: "trash") }
@@ -529,7 +567,7 @@ struct VocabularyView: View {
         return List {
             shelfStrip
             bookHeader
-            controlRow {
+            paperRow {
                 HStack(spacing: JerreaderSpacing.xs) {
                     LearningSearchField(text: $searchText, prompt: "搜索原文、译文或书名")
                     Menu {
@@ -546,8 +584,7 @@ struct VocabularyView: View {
                     .accessibilityIdentifier("notebook-source-menu")
                     exportMenu
                 }
-                .padding(8).background(JerreaderTheme.paper)
-                .overlay(alignment: .top) { Rectangle().fill(JerreaderTheme.line).frame(height: 1) }
+                .padding(.vertical, 4)
                 .offset(y: paperOffset).clipped()
             }
             if items.isEmpty {
@@ -590,6 +627,7 @@ struct VocabularyView: View {
         .frame(maxWidth: 960)
         .frame(maxWidth: .infinity)
         .scrollContentBackground(.hidden)
+        .contentMargins(.bottom, dockInset > 0 ? 25 : nil, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("notebook-sentences")
     }
@@ -701,37 +739,44 @@ struct NotebookWordRow: View {
     /// 2.10.0 (R3): the JLPT or exam level from the bundled lists, and the 中日同形异义 mark of an organised item.
     @State private var level: String?
     @State private var homograph = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if let dotTint {
-                        LearningKindDot(tint: dotTint)
-                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.bottom] + 5 }
-                    }
-                    Text(item.surface)
-                        .font(.system(.title2, design: .serif, weight: .bold))
-                    if item.lookupKey.hasPrefix("demo|") { LearningChip(text: "演示", tint: JerreaderTheme.secondaryText) }
-                    if showsStatus {
-                        LearningChip(text: item.status.title, tint: item.status.tint)
-                    }
-                    if let level {
-                        LearningChip(text: level, tint: JerreaderTheme.secondaryText).accessibilityIdentifier("notebook-level-tag")
-                    }
-                    if homograph {
-                        LearningChip(text: "中日同形异义", tint: JerreaderTheme.vermilion).accessibilityIdentifier("notebook-homograph-tag")
+        let large = typeSize >= .xxLarge
+        return HStack(alignment: .center, spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
+                let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) :
+                    AnyLayout(HStackLayout(alignment: .center, spacing: 5))
+                layout {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        if let dotTint { LearningKindDot(tint: dotTint) }
+                        Text(item.surface).font(.system(.title3, design: .serif, weight: .bold)).layoutPriority(1)
+                        if let reading = item.reading, !reading.isEmpty {
+                            Text(reading).font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
+                        }
+                    }.lineLimit(large ? 3 : 1).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 4) {
+                        if item.lookupKey.hasPrefix("demo|") { LearningChip(text: "演示", tint: JerreaderTheme.secondaryText) }
+                        if showsStatus { LearningChip(text: item.status.title, tint: item.status.tint) }
+                        if let level {
+                            LearningChip(text: level, tint: JerreaderTheme.secondaryText).accessibilityIdentifier("notebook-level-tag")
+                        }
+                        if homograph {
+                            LearningChip(text: "中日同形异义", tint: JerreaderTheme.vermilion).accessibilityIdentifier("notebook-homograph-tag")
+                        }
                     }
                 }
-                if let reading = item.reading, !reading.isEmpty {
-                    Text(reading).font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
-                }
-                Text(item.definition).font(.body).lineLimit(2)
-                if let seen = learningSeenLine(bookCount: item.bookCount, seenTotal: item.seenTotal) {
-                    Text(seen)
-                        .font(.caption)
-                        .foregroundStyle(JerreaderTheme.secondaryText)
-                        .accessibilityIdentifier("notebook-seen-line")
+                HStack(spacing: 5) {
+                    Text(item.definition).font(.subheadline).lineLimit(large ? 3 : 1)
+                    Spacer(minLength: 0)
+                    if let seen = learningSeenLine(bookCount: item.bookCount, seenTotal: item.seenTotal) {
+                        Text("见过 \(item.seenTotal) 次")
+                            .font(.caption)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
+                            .layoutPriority(1)
+                            .accessibilityLabel(seen)
+                            .accessibilityIdentifier("notebook-seen-line")
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

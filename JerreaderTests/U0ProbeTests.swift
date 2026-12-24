@@ -55,8 +55,9 @@ final class U0ProbeTests: XCTestCase {
             let image = try XCTUnwrap(key.draw())
             let data = try XCTUnwrap(image.dataProvider?.data)
             let pixels = try XCTUnwrap(CFDataGetBytePtr(data))
-            // The one-character title and the three bands leave the middle bare.
-            let center = image.bytesPerRow * (image.height / 2) + 4 * (image.width / 2)
+            // At the exact midpoint a horizontal cloth thread overlays the base.
+            // Sample the gap 1 pt away, inside the flat part of all three finishes.
+            let center = image.bytesPerRow * (image.height / 2 + Int(key.scale)) + 4 * (image.width / 2)
             for (channel, shift) in [16, 8, 0].enumerated() {
                 let expected = art.base >> shift & 255
                 XCTAssertLessThanOrEqual(abs(Int(pixels[center + channel]) - expected), 6,

@@ -165,7 +165,7 @@ fun LearningTodayScreen(
                     .widthIn(max = 720.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 12.dp),
+                    .padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 108.dp),
                 verticalArrangement = Arrangement.spacedBy(sectionGap)
             ) {
                 val data = overview

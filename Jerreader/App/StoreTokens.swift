@@ -62,6 +62,7 @@ struct StorePalette: Sendable {
     let veil: [UInt32]
     let highlight: UInt32
     let paperText: UInt32
+    let placeholder: UInt32
     let paperSecondary: UInt32
     let danger: UInt32
     let success: UInt32
@@ -133,6 +134,7 @@ extension StoreTheme {
         veil: [0x6BF7FAFA, 0x85F3F8F7],
         highlight: 0x668DBCE8,
         paperText: 0xFF24211B,
+        placeholder: 0xFF4C5A59,
         paperSecondary: 0xFF665F53,
         danger: 0xFFB8452F,
         success: 0xFF246345,
@@ -212,6 +214,7 @@ extension StoreTheme {
         veil: [0x750D1315, 0x8F0D1315],
         highlight: 0x388DBCE8,
         paperText: 0xFFE4EAE9,
+        placeholder: 0xFFA2B0AF,
         paperSecondary: 0xFF9DABAA,
         danger: 0xFFF08A6E,
         success: 0xFF72CC9E,
@@ -291,6 +294,7 @@ extension StoreTheme {
         veil: [0x80F9EED8, 0x9EF6E8CE],
         highlight: 0x66EBB56A,
         paperText: 0xFF24211B,
+        placeholder: 0xFF634C36,
         paperSecondary: 0xFF665F53,
         danger: 0xFFA32C22,
         success: 0xFF246345,
@@ -370,6 +374,7 @@ extension StoreTheme {
         veil: [0x5C1A0F08, 0x85160C06],
         highlight: 0x38EBB56A,
         paperText: 0xFFEFE3CD,
+        placeholder: 0xFFC3AA88,
         paperSecondary: 0xFFB9A386,
         danger: 0xFFF08A6E,
         success: 0xFF72CC9E,
@@ -449,6 +454,7 @@ extension StoreTheme {
         veil: [0x66FAF7FD, 0x8FF8F6FA],
         highlight: 0x66B7A9F0,
         paperText: 0xFF24211B,
+        placeholder: 0xFF5A536E,
         paperSecondary: 0xFF665F53,
         danger: 0xFFA83B27,
         success: 0xFF246345,
@@ -528,6 +534,7 @@ extension StoreTheme {
         veil: [0x66121020, 0x8F121020],
         highlight: 0x38B7A9F0,
         paperText: 0xFFE4EAE9,
+        placeholder: 0xFFB1A8CA,
         paperSecondary: 0xFF9DABAA,
         danger: 0xFFF08A6E,
         success: 0xFF72CC9E,
@@ -607,6 +614,7 @@ extension StoreTheme {
         veil: [0x6BF3F4F3, 0x99F0F1F0],
         highlight: 0x66C3CAD4,
         paperText: 0xFF24211B,
+        placeholder: 0xFF54585B,
         paperSecondary: 0xFF665F53,
         danger: 0xFF9E3522,
         success: 0xFF246345,
@@ -686,6 +694,7 @@ extension StoreTheme {
         veil: [0x66121415, 0x94121415],
         highlight: 0x38C3CAD4,
         paperText: 0xFFE4EAE9,
+        placeholder: 0xFFA5A9AC,
         paperSecondary: 0xFF9DABAA,
         danger: 0xFFF08A6E,
         success: 0xFF72CC9E,

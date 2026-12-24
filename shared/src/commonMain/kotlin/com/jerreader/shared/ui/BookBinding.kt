@@ -42,6 +42,13 @@ internal data class ShelfSlot(
     }
 }
 
+/** Use the same cached spine face and proportions in the learning cabinet. */
+@Composable
+fun CabinetSpine(book: LibraryBook, art: SpineArt, column: HomeColumnContent) {
+    val slot = remember(book, art) { ShelfSlot.line(listOf(book), 110f, false, mapOf(book.id to art)).single() }
+    Box(Modifier.requiredSize(slot.width.dp, slot.height.dp)) { SpinePlate(slot, column) }
+}
+
 /** The U0 projection. Both faces are the book's own and share a hinge. */
 @Composable
 internal fun BookBinding(slot: ShelfSlot, turn: Float, center: Float, y: Float,

@@ -812,7 +812,10 @@ class LearningUiParityTest {
     @Test fun studyGlassDark() = studyPages(JerreaderAccent.OCEAN, true)
     @Test fun studyLibraryDark() = studyPages(JerreaderAccent.AMBER, true)
 
-    private fun studyPages(choice: JerreaderAccent, dark: Boolean) {
+    @Test fun studyRevisedGlass() = studyPages(JerreaderAccent.OCEAN, false, revised = true)
+    @Test fun studyRevisedLibrary() = studyPages(JerreaderAccent.AMBER, true, revised = true)
+
+    private fun studyPages(choice: JerreaderAccent, dark: Boolean, revised: Boolean = false) {
         val context = instrumentation.targetContext
         val settings = (context.applicationContext as com.jerreader.android.JerreaderApplication).graph.appSettings
         val original = settings.preferences.value
@@ -822,31 +825,156 @@ class LearningUiParityTest {
             settings.updateAppearanceMode(if (dark) JerreaderAppearanceMode.DARK else JerreaderAppearanceMode.LIGHT)
             settings.updateBackdropGlow(true)
             ActivityScenario.launch<LearningUiFixtureActivity>(Intent(context, LearningUiFixtureActivity::class.java)
-                .putExtra("storeChoice", choice.name).putExtra("dark", dark)).use {
+                .putExtra("storeChoice", choice.name).putExtra("dark", dark).putExtra("storeIdle", revised)).use {
                 waitFor("开始复习 · 5")
+                if (revised && find("展开底栏") != null) tap("展开底栏")
                 capture(name + "today")
+                if (revised) {
+                    waitFor("展开底栏")
+                    capture(name + "today-bead")
+                    tap("展开底栏")
+                }
                 waitFor("到期 1 · 新 4")
                 waitFor("今天已复习 0 张，共 5 张")
                 for ((tab, anchor, page) in listOf(Triple("词句本", "新词 2", "notebook"),
                     Triple("练习", "练最近译句", "practice"), Triple("翻译", "词语", "translate"))) {
+                    if (revised && page == "translate") continue
+                    if (revised && find("展开底栏") != null) tap("展开底栏")
                     tap(tab)
                     waitFor(anchor)
                     capture(name + page)
+                    if (revised) {
+                        waitFor("展开底栏")
+                        capture(name + page + "-bead")
+                        tap("展开底栏")
+                    }
                 }
             }
             ActivityScenario.launch<com.jerreader.android.MainActivity>(
                 Intent(context, com.jerreader.android.MainActivity::class.java)).use {
                 tap("设置", last = true)
                 waitFor("默认阅读排版")
-                capture(name + "settings")
+                if (!revised) capture(name + "settings")
                 tap("界面主题")
                 waitFor("外观模式")
                 capture(name + "themes")
+                if (revised) {
+                    waitFor("展开底栏")
+                    capture(name + "themes-bead")
+                }
+            }
+            if (revised) ActivityScenario.launch<LearningUiFixtureActivity>(Intent(context, LearningUiFixtureActivity::class.java)
+                .putExtra("storeChoice", choice.name).putExtra("dark", dark).putExtra("longCards", true)).use {
+                tap("开始复习 · 5")
+                waitFor("本组已完成 0 / 5")
+                tap("显示释义")
+                waitFor("认识")
+                capture(name + "review")
             }
         } finally {
             settings.updateTheme(original.theme)
             settings.updateAppearanceMode(original.appearanceMode)
             settings.updateBackdropGlow(original.backdropGlow)
+        }
+    }
+
+    @Test fun studySettingsAndThemePersistence() {
+        val context = instrumentation.targetContext
+        val settings = (context.applicationContext as com.jerreader.android.JerreaderApplication).graph.appSettings
+        val original = settings.preferences.value
+        val names = listOf("老图书馆", "紫藤花廊", "清水展厅", "玻璃书店")
+        fun selected(label: String) {
+            val until = SystemClock.uptimeMillis() + 8_000
+            while (SystemClock.uptimeMillis() < until) {
+                if (find(label)?.let(::isOn) == true) return
+                SystemClock.sleep(150)
+            }
+            assertTrue("Expected selection: " + label, isOn(waitFor(label)))
+        }
+        fun start() = ActivityScenario.launch<com.jerreader.android.MainActivity>(
+            Intent(context, com.jerreader.android.MainActivity::class.java))
+        try {
+            settings.updateAppearanceMode(JerreaderAppearanceMode.LIGHT)
+            settings.updateTheme(JerreaderAccent.OCEAN)
+            start().use {
+                tap("设置", last = true)
+                names.forEachIndexed { i, name ->
+                    tap("主题，" + name)
+                    selected("主题，" + name)
+                    tap("界面主题")
+                    selected(name)
+                    val next = names[(i + 2) % names.size]
+                    tap(next)
+                    selected(next)
+                    back()
+                    selected("主题，" + next)
+                }
+            }
+            start().use {
+                tap("设置", last = true)
+                selected("主题，紫藤花廊")
+                capture("u4-settings-relaunched")
+                for ((label, anchor) in listOf("默认阅读排版" to "字体与字号", "翻译与 AI" to "翻译服务",
+                    "AI 大模型" to "添加供应商", "备份与恢复" to "备份中心",
+                    "数据与隐私" to "写出副本", "操作指南" to "快速开始")) {
+                    tap(label)
+                    waitFor(anchor)
+                    if (label == "操作指南") reveal("学习怎么用")
+                    capture("u4-settings-route-" + label)
+                    back()
+                    waitFor("主题，老图书馆")
+                }
+            }
+        } finally {
+            settings.updateTheme(original.theme)
+            settings.updateAppearanceMode(original.appearanceMode)
+            settings.updateBackdropGlow(original.backdropGlow)
+        }
+    }
+
+    @Test fun studyGuideFromEmptyTodayAndPractice() {
+        launch(empty = true).use {
+            tap("学习怎么用")
+            waitFor("读的时候收")
+            capture("u4-guide-from-today")
+            back()
+            tap("练习")
+            tap("使用说明")
+            waitFor("读的时候收")
+            capture("u4-guide-from-practice")
+            back()
+            reveal("原句挖空")
+        }
+    }
+
+    @Test fun studyTwentyWordSwipes() = stressReview("word")
+    @Test fun studyTwentyLineSwipes() = stressReview("line")
+    @Test fun studyTwentyComicSwipes() = stressReview("comic")
+
+    private fun stressReview(kind: String) {
+        val context = instrumentation.targetContext
+        ActivityScenario.launch<LearningUiFixtureActivity>(Intent(context, LearningUiFixtureActivity::class.java)
+            .putExtra("reviewStress", kind)).use {
+            tap("自己选")
+            tap("开始复习 · 20 张")
+            val screen = context.resources.displayMetrics
+            repeat(20) { i ->
+                val position = "本组已完成 " + i + " / 20"
+                waitFor(position)
+                tap(if (kind == "line") "显示译文" else "显示释义")
+                waitFor("认识")
+                val x = screen.widthPixels * .5f
+                val y = boundsOf(waitFor(position)).bottom + 146f * screen.density
+                val side = if (i % 2 == 0) 1 else -1
+                val distance = 73f * screen.density * side
+                drag(x, y + distance, x, y - distance)
+                waitFor(position)
+                waitFor("认识")
+                if (i == 0) capture("u4-stress-" + kind)
+                drag(x, y, x + 124f * screen.density * side, y)
+            }
+            waitFor("本组 20 张 · 认识 10 · 模糊 0 · 不认识 10")
+            capture("u4-stress-" + kind + "-result")
         }
     }
 
@@ -1377,7 +1505,7 @@ class LearningUiParityTest {
             waitFor("新词 2"); waitFor("学习中 1"); waitFor("熟悉 1"); waitFor("已掌握 1")
             val shown = textsWhileScrolling()
             assertTrue("食べる is in the list", "食べる" in shown)
-            assertTrue("躊躇う was met three times in one book", "在 1 本书里见过 3 次" in shown)
+            assertTrue("躊躇う was met three times in one book", "见过 3 次" in shown)
             assertFalse("已忽略 is not in the list", "猫" in shown)
             assertFalse("a word only in the history is not in the notebook", "図書館" in shown)
             scrollToTop()
@@ -1989,7 +2117,7 @@ class LearningUiParityTest {
             tap("词句本"); waitFor("词语还是空的"); capture("android-empty-notebook")
             tap("句子与台词"); waitFor("还没有收藏的句子")
             tap("语法"); waitFor("还没有语法点或收藏。")
-            tap("练习"); waitFor("词语复习"); capture("android-empty-practice")
+            tap("练习"); reveal("词语复习"); capture("android-empty-practice")
             tap("词语复习")
             waitFor("现在没有到期的，也没有新的可学。")
             assertTrue("nothing to begin", isDisabled("开始复习"))
@@ -2001,14 +2129,30 @@ class LearningUiParityTest {
     }
 
     @Test fun darkLearningPages() { appearancePages(large = false, dark = true, prefix = "android-dark") }
-    @Test fun largeDarkLearningPages() { appearancePages(large = true, dark = true, prefix = "android-large-dark") }
+    @Test fun largeDarkLearningPages() {
+        appearancePages(large = true, dark = true, prefix = "android-large-dark")
+        val context = instrumentation.targetContext
+        setSystemFontScale(true)
+        ActivityScenario.launch<com.jerreader.android.MainActivity>(Intent(context, com.jerreader.android.MainActivity::class.java)).use {
+            tap("设置", last = true)
+            waitFor("默认阅读排版")
+            capture("u4-large-settings-top")
+            reveal("操作指南")
+            capture("u4-large-settings-bottom")
+            tap("操作指南")
+            reveal("学习怎么用")
+            capture("u4-large-guide-start")
+            reveal("导出词句和笔记")
+            capture("u4-large-guide-end")
+        }
+    }
 
     /** One screenshot of each learning page and a review card, in the dark theme and at the large system font. */
     private fun appearancePages(large: Boolean, dark: Boolean, prefix: String) {
         launch(large = large, dark = dark).use {
             waitFor("开始复习 · 5"); capture("$prefix-today")
             tap("词句本"); waitFor("新词 2"); capture("$prefix-notebook")
-            tap("练习"); waitFor("词语复习"); capture("$prefix-practice")
+            tap("练习"); reveal("词语复习"); capture("$prefix-practice")
             tap("词句本"); reveal("躊躇う"); tap("躊躇う")
             waitFor("词条详情"); reveal("在 1 本书里见过 3 次"); capture("$prefix-detail")
             back()

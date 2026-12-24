@@ -59,6 +59,7 @@ struct ReviewSessionView: View {
     @State private var bookVotes: [UUID: Int] = [:]
     @State private var current: ReviewCardContext?
     @State private var revealed = false
+    @State private var moreBelow = false
     @State private var locked = false
     @State private var shift = CGSize.zero
     @State private var leaving = false
@@ -230,6 +231,15 @@ struct ReviewSessionView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(20)
                     .animation(stateAnimation, value: revealed)
             }
+            .onScrollGeometryChange(for: Bool.self) { g in
+                g.visibleRect.maxY + 1 < g.contentSize.height
+            } action: { _, more in moreBelow = more }
+            .overlay(alignment: .bottom) {
+                if moreBelow {
+                    LinearGradient(colors: [.clear, JerreaderTheme.paper], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 16).allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
             .scrollDisabled(horizontal == true || locked)
             .background { paper }
             .contentShape(Rectangle())
@@ -242,7 +252,7 @@ struct ReviewSessionView: View {
             .offset(reduceMotion ? .zero : shift)
             .opacity(leaving && (reduceMotion || shift.height > 0) ? 0 : 1)
         }
-        .frame(height: min(372, max(240, viewport - (bookTitle == nil ? 262 : 298))))
+        .frame(height: min(460, max(240, viewport - (bookTitle == nil ? 262 : 298))))
         .padding(.bottom, 14 * CGFloat(depth))
     }
 
@@ -341,8 +351,10 @@ struct ReviewSessionView: View {
                     if let reading = word.reviewReading, !reading.isEmpty {
                         Text(reading).font(.title3).foregroundStyle(JerreaderTheme.secondaryText)
                     }
-                    Text(word.definitions.joined(separator: "；"))
-                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(Array(word.definitions.enumerated()), id: \.offset) { i, text in
+                        Text(word.definitions.count > 1 ? "\(i + 1). \(text)" : text)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if let encounter = item.encounter {
                         if encounter.cropFileName != nil, let text = encounter.sentence {
                             labelled("识字原文", text)

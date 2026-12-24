@@ -255,7 +255,7 @@ fun JerreaderSearchField(
                 Text(
                     text = placeholder,
                     style = JerreaderLearningType.body,
-                    color = colors.secondaryText.copy(alpha = .3f),
+                    color = jerreaderPalette.store.placeholder,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

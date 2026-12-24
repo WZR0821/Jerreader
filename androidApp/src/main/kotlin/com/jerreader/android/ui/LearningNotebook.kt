@@ -28,6 +28,13 @@ import com.jerreader.android.learning.QuizQuestionView
 import com.jerreader.android.learning.QuizRepository
 import com.jerreader.android.data.LearningAnswer
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
+import com.jerreader.shared.ui.CabinetSpine
+import com.jerreader.shared.ui.SpineArt
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -248,7 +255,6 @@ fun LearningNotebookScreen(
     }
     val canExport = data.words.any { it.isFavorite && !it.lookupKey.startsWith("demo|") } ||
         data.sentences.any { !it.favoriteKey.startsWith("demo|") }
-    val coverOf = remember(books) { books.associate { it.id to it.coverFileName } }
     val titleOf = remember(books) { books.associate { it.id to it.title } }
     val bookOf = remember(books) { books.associate { it.id to it.toDomain() } }
 
@@ -278,7 +284,6 @@ fun LearningNotebookScreen(
                     notebookShelfItems(
                         graph = graph,
                         shelf = data.shelf,
-                        coverOf = coverOf,
                         bookOf = bookOf,
                         selectedBookId = bookId,
                         onSelectBook = { bookId = it },
@@ -415,7 +420,7 @@ private fun NotebookWordsList(
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier.widthIn(max = 960.dp).fillMaxSize().testTag("notebook-words"),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
+            contentPadding = PaddingValues(top = 8.dp, bottom = 108.dp)
         ) {
             shelfSection()
             item(key = "controls", contentType = "controls") {
@@ -476,14 +481,14 @@ private fun NotebookWordsList(
                 }
             } else if (menu == NotebookWordMenuFilter.RECENT) {
                 days.forEach { day ->
-                    item(key = "day:${day.date}", contentType = "day") { JerreaderLearningDayHeading(day.title) }
+                    item(key = "day:${day.date}", contentType = "day") { Box(Modifier.notebookPaper()) { JerreaderLearningDayHeading(day.title) } }
                     items(day.items, key = { "word:${it.lookupKey}" }, contentType = { "word" }) { word ->
                         NotebookWordCard(
                             graph = graph,
                             item = word,
                             showsStatus = word.isFavorite,
                             dotTint = if (word.isFavorite) palette.accent else quiet,
-                            recent = true,
+                            recent = true, last = word.lookupKey == days.last().items.last().lookupKey,
                             onOpen = { onOpenWord(word.lookupKey) }
                         )
                     }
@@ -495,7 +500,7 @@ private fun NotebookWordsList(
                         item = word,
                         showsStatus = word.isFavorite,
                         dotTint = null,
-                        recent = false,
+                        recent = false, last = word.lookupKey == rows.last().lookupKey,
                         onOpen = { onOpenWord(word.lookupKey) }
                     )
                 }
@@ -611,57 +616,50 @@ private fun NotebookWordCard(
     showsStatus: Boolean,
     dotTint: Color?,
     recent: Boolean,
+    last: Boolean,
     onOpen: () -> Unit
 ) {
     var menuOpen by remember(item.lookupKey) { mutableStateOf(false) }
     val secondary = MaterialTheme.colorScheme.plainSecondary
-    Box(Modifier.testTag("notebook-word-${item.lookupKey}")) {
-        JerreaderRecordCard(onClick = onOpen, onLongClick = { menuOpen = true }) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (dotTint != null) JerreaderKindDot(dotTint)
-                        Text(
-                            text = item.surface,
-                            modifier = Modifier.weight(1f, fill = false),
-                            style = JerreaderLearningType.title2.copy(
-                                fontFamily = jerreaderSerifFamily(item.surface),
-                                fontWeight = FontWeight.Bold
-                            ),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (item.lookupKey.startsWith("demo|")) JerreaderLearningChip("演示", tint = jerreaderPalette.secondaryText)
-                        if (showsStatus) LearningStatusChip(item.status)
-                        item.levelLabel?.let {
-                            // iOS `LearningChip(text: level, tint: .secondary)`: a grey chip, not the accent one.
-                            JerreaderLearningChip(it, Modifier.testTag("notebook-level-${item.lookupKey}"), tint = jerreaderPalette.secondaryText)
-                        }
-                        if (item.isHomograph) {
-                            JerreaderLearningChip(
-                                com.jerreader.shared.ai.WordCardRules.HOMOGRAPH_LABEL, Modifier.testTag("notebook-homograph-tag"),
-                                tint = jerreaderPalette.vermilion
-                            )
+    val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.25f
+    Box(Modifier.notebookPaper(last).testTag("notebook-word-"+item.lookupKey)) {
+        Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true })
+            .heightIn(min = 68.dp).padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                val marked: @Composable () -> Unit = {
+                    if (item.lookupKey.startsWith("demo|")) JerreaderLearningChip("演示", tint = jerreaderPalette.secondaryText)
+                    if (showsStatus) LearningStatusChip(item.status)
+                    item.levelLabel?.let {
+                        JerreaderLearningChip(it, Modifier.testTag("notebook-level-"+item.lookupKey), tint = jerreaderPalette.secondaryText)
+                    }
+                    if (item.isHomograph) JerreaderLearningChip(com.jerreader.shared.ai.WordCardRules.HOMOGRAPH_LABEL,
+                        Modifier.testTag("notebook-homograph-tag"), tint = jerreaderPalette.vermilion)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (dotTint != null) JerreaderKindDot(dotTint)
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(item.surface, Modifier.weight(1.5f, fill = false), maxLines = if (large) 3 else 1,
+                            overflow = TextOverflow.Ellipsis, style = JerreaderLearningType.title3.copy(
+                                fontFamily = jerreaderSerifFamily(item.surface), fontWeight = FontWeight.Bold))
+                        item.reading?.takeIf(String::isNotBlank)?.let {
+                            Text(it, Modifier.weight(1f, fill = false), style = JerreaderLearningType.caption,
+                                color = secondary, maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    item.reading?.takeIf(String::isNotBlank)?.let {
-                        Text(it, style = JerreaderLearningType.subheadline, color = secondary)
-                    }
-                    if (item.definition.isNotBlank()) {
-                        Text(item.definition, style = JerreaderLearningType.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    learningSeenLine(item.bookCount, item.seenTotal)?.let {
-                        Text(it, style = JerreaderLearningType.caption, color = secondary, modifier = Modifier.testTag("notebook-seen-line"))
+                    if (!large) marked()
+                }
+                if (large) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { marked() }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(item.definition, Modifier.weight(1f), style = JerreaderLearningType.subheadline,
+                        maxLines = if (large) 3 else 1, overflow = TextOverflow.Ellipsis)
+                    learningSeenLine(item.bookCount, item.seenTotal)?.let { full ->
+                        Text("见过 " + item.seenTotal + " 次", style = JerreaderLearningType.caption, color = secondary,
+                            modifier = Modifier.semantics { contentDescription = full }.testTag("notebook-seen-line"))
                     }
                 }
-                item.cropFileName?.let { crop -> LearningCropImage(graph, crop, thumbnail = true) }
-                // iOS: the row is a NavigationLink, so the system chevron closes it on the right.
-                JerreaderGlyph(
-                    icon = JerreaderIcon.CHEVRON_RIGHT,
-                    tint = MaterialTheme.colorScheme.plainTertiary,
-                    modifier = Modifier.align(Alignment.CenterVertically).size(14.dp)
-                )
             }
+            item.cropFileName?.let { crop -> LearningCropImage(graph, crop, thumbnail = true) }
         }
         NotebookMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
             if (recent) {
@@ -708,7 +706,7 @@ private fun NotebookSentencesList(
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier.widthIn(max = 960.dp).fillMaxSize().testTag("notebook-sentences"),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
+            contentPadding = PaddingValues(top = 8.dp, bottom = 108.dp)
         ) {
             shelfSection()
             item(key = "controls", contentType = "controls") {
@@ -872,7 +870,6 @@ private fun NotebookSentenceCard(
 private fun LazyListScope.notebookShelfItems(
     graph: AppGraph,
     shelf: List<NotebookShelfEntry>,
-    coverOf: Map<String, String?>,
     bookOf: Map<String, com.jerreader.shared.library.LibraryBook>,
     selectedBookId: String?,
     onSelectBook: (String?) -> Unit,
@@ -884,18 +881,25 @@ private fun LazyListScope.notebookShelfItems(
     if (shelf.isNotEmpty() || counts != null) {
         item(key = "shelf", contentType = "shelf") {
             val books: @Composable (Modifier) -> Unit = { modifier ->
+                val state = rememberLazyListState()
                 LazyRow(
-                    contentPadding = PaddingValues(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = modifier
+                    state = state,
+                    contentPadding = PaddingValues(vertical = 2.dp, horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    modifier = modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            if (state.canScrollForward) drawRect(Brush.horizontalGradient(
+                                listOf(Color.Black, Color.Transparent), (size.width - 21.dp.toPx()).coerceAtLeast(0f),
+                                size.width), blendMode = BlendMode.DstIn)
+                        }
                 ) {
                     item(key = "all") {
                         NotebookShelfChip(
                             graph = graph,
                             title = "全部",
                             count = null,
-                            coverFileName = null,
-                            showsCover = false,
                             selected = selectedBookId == null,
                             tag = "notebook-shelf-all",
                             description = "全部书籍",
@@ -907,8 +911,7 @@ private fun LazyListScope.notebookShelfItems(
                             graph = graph,
                             title = entry.title,
                             count = entry.count,
-                            coverFileName = coverOf[entry.bookId],
-                            showsCover = true,
+                            sourceId = entry.bookId,
                             book = bookOf[entry.bookId],
                             selected = selectedBookId == entry.bookId,
                             tag = "notebook-shelf-${entry.bookId}",
@@ -970,8 +973,7 @@ private fun NotebookShelfChip(
     graph: AppGraph,
     title: String,
     count: Int?,
-    coverFileName: String?,
-    showsCover: Boolean,
+    sourceId: String? = null,
     book: com.jerreader.shared.library.LibraryBook? = null,
     selected: Boolean,
     tag: String,
@@ -979,70 +981,49 @@ private fun NotebookShelfChip(
     onClick: () -> Unit
 ) {
     val palette = jerreaderPalette
-    val shape = RoundedCornerShape(6.dp)
+    val frame = RoundedCornerShape(4.dp)
     Column(
-        modifier = Modifier
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(top = 6.dp)
+        Modifier.clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description; this.selected = selected }
-            .testTag(tag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .testTag(tag).then(if (selected) Modifier.border(1.4.dp, palette.store.text, frame) else Modifier)
+            .padding(3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box {
-            Box(
-                Modifier
-                    .size(44.dp, 62.dp)
-                    .clip(shape)
-                    .background(palette.mutedSurface, shape)
-                    .border(
-                        width = if (selected) 2.5.dp else 0.5.dp,
-                        color = if (selected) palette.accent else palette.line,
-                        shape = shape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                if (showsCover) {
-                    LearningBookCover(graph, coverFileName, width = 44.dp, book = book)
-                } else {
-                    Text("全部", style = JerreaderLearningType.footnote.copy(fontWeight = FontWeight.SemiBold))
-                }
+        if (sourceId == null) {
+            Box(Modifier.size(32.dp, 105.dp).background(palette.store.homePaper, frame), contentAlignment = Alignment.Center) {
+                Text("全\n部", style = JerreaderLearningType.footnote.copy(fontWeight = FontWeight.Bold), color = palette.store.text)
             }
-            if (count != null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 6.dp, y = (-6).dp)
-                        .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
-                        .background(palette.accent, CircleShape)
-                        .padding(horizontal = 5.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "$count",
-                        style = JerreaderLearningType.caption2.copy(fontWeight = FontWeight.Bold).jerreaderTabularDigits(),
-                        color = palette.onAccent,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1
-                    )
-                }
+        } else {
+            // Keep a named spine even when the source book was removed from the library.
+            val source = book ?: com.jerreader.shared.library.LibraryBook(
+                sourceId, title, null, null, "", null, sourceId, 0L, 0L, 0L, null, null, null)
+            val cache = LocalContext.current.cacheDir
+            val art by produceState(SpineArt.from(source.fingerprint), book, graph) {
+                if (book != null) value = com.jerreader.android.library.SpineCache.load(book, graph.publicationStore, cache)
             }
+            CabinetSpine(source, art) { text, size, ink, box -> HomeColumn(text, size, ink, box) }
         }
-        Text(
-            text = title,
-            modifier = Modifier.width(58.dp),
-            style = JerreaderLearningType.caption2,
-            color = palette.store.text,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        if (count != null) Text(count.toString(), style = JerreaderLearningType.caption2.jerreaderTabularDigits(),
+            color = palette.store.text, maxLines = 1)
     }
 }
 
 // endregion
 
 // region 共同的部分
+
+@Composable
+private fun Modifier.notebookPaper(last: Boolean = false): Modifier {
+    val palette = jerreaderPalette
+    val radius = if (last) palette.store.radii.drawer.dp else 0.dp
+    return fillMaxWidth().padding(horizontal = 31.dp)
+        .clip(RoundedCornerShape(bottomStart = radius, bottomEnd = radius))
+        .background(palette.store.homePaper).drawWithContent {
+            drawContent()
+            if (!last) drawLine(palette.line, androidx.compose.ui.geometry.Offset(10.dp.toPx(), size.height - .5f),
+                androidx.compose.ui.geometry.Offset(size.width - 10.dp.toPx(), size.height - .5f), 1f)
+        }
+}
 
 @Composable
 private fun NotebookControlsRow(filter: Any? = null, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
@@ -1058,8 +1039,8 @@ private fun NotebookControlsRow(filter: Any? = null, content: @Composable androi
         }
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp).clipToBounds()
-            .graphicsLayer { translationY = offset.value * density }.background(jerreaderPalette.store.homePaper).padding(8.dp),
+        Modifier.notebookPaper().graphicsLayer { translationY = offset.value * density }
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content
@@ -1272,7 +1253,7 @@ private fun QuizNotebook(graph: AppGraph, search: String, setSearch: (String) ->
         QuizNoteEditor(graph, selected) { current = null }
         return
     }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentPadding = PaddingValues(bottom = 108.dp)) {
         item { JerreaderSearchField(value = search, onValueChange = setSearch, placeholder = "搜索书名、笔记、原题、讲解或 #标签",
             modifier = Modifier.fillMaxWidth().testTag("quiz-note-search")) }
         items(cards, key = { it.key }) { note -> CardNoteButton(graph, note, preview = true) }

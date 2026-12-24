@@ -59,6 +59,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
@@ -684,10 +685,11 @@ private fun ReviewRunningCard(
                     }
                     if (revealed) {
                         word.reviewReading?.let { Text(it, style = JerreaderLearningType.title3, color = secondary) }
-                        Text(
-                            word.definitionsText.replace(LearningRecordRepository.DEFINITION_SEPARATOR, "；"),
-                            style = JerreaderLearningType.body
-                        )
+                        val definitions = word.definitionsText.split(LearningRecordRepository.DEFINITION_SEPARATOR).filter(String::isNotBlank)
+                        definitions.forEachIndexed { index, text ->
+                            Text(if (definitions.size == 1) text else (index + 1).toString() + ". " + text,
+                                style = JerreaderLearningType.body)
+                        }
                         if (encounter != null) {
                             if (crop != null && !sentence.isNullOrBlank()) ReviewLabelled("识字原文", sentence)
                             com.jerreader.shared.learning.LearningSessionRules.sentenceTranslation(
@@ -811,7 +813,10 @@ private fun ReviewDeck(
         }
     }
     LaunchedEffect(saveFailures) { if (saveFailures > 0) tracking = false }
-    val height = (LocalConfiguration.current.screenHeightDp - 412).coerceIn(240, 372).dp
+    val scroll = rememberScrollState()
+    val screen = LocalConfiguration.current
+    val controls = if (screen.fontScale >= 1.3f) 450 else 370
+    val height = (screen.screenHeightDp - controls).coerceIn(240, 460).dp
     Box(Modifier.fillMaxWidth().padding(bottom = (depth * 14).dp).height(height).then(touch)) {
         for (i in depth downTo 1) {
             Box(Modifier.graphicsLayer {
@@ -831,7 +836,14 @@ private fun ReviewDeck(
                     rotationZ = drag * 0.045f * (1f - p) + direction * 24f * p
                     if (leaving == ReviewGrade.FUZZY) { translationY = 440f * density * p; alpha = 1f - p }
                 }
-            }.then(face).verticalScroll(rememberScrollState(), enabled = !saving).padding(20.dp),
+            }.then(face).drawWithContent {
+                drawContent()
+                if (scroll.canScrollForward) {
+                    val top = (size.height - 16.dp.toPx()).coerceAtLeast(0f)
+                    drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(paper.homePaper.copy(alpha = 0f), paper.homePaper), top, size.height))
+                }
+            }.verticalScroll(scroll, enabled = !saving).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
         }
     }

@@ -259,7 +259,9 @@ enum LearningUIFixture {
         ) throws -> WordLookupRecord {
             let record = WordLookupRecord(
                 explanation: WordExplanation(surfaceForm: surface, lemma: surface, reading: reading,
-                    language: .japanese, partOfSpeech: nil, definitions: longCards && surface == "食べる" ? [
+                    language: .japanese, partOfSpeech: nil, definitions: ProcessInfo.processInfo.environment["JERREADER_REVIEW_STRESS"] == "word" ?
+                        (1...6).map { "第" + String($0) + "义。用餐，引申为依靠某种工作维持生活。たとえば小説を書いて食べる。" } :
+                        longCards && surface == "食べる" ? [
                         "吃，进食。朝ご飯を食べる，吃早饭。", "品尝，尝一尝刚端上来的菜肴。", "用餐，和朋友一起在车站附近的小店吃饭。",
                         "靠某种工作维持生活。小説を書いて食べる。", "消耗，耗费时间、金钱等资源。", "日常口语里也用于说吃点心或吃水果。"
                     ] : [meaning], usageNote: nil, sentenceContext: sentence),
@@ -282,6 +284,32 @@ enum LearningUIFixture {
                 regionJSON: region, cropFileName: crop, at: firstSeen)
             record.seenCount = seen
             context.insert(record)
+        }
+
+        if let exercise = ProcessInfo.processInfo.environment["JERREADER_REVIEW_STRESS"],
+           ["word", "line", "comic"].contains(exercise) {
+            let crop = exercise == "comic" ? try makeCrop("ドキドキ", tall: true) : nil
+            let text = String(repeating: "朝の駅で電車を待ちながら、毎日少しずつ日本語の本を読む。", count: 4)
+            for index in 1...20 {
+                if exercise == "line" {
+                    context.insert(TranslationFavoriteRecord(favoriteKey: "stress-\(index)", sourceText: text + String(index),
+                        translatedText: String(repeating: "我每天等车时都会读一会儿书。", count: 10),
+                        sourceLanguage: .japanese, targetLanguage: .simplifiedChinese, providerIdentifier: "UI fixture",
+                        bookID: book.id, bookTitle: bookTitle, locatorJSON: bookLocator))
+                } else if exercise == "comic" {
+                    let term = "ドキドキ" + String(index)
+                    let row = try word(term, reading: "どきどき", meaning: String(repeating: "扑通，扑通。", count: 15),
+                                       sentence: term, review: nil)
+                    row.sourceBookID = comic.id
+                    row.sourceBookTitle = comic.title
+                    encounter(row, in: comic, sentence: term, surface: term, translation: "（心跳声）",
+                        locator: comicLocator, page: 2, region: region, crop: crop, sound: true, firstSeen: now)
+                } else {
+                    _ = try word("食べる" + String(index), reading: "たべる", meaning: "吃", sentence: text, review: nil)
+                }
+            }
+            try context.save()
+            return
         }
 
         // 学习中, due today: answered once two days ago.
@@ -355,11 +383,12 @@ enum LearningUIFixture {
     }
 
     /// A comic balloon drawn as a JPEG in the learning media folder.
-    private static func makeCrop(_ text: String) throws -> String {
-        let size = CGSize(width: 320, height: 180)
+    private static func makeCrop(_ text: String, tall: Bool = false) throws -> String {
+        let size = CGSize(width: 320, height: tall ? 360 : 180)
         let image = UIGraphicsImageRenderer(size: size).image { renderer in
             UIColor(white: 0.93, alpha: 1).setFill()
             renderer.fill(CGRect(origin: .zero, size: size))
+            if tall { renderer.cgContext.translateBy(x: 0, y: 90) }
             UIColor.white.setFill()
             UIColor.black.setStroke()
             let bubble = UIBezierPath(ovalIn: CGRect(x: 30, y: 24, width: 260, height: 132))

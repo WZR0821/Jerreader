@@ -22,7 +22,7 @@ struct LearningSearchField: View {
                 .foregroundStyle(JerreaderTheme.secondaryText)
                 .accessibilityHidden(true)
 
-            TextField(prompt, text: $text)
+            TextField(prompt, text: $text, prompt: Text(prompt).foregroundColor(JerreaderTheme.color(\.placeholder)))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -146,7 +146,7 @@ struct WordRecordRow: View {
                     .foregroundStyle(JerreaderTheme.secondaryText)
             }
 
-            Text(record.definitions.joined(separator: "；"))
+            Text(record.definitions.joined(separator: "；").replacingOccurrences(of: "。；", with: "。"))
                 .font(.body)
                 .lineLimit(2)
 

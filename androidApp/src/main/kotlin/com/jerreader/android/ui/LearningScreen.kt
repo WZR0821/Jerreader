@@ -378,7 +378,8 @@ fun LearningScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
+                    .padding(top = padding.calculateTopPadding(),
+                        bottom = if (tab == LearningTab.TRANSLATE) padding.calculateBottomPadding() else 0.dp)
                     // The translate page pads itself for the keyboard only by what
                     // the tab bar does not already cover.
                     .consumeWindowInsets(padding)
@@ -802,7 +803,7 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                         Text(
                             mode.placeholder,
                             style = JerreaderLearningType.body,
-                            color = palette.secondaryText.copy(alpha = 0.3f)
+                            color = palette.store.placeholder
                         )
                     }
                     BasicTextField(

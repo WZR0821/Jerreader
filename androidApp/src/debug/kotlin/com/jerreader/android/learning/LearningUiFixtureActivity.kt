@@ -141,7 +141,8 @@ class LearningUiFixtureActivity : ComponentActivity() {
             }
             if (seeded) {
                 cropNames += LearningUiFixtureSeed.seed(
-                    graph, db, System.currentTimeMillis(), intent.getIntExtra("wordCount", 1).coerceIn(1, 2000), longCards = intent.getBooleanExtra("longCards", false)
+                    graph, db, System.currentTimeMillis(), intent.getIntExtra("wordCount", 1).coerceIn(1, 2000), longCards = intent.getBooleanExtra("longCards", false),
+                    stress = intent.getStringExtra("reviewStress")
                 )
                 if (intent.getBooleanExtra("storeMany", false)) {
                     val original = requireNotNull(db.bookDao().findById(LearningUiFixtureSeed.BOOK_ID))

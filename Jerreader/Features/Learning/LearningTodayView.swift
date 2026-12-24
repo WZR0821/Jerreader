@@ -7,6 +7,7 @@ struct LearningTodayView: View {
     /// 词句本 › (the hub switches its page).
     var openNotebook: () -> Void
     var openPractice: () -> Void
+    @Environment(\.phoneDockInset) private var dockInset
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.learningOpenLibrary) private var openLibrary
@@ -59,7 +60,7 @@ struct LearningTodayView: View {
             }
             .padding(.horizontal, JerreaderTheme.pagePadding)
             .padding(.top, 8)
-            .padding(.bottom, 8)
+            .padding(.bottom, dockInset > 0 ? 25 : 8)
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
         }

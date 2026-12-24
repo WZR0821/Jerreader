@@ -767,7 +767,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
             let card = element("themeSwatch-" + theme)
             XCTAssertTrue(card.waitForExistence(timeout: 8))
             try selected("themeSwatch-" + theme)
-            let target = themes[(try XCTUnwrap(themes.firstIndex(of: theme)) + 1) % themes.count]
+            let target = themes[(try XCTUnwrap(themes.firstIndex(of: theme)) + 2) % themes.count]
             element("themeSwatch-" + target).tap()
             try selected("themeSwatch-" + target)
             backIfThere()
@@ -776,7 +776,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(root.waitForExistence(timeout: 20))
-        try selected("window-theme-amber")
+        try selected("window-theme-wisteria")
         attach("u4-settings-relaunched")
         for (id, title) in [("readerDefaultsLink", "默认阅读排版"), ("translationSettingsLink", "翻译与 AI"),
             ("aiModelsSettingsLink", "AI 大模型"), ("backupSettingsLink", "备份中心"),
@@ -809,21 +809,104 @@ final class JerreaderParityShotsUITests: XCTestCase {
             storeLaunch(raw, "today", narrow: narrow, compactReview: compact)
             if landscape { XCTAssertGreaterThan(app.frame.width, app.frame.height) }
             XCTAssertTrue(element("today-ring").waitForExistence(timeout: 8))
-            attach(prefix + "today")
+            func dockShots(_ page: String) {
+                let both = !narrow && !compact && app.frame.width < 600 && (raw == "ocean" ? !dark : dark)
+                let bead = element("home-bead")
+                if both, bead.exists { bead.tap() }
+                attach(prefix + page)
+                if both, page != "translate" {
+                    guard bead.waitForExistence(timeout: 12) else { return XCTFail("Dock stayed expanded on " + page) }
+                    attach(prefix + page + "-bead")
+                    bead.tap()
+                }
+            }
+            dockShots("today")
             for (title, anchor, page) in [("词句本", "notebook-segments", "notebook"),
                                           ("练习", "practice-recent", "practice"),
                                           ("翻译", "standalone-translation-input", "translate")] {
                 tab(title)
                 XCTAssertTrue(element(anchor).waitForExistence(timeout: 8), title)
-                attach(prefix + page)
+                dockShots(page)
             }
             storeLaunch(raw, "settings", narrow: narrow, compactReview: compact)
             attach(prefix + "settings")
             if tapIfThere(element("themeSettingsLink"), "themeSettingsLink") {
                 XCTAssertTrue(element("themeSwatch-ocean").waitForExistence(timeout: 8))
-                attach(prefix + "themes")
+                dockShots("themes")
             }
         }
+    }
+
+    func testStudyLargeSettingsAndGuide() {
+        setAppearance(dark: true)
+        app = XCUIApplication()
+        app.launchArguments = ["--jerreader-learning-ui-fixture", "--jerreader-store-settings",
+            "--jerreader-learning-ui-dark", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launch()
+        XCTAssertTrue(element("themeSettingsLink").waitForExistence(timeout: 14))
+        attach("u4-large-settings-top")
+        let guide = element("guideSettingsLink")
+        for _ in 0..<5 where !guide.isHittable { app.swipeUp() }
+        attach("u4-large-settings-bottom")
+        guard tapIfThere(guide, "操作指南") else { return }
+        let first = element("guide-learning")
+        for _ in 0..<8 where !first.isHittable { app.swipeUp() }
+        XCTAssertTrue(first.exists)
+        attach("u4-large-guide-start")
+        let last = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "导出词句和笔记")).firstMatch
+        for _ in 0..<18 where !last.isHittable { app.swipeUp() }
+        XCTAssertTrue(last.exists)
+        attach("u4-large-guide-end")
+    }
+
+    func testStudyGuideFromEmptyTodayAndPractice() {
+        setAppearance(dark: false)
+        app = XCUIApplication()
+        app.launchArguments = ["--jerreader-learning-ui-fixture", "--jerreader-learning-ui-empty",
+            "--jerreader-learning-ui-open", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        guard tapIfThere(element("today-learning-guide"), "学习怎么用") else { return }
+        XCTAssertTrue(element("guide-learning").waitForExistence(timeout: 8))
+        attach("u4-guide-from-today")
+        backIfThere()
+        tab("练习")
+        guard tapIfThere(element("practice-help"), "使用说明") else { return }
+        XCTAssertTrue(element("guide-learning").waitForExistence(timeout: 8))
+        attach("u4-guide-from-practice")
+    }
+
+    func testStudyTwentyWordSwipes() { stressReview("word") }
+    func testStudyTwentyLineSwipes() { stressReview("line") }
+    func testStudyTwentyComicSwipes() { stressReview("comic") }
+
+    private func stressReview(_ kind: String) {
+        executionTimeAllowance = 360
+        continueAfterFailure = false
+        setAppearance(dark: false)
+        app = XCUIApplication()
+        app.launchEnvironment["JERREADER_REVIEW_STRESS"] = kind
+        app.launchArguments = ["--jerreader-learning-ui-fixture", "--jerreader-learning-ui-open",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        guard tapIfThere(element("today-manual-review"), "自己选"),
+              tapIfThere(element("review-manual-start"), "20 张") else { return }
+        for index in 0..<20 {
+            let progress = element("review-progress")
+            let expected = "本组已完成 \(index) / 20"
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", expected), object: progress)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 6), .completed, expected)
+            element("review-reveal").tap()
+            let sheet = element("review-sheet")
+            if index.isMultiple(of: 2) { sheet.swipeUp(velocity: .fast) } else { sheet.swipeDown(velocity: .fast) }
+            XCTAssertEqual(progress.label, expected)
+            XCTAssertTrue(app.buttons["认识"].firstMatch.isHittable)
+            if index == 0 { attach("u4-stress-" + kind) }
+            if index.isMultiple(of: 2) { sheet.swipeRight(velocity: .fast) } else { sheet.swipeLeft(velocity: .fast) }
+        }
+        XCTAssertTrue(element("review-result").waitForExistence(timeout: 8))
+        XCTAssertEqual(element("review-result").label, "本组 20 张 · 认识 10 · 模糊 0 · 不认识 10")
+        attach("u4-stress-" + kind + "-result")
     }
 
     func testStudyLongReview() {
