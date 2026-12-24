@@ -403,7 +403,8 @@ struct LibraryView: View {
             .overlay(alignment: .bottom) {
                 if let shelfToast {
                     LibraryShelfToastView(text: shelfToast.text)
-                        .padding(.bottom, JerreaderSpacing.md)
+                        // Above the floating dock; its collapsed bead sits lower still.
+                        .padding(.bottom, JerreaderSpacing.md + phoneDockInset)
                         .allowsHitTesting(false)
                         .id(shelfToast.id)
                         .transition(

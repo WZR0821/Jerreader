@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -810,7 +812,11 @@ fun JerreaderLibraryApp(
                 }
             }
             // The shelf's messages as iOS shows its notices (2.5.0): a paper
-            // capsule at the bottom that rises in and fades.
+            // capsule at the bottom that rises in and fades. It sits above the
+            // dock and the keyboard; on 全部 the box already ends at the dock.
+            val barBottom = contentPadding.calculateBottomPadding()
+            val imeBottom = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+            val toastBottom = maxOf(barBottom, imeBottom) - (if (allVisible) barBottom else 0.dp) + JerreaderSpacing.md
             AnimatedContent(
                 targetState = state.message,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -826,7 +832,7 @@ fun JerreaderLibraryApp(
                         text = shown,
                         // The capsule keeps its own 24 from the sides, as iOS's.
                         modifier = Modifier
-                            .padding(bottom = if (allVisible) JerreaderSpacing.md else 108.dp)
+                            .padding(bottom = toastBottom)
                             .testTag("library-toast")
                     )
                 }
