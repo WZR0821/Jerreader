@@ -2548,8 +2548,11 @@ private fun ComicBlockPictureDialog(session: ComicReaderSession, card: ComicCard
     com.jerreader.shared.ui.JerreaderSheetDialog(
         title = "原图",
         onDismiss = onDismiss,
-        initialDetent = com.jerreader.shared.ui.JerreaderSheetDetent.Medium
+        initialDetent = com.jerreader.shared.ui.JerreaderSheetDetent.Medium,
+        // iOS `ReaderComicBlockImageSheet`: 原图 leading, 完成 trailing, a hairline under them.
+        leadingTitle = true
     ) {
+        com.jerreader.shared.ui.JerreaderDivider(color = jerreaderPalette.line)
         Image(
             bitmap = shown.asImageBitmap(),
             contentDescription = "这一块的原图",

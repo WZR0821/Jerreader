@@ -126,6 +126,8 @@ fun JerreaderSheet(
     followsBackGesture: Boolean = false,
     /** False while the sheet must stay (iOS `interactiveDismissDisabled`): nothing closes it and a pull springs back. */
     canDismiss: Boolean = true,
+    /** The title at the leading edge, for a sheet with a header of its own on iOS (原图). */
+    leadingTitle: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = jerreaderPalette
@@ -252,7 +254,8 @@ fun JerreaderSheet(
                         title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
+                        maxLines = 1,
+                        modifier = if (leadingTitle) Modifier.align(Alignment.CenterStart).padding(start = 16.dp) else Modifier
                     )
                     if (leadingLabel != null) {
                         GlassBarTextButton(leadingLabel, { dismiss() }, Modifier.align(Alignment.CenterStart).padding(start = 20.dp),
@@ -296,6 +299,7 @@ fun JerreaderSheetDialog(
     actionEnabled: Boolean = true,
     leadingLabel: String? = null,
     canDismiss: Boolean = true,
+    leadingTitle: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     JerreaderDialog(
@@ -317,6 +321,7 @@ fun JerreaderSheetDialog(
             leadingLabel = leadingLabel,
             followsBackGesture = true,
             canDismiss = canDismiss,
+            leadingTitle = leadingTitle,
             content = content
         )
     }
