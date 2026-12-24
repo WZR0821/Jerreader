@@ -218,6 +218,8 @@ struct ReaderWindowLayout: Layout {
     /// 顶部悬浮: the window sits at the top of the safe area.
     let prefersTop: Bool
     var compactMenu = false
+    /// The size the reader dragged the window to (3.0.0 SPEC 9.8).
+    var userSize: CGSize? = nil
 
     func sizeThatFits(
         proposal: ProposedViewSize,
@@ -302,6 +304,24 @@ struct ReaderWindowLayout: Layout {
         input.lockedSide = state.lockedSide
         input.lockedAnchor = state.lockedAnchor
         input.userOrigin = nil
+
+        // A size of the reader's own: the placement's frame as it is. No
+        // raised cap, 顶部悬浮, margin clamp or settling, keyboard or not.
+        if let userSize {
+            input.userSize = ReaderWindowPlacement.Size(
+                width: Double(userSize.width), height: Double(userSize.height)
+            )
+            if let manualOrigin {
+                input.userOrigin = ReaderWindowPlacement.Point(
+                    x: Double(manualOrigin.x + dragOffset.width),
+                    y: Double(manualOrigin.y + dragOffset.height)
+                )
+            }
+            let sized = ReaderWindowPlacement.place(input).frame
+            let frame = CGRect(x: sized.x, y: sized.y, width: sized.width, height: sized.height)
+            state.record(frame: frame)
+            return frame
+        }
 
         // The width first (a side window beside a vertical column may be
         // narrowed), then the window measured at that width.
@@ -391,5 +411,152 @@ struct ReaderWindowLayout: Layout {
         result.bodyVisibleHeight = height - input.headerHeight
         result.needsScroll = input.contentHeight > height + 0.5
         return result
+    }
+}
+
+extension EnvironmentValues {
+    /// The width the window's text is set at while a corner is being dragged:
+    /// whole steps of 8, so it is not reflowed for every point. Nil: the
+    /// window's own width.
+    @Entry var readerResizeTextWidth: CGFloat? = nil
+}
+
+struct ReaderResizeTextWidth: ViewModifier {
+    @Environment(\.readerResizeTextWidth) private var width
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: width, alignment: .topLeading)
+            .frame(maxWidth: width == nil ? nil : .infinity, alignment: .topLeading)
+    }
+}
+
+/// The two bottom corners that resize the reader's window (3.0.0 SPEC 9.8):
+/// a 44pt target astride each, 16 in from the side (the text starts there) and
+/// 24 up from the foot, with an arc on the one farther from its screen edge.
+struct ReaderWindowResizing: ViewModifier {
+    let layoutState: ReaderWindowLayoutState
+    let safe: ReaderWindowPlacement.Rect
+    /// The middle of the window's layer on screen.
+    let layerMidX: CGFloat
+    @Binding var userSize: CGSize?
+    @Binding var userOrigin: CGPoint?
+    /// The window's frame when the drag in progress began; nil: none.
+    @Binding var start: CGRect?
+
+    @State private var arcOnLeft = false
+    @State private var dragged: ReaderWindowPlacement.Corner?
+
+    static func textWidth(_ size: CGSize?, start: CGRect?) -> CGFloat? {
+        guard let size, start != nil else { return nil }
+        return (size.width / 8).rounded(.down) * 8
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: Bool.self) { [layerMidX] proxy in
+                proxy.frame(in: .global).midX > layerMidX
+            } action: { onLeft in
+                arcOnLeft = onLeft
+            }
+            .overlay(alignment: .bottomLeading) {
+                corner(.bottomLeft).offset(x: -28, y: 20)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                corner(.bottomRight).offset(x: 28, y: 20)
+            }
+    }
+
+    private func corner(_ corner: ReaderWindowPlacement.Corner) -> some View {
+        let far: ReaderWindowPlacement.Corner = arcOnLeft ? .bottomLeft : .bottomRight
+        return ReaderWindowCorner(
+            corner: corner,
+            showsArc: corner == (dragged ?? far),
+            drag: { drag(corner, $0) },
+            end: {
+                dragged = nil
+                start = nil
+            },
+            reset: {
+                userSize = nil
+                userOrigin = nil
+                start = nil
+            },
+            step: { points in
+                resize(
+                    layoutState.lastFrame, corner: corner,
+                    dx: corner == .bottomRight ? points : -points, dy: points
+                )
+            }
+        )
+    }
+
+    private func drag(_ corner: ReaderWindowPlacement.Corner, _ translation: CGSize) {
+        if start == nil {
+            // Nothing until the finger really moves.
+            guard abs(translation.width) >= 2 || abs(translation.height) >= 2 else { return }
+            start = layoutState.lastFrame
+        }
+        guard let from = start else { return }
+        dragged = corner
+        resize(from, corner: corner, dx: translation.width, dy: translation.height)
+    }
+
+    private func resize(_ from: CGRect, corner: ReaderWindowPlacement.Corner, dx: CGFloat, dy: CGFloat) {
+        let result = ReaderWindowPlacement.resized(
+            ReaderWindowPlacement.Rect(x: from.minX, y: from.minY, width: from.width, height: from.height),
+            corner: corner, dx: Double(dx), dy: Double(dy), safe: safe
+        )
+        userSize = CGSize(width: result.width, height: result.height)
+        userOrigin = CGPoint(x: result.x, y: result.y)
+    }
+}
+
+private struct ReaderWindowCorner: View {
+    let corner: ReaderWindowPlacement.Corner
+    let showsArc: Bool
+    let drag: (CGSize) -> Void
+    let end: () -> Void
+    let reset: () -> Void
+    let step: (CGFloat) -> Void
+    @GestureState private var touching = false
+
+    var body: some View {
+        let left = corner == .bottomLeft
+        let middle: Double = left ? 135 : 45
+        return Path { path in
+            // Concentric with the card's corner, the stroke inside its edge.
+            path.addArc(
+                center: CGPoint(x: left ? 28 + JerreaderRadius.card : 16 - JerreaderRadius.card,
+                                y: 24 - JerreaderRadius.card),
+                radius: JerreaderRadius.card - 1.5,
+                startAngle: .degrees(middle - 28),
+                endAngle: .degrees(middle + 28),
+                clockwise: false
+            )
+        }
+        .stroke(
+            showsArc ? (touching ? Color.primary : Color.secondary.opacity(0.6)) : Color.clear,
+            style: StrokeStyle(lineWidth: 3, lineCap: .round)
+        )
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .updating($touching) { _, state, _ in state = true }
+                .onChanged { drag($0.translation) }
+                .onEnded { _ in end() }
+        )
+        .simultaneousGesture(TapGesture(count: 2).onEnded { reset() })
+        // Ended or taken away by the system alike.
+        .onChange(of: touching) { _, isTouching in
+            if !isTouching { end() }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("调整窗口大小")
+        .accessibilityAction(named: "放大") { step(40) }
+        .accessibilityAction(named: "缩小") { step(-40) }
+        .accessibilityIdentifier("window-resize-handle")
+        .accessibilityHidden(!showsArc)
     }
 }

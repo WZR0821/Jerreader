@@ -21,6 +21,9 @@ struct ReaderWordWindowLayer: View {
     /// they do, and gone with the window.
     @State private var keyboardFrame: CGRect?
     @State private var manualOrigin: CGPoint?
+    /// The size the reader dragged the window to, and the drag in progress.
+    @State private var userSize: CGSize?
+    @State private var resizeStart: CGRect?
     @GestureState private var dragState = ReaderWordWindowDragState.inactive
     @State private var layoutState = ReaderWindowLayoutState()
     private enum Panel { case menu, opacity }
@@ -54,18 +57,30 @@ struct ReaderWordWindowLayer: View {
                     avoidsKeyboard: base.safe != canvas.safe,
                     maximumHeightOverride: nil,
                     prefersTop: false,
-                    compactMenu: panel == .menu
+                    compactMenu: panel == .menu,
+                    userSize: userSize
                 ) {
                     ReaderWordWindowCard(
                         model: model,
                         window: window,
-                        isDragging: dragState.isActive,
+                        isDragging: dragState.isActive || resizeStart != nil,
+                        isResized: userSize != nil,
                         handleGesture: dragGesture(),
                         onMore: { panel = .menu },
                         revealOffset: selection.map {
                             layoutState.lastFrame.midY < $0.midY ? 12 : -12
                         } ?? 12
                     )
+                    .environment(\.readerResizeTextWidth,
+                                 ReaderWindowResizing.textWidth(userSize, start: resizeStart))
+                    .modifier(ReaderWindowResizing(
+                        layoutState: layoutState,
+                        safe: base.safe,
+                        layerMidX: geometry.frame(in: .global).midX,
+                        userSize: $userSize,
+                        userOrigin: $manualOrigin,
+                        start: $resizeStart
+                    ))
                     .allowsHitTesting(panel == nil)
                     if panel == .menu {
                         ReaderWindowMoreMenu { panel = .opacity }
@@ -76,13 +91,13 @@ struct ReaderWordWindowLayer: View {
                     }
                 }
                 .transaction { transaction in
-                    if dragState.isActive {
+                    if dragState.isActive || resizeStart != nil {
                         transaction.disablesAnimations = true
                         transaction.animation = nil
                     }
                 }
             }
-            .onChange(of: base.safe) { manualOrigin = nil }
+            .onChange(of: base.safe) { if userSize == nil { manualOrigin = nil } }
         }
         .background(ReaderKeyboardGuide(frame: $keyboardFrame))
     }
@@ -197,6 +212,7 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
     let model: EPUBReaderViewModel
     let window: ReaderWordWindowState
     let isDragging: Bool
+    let isResized: Bool
     let handleGesture: HandleGesture
     let onMore: () -> Void
     let revealOffset: CGFloat
@@ -283,6 +299,7 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
             .padding(.horizontal, 16)
             .padding(.top, 2)
             .padding(.bottom, ReaderWordWindowFooter.isOffered(window.phase) ? 4 : 12)
+            .modifier(ReaderResizeTextWidth())
         }
         .scrollBounceBehavior(.basedOnSize)
         .modifier(ReaderWindowFootFade())
@@ -392,10 +409,21 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
     /// vertical column, a large system font) the icons go first, then the
     /// gaps close up; the row never wraps to a second line.
     private var footerRow: some View {
-        ViewThatFits(in: .horizontal) {
-            footerButtons(compact: false, spacing: 8)
-            footerButtons(compact: true, spacing: 8)
-            footerButtons(compact: true, spacing: 2)
+        Group {
+            if isResized {
+                // A size of the reader's own: icons alone when the row is full
+                // (200, the narrowest, always holds the three).
+                ViewThatFits(in: .horizontal) {
+                    footerButtons(compact: false, spacing: 8)
+                    footerButtons(compact: true, iconOnly: true, spacing: 2)
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    footerButtons(compact: false, spacing: 8)
+                    footerButtons(compact: true, spacing: 8)
+                    footerButtons(compact: true, spacing: 2)
+                }
+            }
         }
         .padding(.horizontal, 16)
         .frame(height: ReaderWordWindowFooter.height)
@@ -404,14 +432,14 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
         .accessibilityIdentifier("word-window-actions")
     }
 
-    private func footerButtons(compact: Bool, spacing: CGFloat) -> some View {
+    private func footerButtons(compact: Bool, iconOnly: Bool = false, spacing: CGFloat) -> some View {
         HStack(spacing: spacing) {
             if case .loaded = window.phase {
                 speakButton
-                addButton(compact: compact)
+                addButton(compact: compact, iconOnly: iconOnly)
             }
             Spacer(minLength: 0)
-            detailButton(compact: compact)
+            detailButton(compact: compact, iconOnly: iconOnly)
         }
     }
 
@@ -429,17 +457,19 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
     }
 
     @ViewBuilder
-    private func addButton(compact: Bool) -> some View {
+    private func addButton(compact: Bool, iconOnly: Bool) -> some View {
         if window.content != nil {
             let isIn = window.isInVocabulary
             Button {
                 model.addWordWindowToVocabulary()
             } label: {
                 HStack(spacing: 5) {
-                    if !compact {
+                    if !compact || iconOnly {
                         JerreaderSymbol(name: isIn ? "bookmark.fill" : "bookmark", size: 13)
                     }
-                    Text(isIn ? "已加入" : "加入生词本")
+                    if !iconOnly {
+                        Text(isIn ? "已加入" : "加入生词本")
+                    }
                 }
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(JerreaderTheme.accent)
@@ -455,13 +485,15 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
         }
     }
 
-    private func detailButton(compact: Bool) -> some View {
+    private func detailButton(compact: Bool, iconOnly: Bool) -> some View {
         Button {
             model.openWordWindowDetail()
         } label: {
             HStack(spacing: 3) {
-                Text("详细")
-                if !compact {
+                if !iconOnly {
+                    Text("详细")
+                }
+                if !compact || iconOnly {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .bold))
                 }

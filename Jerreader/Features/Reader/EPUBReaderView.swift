@@ -1329,6 +1329,10 @@ private struct ReaderTranslationLayer: View {
     /// Where the reader dragged the window (top left in this layer); nil
     /// until they do, and gone again with the window (2.10.0 SPEC 2.3).
     @State private var manualOrigin: CGPoint?
+    /// The size the reader dragged the window to (3.0.0 SPEC 9.8), and the
+    /// corner drag in progress.
+    @State private var userSize: CGSize?
+    @State private var resizeStart: CGRect?
     @State private var isSelectionMoving = false
     @State private var latestSelectionMovementAt = Date.distantPast
     @State private var selectionSettleTask: Task<Void, Never>?
@@ -1379,12 +1383,15 @@ private struct ReaderTranslationLayer: View {
             let safeHeight = CGFloat(base.safe.height)
             let extended = model.isComicSourceExpanded || comicOverride != nil
             let cap: CGFloat? = min(safeHeight, max(comicOverride ?? 0, safeHeight * (extended ? 0.82 : 0.55)))
-            let maximumCardHeight = cap ?? standardCap
+            let maximumCardHeight = userSize.map { min($0.height, safeHeight) } ?? cap ?? standardCap
             // The narrow side card (beside a vertical column) has no room for
             // 原文 in its header.
             let cardWidth = CGFloat(ReaderWindowPlacement.place({
                 var probe = base
                 probe.contentHeight = ReaderWindowPlacement.minimumHeight
+                probe.userSize = userSize.map {
+                    ReaderWindowPlacement.Size(width: Double($0.width), height: Double($0.height))
+                }
                 return probe
             }()).frame.width)
             ZStack {
@@ -1420,14 +1427,15 @@ private struct ReaderTranslationLayer: View {
                 dragOffset: dragState.translation,
                 avoidsKeyboard: avoidsKeyboard,
                 maximumHeightOverride: cap,
-                prefersTop: settings.displayMode == .topBanner
+                prefersTop: settings.displayMode == .topBanner,
+                userSize: userSize
             ) {
                 ReaderTranslationOverlay(
                     model: model,
                     maximumCardHeight: maximumCardHeight,
                     usesCompactHeader: cardWidth < ReaderCardHeaderMetrics.sourceToggleLeastCardWidth,
                     hasFavoriteSpace: cardWidth >= 288,
-                    isDragging: dragState.isActive || isSelectionMoving,
+                    isDragging: dragState.isActive || isSelectionMoving || resizeStart != nil,
                     onOpenSettings: onOpenSettings,
                     handleGesture: dragGesture(),
                     // 2.6.0: the card comes from the text it is about — rising
@@ -1447,6 +1455,16 @@ private struct ReaderTranslationLayer: View {
                     }
                 }
 #endif
+                .environment(\.readerResizeTextWidth,
+                             ReaderWindowResizing.textWidth(userSize, start: resizeStart))
+                .modifier(ReaderWindowResizing(
+                    layoutState: layoutState,
+                    safe: base.safe,
+                    layerMidX: geometry.frame(in: .global).midX,
+                    userSize: $userSize,
+                    userOrigin: $manualOrigin,
+                    start: $resizeStart
+                ))
                 // While the native selection handles are moving, make the card
                 // almost transparent and non-interactive so it cannot trap a
                 // handle underneath itself. It returns after the frame settles.
@@ -1467,13 +1485,13 @@ private struct ReaderTranslationLayer: View {
                 value: isSelectionMoving
             )
             .transaction { transaction in
-                if dragState.isActive || isSelectionMoving {
+                if dragState.isActive || isSelectionMoving || resizeStart != nil {
                     transaction.disablesAnimations = true
                     transaction.animation = nil
                 }
             }
             }
-            .onChange(of: base.safe) { manualOrigin = nil }
+            .onChange(of: base.safe) { if userSize == nil { manualOrigin = nil } }
         }
         .background(ReaderKeyboardGuide(frame: $keyboardFrame))
 #if DEBUG
@@ -1501,21 +1519,24 @@ private struct ReaderTranslationLayer: View {
                     && previous?.locatorJSON == new?.locatorJSON && previous?.focusFrame == new?.focusFrame
             ) {
                 manualOrigin = nil
+                userSize = nil
+                resizeStart = nil
             }
         }
         .onChange(of: settings.displayMode) {
             manualOrigin = nil
+            userSize = nil
             isSelectionMoving = false
             selectionSettleTask?.cancel()
             selectionSettleTask = nil
         }
         .onChange(of: model.cardAI.isComposing) { _, isComposing in
             // Back from typing, the card keeps clear of the selection again.
-            if !isComposing { manualOrigin = nil }
+            if !isComposing, userSize == nil { manualOrigin = nil }
         }
         .onChange(of: model.isRevisingComicSource) { _, isRevising in
             // The same after 原文修订 (2.6.0).
-            if !isRevising { manualOrigin = nil }
+            if !isRevising, userSize == nil { manualOrigin = nil }
         }
         .onDisappear {
             selectionSettleTask?.cancel()
@@ -2684,6 +2705,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                             invalidTranslationContent
                             comicSourceSection
                         }
+                        .modifier(ReaderResizeTextWidth())
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollDismissesKeyboard(.interactively)
@@ -2694,6 +2716,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                             statusContent
                             comicSourceSection
                         }
+                        .modifier(ReaderResizeTextWidth())
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollDismissesKeyboard(.interactively)
@@ -2799,6 +2822,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         // is below.
         ScrollView(.vertical) {
             content()
+                .modifier(ReaderResizeTextWidth())
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
