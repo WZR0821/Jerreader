@@ -19,6 +19,8 @@ import kotlin.math.roundToInt
  */
 internal object ReaderTapEffect {
     const val STEP_MILLIS = 17
+    /** A long passage hurries: its furthest character starts no later than this. */
+    const val MAXIMUM_DELAY_MILLIS = 480
     const val CHARACTER_MILLIS = 440
     const val RIPPLE_MILLIS = 520
     const val DIM_MILLIS = 340
@@ -32,7 +34,7 @@ internal object ReaderTapEffect {
 
     /**
      * [lines] (in reading order) cut into cells about a character long, each with how long after
-     * the tap it starts: 17 ms for every character between it and [tap].
+     * the tap it starts: 17 ms for every character between it and [tap], less in a long passage.
      */
     fun cells(lines: List<Rect>, tap: Offset, vertical: Boolean, characters: Int): List<Cell> {
         fun run(r: Rect) = if (vertical) r.top else r.left
@@ -60,6 +62,8 @@ internal object ReaderTapEffect {
             }
             before += length(line)
         }
+        val furthest = max(start, total - start) / advance
+        val stepDelay = min(STEP_MILLIS.toFloat(), MAXIMUM_DELAY_MILLIS / max(1f, furthest))
         val cells = ArrayList<Cell>()
         before = 0f
         boxes.forEachIndexed { index, line ->
@@ -75,7 +79,7 @@ internal object ReaderTapEffect {
             for (k in 0 until pieces) {
                 val from = run(line) + k * size - if (k == 0) pad else 0f
                 val to = run(line) + (k + 1) * size + if (k == pieces - 1) pad else 0f
-                val delay = (abs(before + (k + 0.5f) * size - start) / advance).roundToInt() * STEP_MILLIS
+                val delay = (abs(before + (k + 0.5f) * size - start) / advance).roundToInt().times(stepDelay).roundToInt()
                 cells += Cell(if (vertical) Rect(low, from, high, to) else Rect(from, low, to, high), delay)
             }
             before += length(line)
@@ -202,6 +206,8 @@ internal object ReaderTapEffect {
               ['overflow', 'hidden'], ['-webkit-clip-path', clip], ['clip-path', clip]
             ]));
             layer.appendChild(spread);
+            // A long passage hurries: its furthest character starts within 480 ms.
+            const stepDelay = Math.min(17, 480 / Math.max(1, Math.max(start, total - start) / advance));
             let longest = 0;
             before = 0;
             lines.forEach((line, index) => {
@@ -222,7 +228,7 @@ internal object ReaderTapEffect {
               for (let k = 0; k < count; k += 1) {
                 const from = line.run + k * size - (k === 0 ? pad : 0);
                 const to = line.run + (k + 1) * size + (k === count - 1 ? pad : 0);
-                const delay = Math.round(Math.abs(before + (k + 0.5) * size - start) / advance) * 17;
+                const delay = Math.round(Math.abs(before + (k + 0.5) * size - start) / advance) * stepDelay;
                 longest = Math.max(longest, delay);
                 const cell = document.createElementNS(NS, 'rect');
                 cell.setAttribute('x', vertical ? low : from);

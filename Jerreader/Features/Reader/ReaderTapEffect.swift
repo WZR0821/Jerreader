@@ -19,12 +19,15 @@ enum ReaderTapEffect {
     }
 
     private static let characterStep: TimeInterval = 0.017
+    /// A long passage hurries: its furthest character starts no later than this.
+    private static let maximumDelay: TimeInterval = 0.48
     private static let characterDuration: TimeInterval = 0.44
     private static let rippleDuration: TimeInterval = 0.52
     private static let maximumCells = 400
 
     /// `lines` (in reading order) cut into cells about a character long, each
-    /// starting 17 ms later for every character between it and `tap`.
+    /// starting 17 ms later for every character between it and `tap`, less in a
+    /// long passage.
     static func cells(lines: [CGRect], tap: CGPoint, vertical: Bool, characters: Int) -> [Cell] {
         func run(_ r: CGRect) -> CGFloat { vertical ? r.minY : r.minX }
         func length(_ r: CGRect) -> CGFloat { vertical ? r.height : r.width }
@@ -51,6 +54,8 @@ enum ReaderTapEffect {
             }
             before += length(line)
         }
+        let furthest = TimeInterval(max(start, total - start) / advance)
+        let stepDelay = min(characterStep, maximumDelay / max(1, furthest))
         var cells: [Cell] = []
         before = 0
         for (index, line) in boxes.enumerated() {
@@ -72,7 +77,7 @@ enum ReaderTapEffect {
                     rect: vertical
                         ? CGRect(x: low, y: from, width: high - low, height: to - from)
                         : CGRect(x: from, y: low, width: to - from, height: high - low),
-                    delay: TimeInterval(characterDistance) * characterStep
+                    delay: TimeInterval(characterDistance) * stepDelay
                 ))
             }
             before += length(line)
@@ -284,6 +289,8 @@ enum ReaderTapEffect {
           ['overflow', 'hidden'], ['-webkit-clip-path', clip], ['clip-path', clip]
         ]));
         layer.appendChild(spread);
+        // A long passage hurries: its furthest character starts within 480 ms.
+        const stepDelay = Math.min(17, 480 / Math.max(1, Math.max(start, total - start) / advance));
         let longest = 0;
         before = 0;
         lines.forEach((line, index) => {
@@ -304,7 +311,7 @@ enum ReaderTapEffect {
           for (let k = 0; k < count; k += 1) {
             const from = line.run + k * size - (k === 0 ? pad : 0);
             const to = line.run + (k + 1) * size + (k === count - 1 ? pad : 0);
-            const delay = Math.round(Math.abs(before + (k + 0.5) * size - start) / advance) * 17;
+            const delay = Math.round(Math.abs(before + (k + 0.5) * size - start) / advance) * stepDelay;
             longest = Math.max(longest, delay);
             const cell = document.createElementNS(NS, 'rect');
             cell.setAttribute('x', vertical ? low : from);
