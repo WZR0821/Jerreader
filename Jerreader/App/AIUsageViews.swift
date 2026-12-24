@@ -140,7 +140,8 @@ struct AIUsageSummaryRow: View {
             }
         }
         .accessibilityIdentifier("usageSummaryRow")
-        .task {
+        // Again when 换模型 picks another provider, as on Android.
+        .task(id: active.id) {
             loader.reload(from: modelContext)
             await balances.refresh(entryID: active.id, baseURL: active.baseURL, apiKey: store.apiKey(for: active.id))
         }
