@@ -244,7 +244,7 @@ private fun GrowthReport(report: ReadingGrowthSnapshot, modifier: Modifier = Mod
         GrowthTile(GrowthFigure("客观题正确率",
             if (report.objectiveCount == 0) "本周未答题"
             else "${report.correctCount * factor * 100 / report.objectiveCount}%（${report.correctCount}/${report.objectiveCount}）",
-            JerreaderIcon.CHECK_CIRCLE, palette.accent), Modifier.fillMaxWidth())
+            JerreaderIcon.QUESTION, palette.accent), Modifier.fillMaxWidth())
         Text("本周重学 ${report.repetitions} 次 · 连续学习 ${report.learningStreak} 天", style = JerreaderLearningType.body)
         Text(
             "自评按每张卡当天首次正式评级计算。客观题只统计已作答的有效题目。",
