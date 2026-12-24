@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import com.jerreader.shared.learning.LearningLoop
+import com.jerreader.shared.ui.storePanel
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -87,45 +88,49 @@ fun LearningPracticeScreen(
             Column {
                 Text(LearningLoop.LOCAL, style = JerreaderLearningType.headline)
                 RecentPracticePanel(graph, onGuide)
-                PracticeToolRow(
-                    "原句挖空", "用收藏的原句回忆词语与表达", JerreaderIcon.NOTE, palette.vermilion,
-                    { onOpen(LearningPracticeTool.CLOZE) }, Modifier.testTag("practice-cloze")
-                )
             }
         }
         item(key = "ai-label") { Text(LearningLoop.AI, style = JerreaderLearningType.headline) }
         item(key = "tools") {
-            val shape = RoundedCornerShape(JerreaderRadius.card)
-            Column(Modifier.fillMaxWidth().jerreaderPaperCard(shape).clip(shape)) {
-                PracticeToolRow(
+            val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 370 ||
+                androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
+            val cards: List<@Composable () -> Unit> = listOf(
+                { PracticeToolRow(
                     "AI 出题", "选择翻译缓存或收藏，联网可能产生费用", JerreaderIcon.SPARKLES, palette.accent,
                     { onOpen(LearningPracticeTool.QUIZ) }, Modifier.testTag("practice-quiz"),
                     customIcon = { QuestionBubbleGlyph(it, Modifier.size(20.dp)) }
-                )
-                PracticeToolDivider()
-                PracticeToolRow(
+                ) },
+                { PracticeToolRow(
+                    "原句挖空", "用收藏的原句回忆词语与表达", JerreaderIcon.NOTE, palette.vermilion,
+                    { onOpen(LearningPracticeTool.CLOZE) }, Modifier.testTag("practice-cloze")
+                ) },
+                { PracticeToolRow(
                     "练习记录", "继续未完成的题组，查看答卷和讲解", JerreaderIcon.NOTE, palette.jade,
                     { onOpen(LearningPracticeTool.HISTORY) }, Modifier.testTag("practice-history")
-                )
-                PracticeToolDivider()
-                PracticeToolRow(
+                ) },
+                { PracticeToolRow(
                     "词语复习",
                     counts?.let { "到期 ${it.dueWords} · 新 ${it.newWords}，范围可选全部或某本书" } ?: "范围可选全部或某本书",
                     JerreaderIcon.REVIEW, palette.accent, { onOpen(LearningPracticeTool.REVIEW_WORDS) },
                     Modifier.testTag("practice-words")
-                )
-                PracticeToolDivider()
-                PracticeToolRow(
+                ) },
+                { PracticeToolRow(
                     "句子与台词复习",
                     counts?.let { "到期 ${it.dueSentences} · 新 ${it.newSentences}，原句或漫画那一格" } ?: "原句或漫画那一格",
                     JerreaderIcon.SENTENCES, palette.jade, { onOpen(LearningPracticeTool.REVIEW_SENTENCES) },
                     Modifier.testTag("practice-sentences")
-                )
-                PracticeToolDivider()
-                PracticeToolRow(
+                ) },
+                { PracticeToolRow(
                     "阅读成长报告", "回顾本周阅读与复习记录", JerreaderIcon.CHART, palette.gold,
                     { onOpen(LearningPracticeTool.GROWTH) }, Modifier.testTag("practice-growth")
-                )
+                ) }
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (pair in cards.chunked(if (narrow) 1 else 2)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { card -> Box(Modifier.weight(1f)) { card() } }
+                    }
+                }
             }
         }
         if (confusion != null) {
@@ -240,48 +245,18 @@ private fun PracticeToolRow(
         animationSpec = JerreaderLearningMotion.quick(),
         label = "tool-row-wash"
     )
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .drawBehind {
-                drawRect(palette.mutedSurface.copy(alpha = palette.mutedSurface.alpha * 0.7f * wash))
-            }
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-            .heightIn(min = 68.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (customIcon == null) {
-            JerreaderIconTile(icon, tint = tint, size = 40.dp)
-        } else {
-            // Same tile as JerreaderIconTile (tint at 14%, radius 0.28 of the side) around a glyph the shared set lacks.
-            Box(
-                Modifier.size(40.dp).background(tint.copy(alpha = 0.14f), RoundedCornerShape(40.dp * 0.28f)),
-                contentAlignment = Alignment.Center
-            ) { customIcon(tint) }
+    Column(modifier.fillMaxWidth().storePanel()
+        .drawBehind { drawRect(palette.mutedSurface.copy(alpha = palette.mutedSurface.alpha * 0.7f * wash)) }
+        .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+        .heightIn(min = 92.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (customIcon == null) JerreaderGlyph(icon, tint, Modifier.size(17.dp)) else customIcon(tint)
+            Text(text = title, style = JerreaderLearningType.subheadline.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(text = title, style = JerreaderLearningType.headline)
-            Text(text = detail, style = JerreaderLearningType.footnote, color = MaterialTheme.colorScheme.plainSecondary)
-        }
-        JerreaderGlyph(JerreaderIcon.CHEVRON_FORWARD, MaterialTheme.colorScheme.plainTertiary, Modifier.size(13.dp))
+        Text(detail, style = JerreaderLearningType.caption, color = MaterialTheme.colorScheme.plainSecondary)
     }
 }
 
-/** The hairline between tool rows, inset past the tile. */
-@Composable
-private fun PracticeToolDivider(modifier: Modifier = Modifier) {
-    Box(
-        modifier
-            .padding(start = 68.dp)
-            .fillMaxWidth()
-            .height(0.5.dp)
-            .background(jerreaderPalette.line)
-    )
-}
-
-/** iOS `questionmark.bubble`: a speech bubble with its tail at the bottom left and a question mark inside. */
 @Composable
 private fun QuestionBubbleGlyph(tint: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {

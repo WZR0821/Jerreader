@@ -1,6 +1,22 @@
 package com.jerreader.android.ui
 
 import com.jerreader.shared.ai.QuizTextGate
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontFamily
+import com.jerreader.shared.ui.StorePanelKind
+import com.jerreader.shared.ui.storePanel
+import com.jerreader.shared.ui.LocalJerreaderReduceMotion
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -126,42 +142,65 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
     val dueKeys = states.filter { it.dueAtEpochMillis <= now }.map { it.itemKey }.toSet()
     val due = filtered.filter { it.key in dueKeys }
     fun start(selection: List<PracticeLine>, review: Boolean = false) { playing = selection; reviewing = review }
-    // Bare scene labels use the foreground ink. Disabled and menu
-    // semantics stay under the control of Material.
     val sceneColors = ButtonDefaults.textButtonColors(contentColor = jerreaderPalette.store.text)
-    Column {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(colors = sceneColors, onClick = { start(filtered.take(5)) }, enabled = filtered.isNotEmpty(), modifier = Modifier.testTag("practice-recent")) { Text("练最近译句") }
-            TextButton(colors = sceneColors, onClick = {
-                start(listOf(PracticeLine("雨がやんだ。", TranslationResult("雨停了。", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "demo"))))
-            }, modifier = Modifier.testTag("practice-try")) { Text("试一题") }
-            TextButton(colors = sceneColors, onClick = onGuide, modifier = Modifier.testTag("practice-help")) { Text("使用说明", textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline) }
+    val reduce = LocalJerreaderReduceMotion.current
+    val rotation = remember { Animatable(0f) }
+    val turnScope = rememberCoroutineScope()
+    val sample = cacheLines.getOrNull(cacheOffset)?.source ?: filtered.firstOrNull()?.source ?: "雨がやんだ。"
+    Column(Modifier.fillMaxWidth().storePanel(StorePanelKind.HERO).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().storePanel(StorePanelKind.LABEL), verticalAlignment = Alignment.CenterVertically) {
+            if (lines.isNotEmpty()) {
+                Box(Modifier.weight(1f)) {
+                    TextButton(colors = sceneColors, onClick = { menu = true }) { Text(if (filter == null) "按书练" else filtered.firstOrNull()?.title ?: "清除筛选", maxLines = 1) }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem({ Text("全部书籍") }, { filter = null; menu = false })
+                        lines.filter { it.bookId != null }.distinctBy { it.bookId }.forEach { item ->
+                            DropdownMenuItem({ Text(item.title ?: "未命名") }, { filter = item.bookId; menu = false })
+                        }
+                    }
+                }
+                TextButton(colors = sceneColors, onClick = { listing = true }) { Text("已译句") }
+            } else Spacer(Modifier.weight(1f))
+            TextButton(colors = sceneColors, onClick = onGuide, modifier = Modifier.testTag("practice-help")) {
+                Text("使用说明", textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+            }
         }
-        if (cacheLines.isNotEmpty()) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            TextButton(colors = sceneColors, onClick = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PracticeManuscript(sample, Modifier.weight(1f).graphicsLayer {
+                rotationX = rotation.value
+                transformOrigin = TransformOrigin(.5f, 0f)
+                cameraDistance = 15 * density
+                alpha = ((88f - rotation.value) / 24f).coerceIn(0f, 1f)
+            })
+            if (cacheLines.size > 5) FilledTonalIconButton(onClick = {
+                turnScope.launch {
+                    if (!reduce) rotation.animateTo(88f, tween(420, easing = CubicBezierEasing(.4f, 0f, .6f, 1f)))
+                    cacheOffset = (cacheOffset + 5).takeIf { it < cacheLines.size } ?: 0
+                    rotation.snapTo(0f)
+                    start(cacheLines.drop(cacheOffset).take(5))
+                }
+            }, enabled = !rotation.isRunning, shape = CircleShape,
+                modifier = Modifier.size(46.dp).semantics { contentDescription = "换一组" }) {
+                Text("↻", style = MaterialTheme.typography.titleLarge)
+            }
+        }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextButton(colors = sceneColors, onClick = { start(filtered.take(5)) }, enabled = filtered.isNotEmpty(),
+                modifier = Modifier.testTag("practice-recent")) { Text("练最近译句") }
+            if (cacheLines.isNotEmpty()) TextButton(colors = sceneColors, onClick = {
                 cacheOffset = 0
                 start(cacheLines.take(5))
             }, modifier = Modifier.testTag("practice-cache")) { Text("从翻译缓存出题 · 本机练习") }
-            if (cacheLines.size > 5) TextButton(colors = sceneColors, onClick = {
-                cacheOffset = (cacheOffset + 5).takeIf { it < cacheLines.size } ?: 0
-                start(cacheLines.drop(cacheOffset).take(5))
-            }) { Text("换一组") }
-        }
-        if (due.isNotEmpty()) TextButton(colors = sceneColors, onClick = { start(due, true) }) { Text("今天复习 · 已译句 ${due.size}") }
-        if (lines.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Box(Modifier.weight(1f)) {
-                TextButton(colors = sceneColors, onClick = { menu = true }) { Text(if (filter == null) "按书练" else filtered.firstOrNull()?.title ?: "清除筛选", maxLines = 1) }
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text("全部书籍") }, { filter = null; menu = false })
-                    lines.filter { it.bookId != null }.distinctBy { it.bookId }.forEach { item ->
-                        DropdownMenuItem({ Text(item.title ?: "未命名") }, { filter = item.bookId; menu = false })
-                    }
-                }
+            if (lines.isNotEmpty()) {
+                val monday = LocalDate.now().with(java.time.DayOfWeek.MONDAY).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                val week = filtered.filter { it.at >= monday }.take(5)
+                TextButton(colors = sceneColors, onClick = { start(week) }, enabled = week.isNotEmpty()) { Text("本周重练") }
             }
-            val monday = LocalDate.now().with(java.time.DayOfWeek.MONDAY).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            val week = filtered.filter { it.at >= monday }.take(5)
-            TextButton(colors = sceneColors, onClick = { start(week) }, enabled = week.isNotEmpty()) { Text("本周重练") }
-            TextButton(colors = sceneColors, onClick = { listing = true }) { Text("已译句") }
+            if (due.isNotEmpty()) TextButton(colors = sceneColors, onClick = { start(due, true) }) { Text("今天复习 · 已译句 ${due.size}") }
+            TextButton(colors = sceneColors, onClick = {
+                start(listOf(PracticeLine("雨がやんだ。", TranslationResult("雨停了。", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "demo"))))
+            }, modifier = Modifier.testTag("practice-try")) { Text("试一题") }
         }
     }
     if (listing) Dialog({ listing = false }) {
@@ -358,6 +397,37 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                         else if (graded) Button({ showingResult = true }) { Text("看结果") }
                     }
                     if (note.isNotEmpty()) Text(note)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PracticeManuscript(source: String, modifier: Modifier) {
+    val p = jerreaderPalette.store
+    val reduced = LocalJerreaderReduceMotion.current
+    val sample = remember(source) {
+        val term = ReaderPracticeRules.missingWord(source)
+        if (term.length >= 2 && term != source) source.replace(term, "＿".repeat(term.codePointCount(0, term.length))) else source
+    }
+    val letters = remember(sample) { sample.codePoints().limit(20).toArray().map { String(Character.toChars(it)) } }
+    var visible by remember { mutableIntStateOf(0) }
+    LaunchedEffect(sample, reduced) {
+        visible = if (reduced) letters.size else 0
+        if (!reduced) for (index in letters.indices) { visible = index + 1; kotlinx.coroutines.delay(46) }
+    }
+    Column(modifier.background(p.homePaper).padding(8.dp).clearAndSetSemantics { contentDescription = sample }) {
+        repeat(2) { row ->
+            Row(Modifier.fillMaxWidth()) {
+                repeat(10) { col ->
+                    val i = row * 10 + col
+                    val ch = letters.getOrNull(i).orEmpty()
+                    Box(Modifier.weight(1f).heightIn(min = 30.dp)
+                        .then(if (ch == "＿") Modifier.background(p.highlight) else Modifier)
+                        .border(.5.dp, p.paperSecondary.copy(alpha = .30f)), contentAlignment = Alignment.Center) {
+                        Text(if (i < visible && ch != "＿") ch else "", color = p.paperText, maxLines = 1, fontFamily = FontFamily.Serif)
+                    }
                 }
             }
         }

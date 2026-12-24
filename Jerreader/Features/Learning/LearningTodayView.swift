@@ -586,54 +586,79 @@ struct RecentPracticePanel: View {
         return Array(filtered.filter { $0.date >= start }.prefix(5))
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var swap: Task<Void, Never>?
+    @State private var turning = false
+    private var sample: String {
+        cacheLines.dropFirst(cacheOffset).first?.sourceText ?? filtered.first?.sourceText ?? "雨がやんだ。"
+    }
+
+    private func shuffle() {
+        swap?.cancel()
+        let next = cacheOffset + 5 < cacheLines.count ? cacheOffset + 5 : 0
+        swap = Task { @MainActor in
+            if !reduce {
+                withAnimation(.timingCurve(0.4, 0, 0.6, 1, duration: 0.42)) { turning = true }
+                try? await Task.sleep(for: .milliseconds(420))
+            }
+            guard !Task.isCancelled else { return }
+            cacheOffset = next < cacheLines.count ? next : 0
+            turning = false
+            let group = Array(cacheLines.dropFirst(cacheOffset).prefix(5))
+            if !group.isEmpty { launch = PracticeLaunch(sentences: group) }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Button("练最近译句") { launch = PracticeLaunch(sentences: Array(filtered.prefix(5))) }
-                    .disabled(filtered.isEmpty).accessibilityIdentifier("practice-recent")
-                Spacer()
-                Button("试一题") {
-                    launch = PracticeLaunch(sentences: [.init(sourceText: "雨がやんだ。", translatedText: "雨停了。",
-                        sourceLanguage: "ja", targetLanguage: "zh-Hans", providerIdentifier: "demo")])
-                }.accessibilityIdentifier("practice-try")
-                NavigationLink { AppGuideView(learning: true) } label: { Text("使用说明").underline() }
-                    .accessibilityIdentifier("practice-help")
-            }
-            if !cacheLines.isEmpty {
-                HStack {
-                    Button("从翻译缓存出题 · 本机练习") {
-                        cacheOffset = 0
-                        launch = PracticeLaunch(sentences: Array(cacheLines.prefix(5)))
-                    }.accessibilityIdentifier("practice-cache")
-                    if cacheLines.count > 5 {
-                        Spacer()
-                        Button("换一组") {
-                            cacheOffset = cacheOffset + 5 < cacheLines.count ? cacheOffset + 5 : 0
-                            launch = PracticeLaunch(sentences: Array(cacheLines.dropFirst(cacheOffset).prefix(5)))
-                        }
-                    }
-                }
-            }
-            if !due.isEmpty {
-                Button("今天复习 · 已译句 \(due.count)") { launch = PracticeLaunch(sentences: due, reviewing: true) }
-            }
-            if !recent.isEmpty {
-                HStack {
+            HStack(spacing: 10) {
+                if !recent.isEmpty {
                     Menu {
                         Button("全部书籍") { book = nil }
                         ForEach(Array(Set(recent.compactMap(\.bookID))).sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
                             Button(recent.first { $0.bookID == id }?.bookTitle ?? "未命名") { book = id }
                         }
                     } label: { Text(book == nil ? "按书练" : (filtered.first?.bookTitle ?? "清除筛选")).lineLimit(1) }
-                    Spacer()
-                    Button("本周重练") { launch = PracticeLaunch(sentences: thisWeek) }.disabled(thisWeek.isEmpty)
                     Button("已译句") { list = true }
-                }.font(.subheadline)
+                }
+                Spacer(minLength: 0)
+                NavigationLink { AppGuideView(learning: true) } label: { Text("使用说明").underline() }
+                    .accessibilityIdentifier("practice-help")
+            }.font(.subheadline.weight(.semibold)).padding(.horizontal, 10).frame(minHeight: 44)
+                .background(StorePanel(kind: .label))
+            HStack(spacing: 8) {
+                PracticeManuscript(source: sample).modifier(PaperTurn(degrees: turning ? 88 : 0))
+                if cacheLines.count > 5 {
+                    Button(action: shuffle) {
+                        Image(systemName: "arrow.triangle.2.circlepath").font(.title3)
+                            .frame(width: 46, height: 46).background(.regularMaterial, in: Circle())
+                    }.accessibilityLabel("换一组").disabled(turning)
+                }
             }
+            LearningActions {
+                Button("练最近译句") { launch = PracticeLaunch(sentences: Array(filtered.prefix(5))) }
+                    .disabled(filtered.isEmpty).accessibilityIdentifier("practice-recent")
+                if !cacheLines.isEmpty {
+                    Button("从翻译缓存出题 · 本机练习") {
+                        cacheOffset = 0
+                        launch = PracticeLaunch(sentences: Array(cacheLines.prefix(5)))
+                    }.accessibilityIdentifier("practice-cache")
+                }
+                if !recent.isEmpty {
+                    Button("本周重练") { launch = PracticeLaunch(sentences: thisWeek) }.disabled(thisWeek.isEmpty)
+                }
+                if !due.isEmpty {
+                    Button("今天复习 · 已译句 \(due.count)") { launch = PracticeLaunch(sentences: due, reviewing: true) }
+                }
+                Button("试一题") {
+                    launch = PracticeLaunch(sentences: [.init(sourceText: "雨がやんだ。", translatedText: "雨停了。",
+                        sourceLanguage: "ja", targetLanguage: "zh-Hans", providerIdentifier: "demo")])
+                }.accessibilityIdentifier("practice-try")
+            }.buttonStyle(LearningActionStyle(kind: .tinted)).disabled(turning)
         }
-        // These controls sit directly on the scene, outside any paper card.
-        .tint(JerreaderTheme.text)
-        .buttonStyle(.borderless).padding(.horizontal, 12).padding(.vertical, 4)
+        .tint(JerreaderTheme.text).buttonStyle(.borderless)
+        .padding(12).background(StorePanel(kind: .hero))
+        .onDisappear { swap?.cancel(); turning = false }
         .task(id: book) { refresh() }
         .onReceive(NotificationCenter.default.publisher(for: .learningDataChanged)) { _ in refresh() }
         .sheet(isPresented: $list) {
@@ -1038,5 +1063,51 @@ private struct TodayDividers: View {
         .accessibilityElement(children: .ignore).accessibilityLabel(summary.detail)
         .accessibilityIdentifier("today-due-new")
         .onAppear { inPlace = true }
+    }
+}
+
+private struct PaperTurn: AnimatableModifier {
+    var degrees: Double
+    var animatableData: Double { get { degrees } set { degrees = newValue } }
+    func body(content: Content) -> some View {
+        content.rotation3DEffect(.degrees(degrees), axis: (x: 1, y: 0, z: 0), anchor: .top)
+            .opacity(min(1, max(0, (88 - degrees) / 24)))
+    }
+}
+
+private struct PracticeManuscript: View {
+    let source: String
+    var look = StoreAppearance()
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var visible = 0
+
+    var body: some View {
+        let p = look.palette
+        let term = ReaderPracticeRules.missingWord(source)
+        let text = term.count >= 2 && term != source ? source.replacingOccurrences(of: term, with: String(repeating: "＿", count: term.count)) : source
+        let letters = Array(text.prefix(20))
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 10), spacing: 0) {
+            ForEach(0..<20, id: \.self) { i in
+                let letter = i < letters.count ? String(letters[i]) : ""
+                Text(letter == "＿" ? "" : letter)
+                    .font(.system(.body, design: .serif)).lineLimit(1).minimumScaleFactor(0.6)
+                    .foregroundStyle(p.paperText.storeColor).opacity(i < visible ? 1 : 0)
+                    .frame(maxWidth: .infinity, minHeight: 30)
+                    .background(letter == "＿" ? p.highlight.storeColor : .clear)
+                    .border(p.paperSecondary.storeColor.opacity(0.30), width: 0.5)
+            }
+        }
+        .padding(8).background(p.homePaper.storeColor).shadow(color: .black.opacity(0.10), radius: 3, y: 2)
+        .accessibilityElement(children: .ignore).accessibilityLabel(text)
+        .task(id: text) {
+            visible = reduced ? letters.count : 0
+            if !reduced {
+                for i in letters.indices {
+                    guard !Task.isCancelled else { break }
+                    visible = i + 1
+                    try? await Task.sleep(for: .milliseconds(46))
+                }
+            }
+        }
     }
 }

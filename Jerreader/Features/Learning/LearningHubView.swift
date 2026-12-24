@@ -199,44 +199,36 @@ private struct LearningPracticeView: View {
         LearningPage(embedded: true, lazyRows: false) {
             Text(LearningLoop.local).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
             RecentPracticePanel()
-            NavigationLink { SentencePracticeView() } label: {
-                    tool("原句挖空", detail: "用收藏的原句回忆词语与表达", icon: "note.text", tint: JerreaderTheme.vermilion)
-                }
-                .accessibilityIdentifier("practice-cloze")
-                .buttonStyle(LearningToolRowStyle())
-                .jerreaderPaperCard(padding: 0, radius: JerreaderRadius.card)
             Text(LearningLoop.ai).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-            VStack(spacing: 0) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 158, maximum: 330), spacing: 10)], spacing: 10) {
                 NavigationLink { QuizSetupView() } label: {
                     tool("AI 出题", detail: "选择翻译缓存或收藏，联网可能产生费用", icon: "questionmark.bubble", tint: JerreaderTheme.accent)
                 }
                 .accessibilityIdentifier("practice-quiz")
-                toolDivider
+                NavigationLink { SentencePracticeView() } label: {
+                    tool("原句挖空", detail: "用收藏的原句回忆词语与表达", icon: "note.text", tint: JerreaderTheme.vermilion)
+                }
+                .accessibilityIdentifier("practice-cloze")
                 NavigationLink { QuizHistoryView() } label: {
                     tool("练习记录", detail: "继续答题、查看答卷和讲解", icon: "clock.arrow.circlepath", tint: JerreaderTheme.accent)
                 }
                 .accessibilityIdentifier("practice-history")
-                toolDivider
                 NavigationLink { ReviewSessionView(mode: .words, showsIntro: true) } label: {
                     tool("词语复习", detail: "到期 \(counts.dueWords) · 新 \(counts.newWords)，范围可选全部或某本书",
                          icon: "rectangle.on.rectangle", tint: JerreaderTheme.accent)
                 }
                 .accessibilityIdentifier("practice-words")
-                toolDivider
                 NavigationLink { ReviewSessionView(mode: .sentences, showsIntro: true) } label: {
                     tool("句子与台词复习", detail: "到期 \(counts.dueSentences) · 新 \(counts.newSentences)，原句或漫画那一格",
                          icon: "text.quote", tint: JerreaderTheme.jade)
                 }
                 .accessibilityIdentifier("practice-sentences")
-                toolDivider
                 NavigationLink { ReadingGrowthView() } label: {
                     tool("阅读成长报告", detail: "回顾本周阅读与复习记录", icon: "chart.bar", tint: JerreaderTheme.gold)
                 }
                 .accessibilityIdentifier("practice-growth")
             }
             .buttonStyle(LearningToolRowStyle())
-            .clipShape(RoundedRectangle(cornerRadius: JerreaderRadius.card, style: .continuous))
-            .jerreaderPaperCard(padding: 0, radius: JerreaderRadius.card)
             if let confusion {
                 LearningConfusionMapCard(confusion: confusion)
             }
@@ -260,19 +252,16 @@ private struct LearningPracticeView: View {
     }
 
     private func tool(_ title: String, detail: String, icon: String, tint: Color) -> some View {
-        HStack(spacing: JerreaderSpacing.sm) {
-            JerreaderIconTile(systemImage: icon, tint: tint, size: 40)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline).foregroundStyle(JerreaderTheme.text)
-                Text(detail).font(.footnote).foregroundStyle(JerreaderTheme.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            JerreaderSymbol(name: "chevron.forward", size: 13).foregroundStyle(.tertiary)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                JerreaderSymbol(name: icon, size: 17).foregroundStyle(tint)
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(JerreaderTheme.text)
+            }
+            Text(detail).font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, JerreaderSpacing.md)
-        .padding(.vertical, JerreaderSpacing.sm)
-        .frame(minHeight: 68)
-        .contentShape(Rectangle())
+        .padding(12).frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+        .background(StorePanel()).contentShape(Rectangle())
     }
 }
 
