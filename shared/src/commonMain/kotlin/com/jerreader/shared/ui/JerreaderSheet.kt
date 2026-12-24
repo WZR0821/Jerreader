@@ -128,6 +128,8 @@ fun JerreaderSheet(
     canDismiss: Boolean = true,
     /** The title at the leading edge, for a sheet with a header of its own on iOS (原图). */
     leadingTitle: Boolean = false,
+    /** Paint the theme's scene behind the whole sheet, header included, instead of the flat canvas. */
+    scene: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = jerreaderPalette
@@ -211,6 +213,7 @@ fun JerreaderSheet(
                 .shadow((10f * floatShare).dp, sheetShape, clip = false)
                 .clip(sheetShape)
                 .background(colors.canvas)
+                .then(if (scene) Modifier.jerreaderCanvasBackground() else Modifier)
                 // Swallow taps on the sheet so they do not reach the dismiss layer.
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
         ) {
@@ -300,6 +303,7 @@ fun JerreaderSheetDialog(
     leadingLabel: String? = null,
     canDismiss: Boolean = true,
     leadingTitle: Boolean = false,
+    scene: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     JerreaderDialog(
@@ -322,6 +326,7 @@ fun JerreaderSheetDialog(
             followsBackGesture = true,
             canDismiss = canDismiss,
             leadingTitle = leadingTitle,
+            scene = scene,
             content = content
         )
     }
