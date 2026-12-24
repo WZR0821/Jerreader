@@ -448,9 +448,11 @@ private fun NotebookWordsList(
                                 }
                             }
                             NotebookMenuItem("级别：${level ?: "全部"}（点一下换）", selected = level != null) {
+                                filterOpen = false
                                 onLevel(NOTEBOOK_LEVEL_CYCLE[(NOTEBOOK_LEVEL_CYCLE.indexOf(level) + 1) % NOTEBOOK_LEVEL_CYCLE.size])
                             }
                             NotebookMenuItem("来源：${wordSource.title}（点一下换）", selected = wordSource != NotebookWordSource.ALL) {
+                                filterOpen = false
                                 onWordSource(NotebookWordSource.entries[(wordSource.ordinal + 1) % NotebookWordSource.entries.size])
                             }
                             if (menu != NotebookWordMenuFilter.RECENT && rows.isNotEmpty()) {
@@ -668,7 +670,7 @@ private fun NotebookWordCard(
                     menuOpen = false
                     graph.applicationScope.launch { graph.learningRecords.setWordFavorite(item.lookupKey, !item.isFavorite) }
                 }
-                NotebookMenuItem("删除查词记录", destructive = true) {
+                NotebookMenuItem("删除历史", destructive = true) {
                     menuOpen = false
                     graph.applicationScope.launch { graph.learningRecords.removeFromHistory(item.lookupKey) }
                 }
