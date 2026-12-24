@@ -507,19 +507,30 @@ struct VocabularyView: View {
             }
         }
         .learningStagger(order: LearningStagger.order(of: item, in: ordered), active: staggerActive)
-        .swipeActions(edge: .trailing) {
-            if menuFilter == .recent {
-                Button(role: .destructive) { removeFromHistory(item) } label: { Label("删除历史", systemImage: "trash") }
-            } else {
-                Button(role: .destructive) { removeFavorite(item) } label: { Label("取消收藏", systemImage: "star.slash") }
-            }
+        .swipeActions(edge: .trailing) { wordDeleteAction(item) }
+        .swipeActions(edge: .leading) { wordFavoriteAction(item).tint(JerreaderTheme.accent) }
+        // The same entries on a long press, as Android.
+        .contextMenu {
+            wordFavoriteAction(item)
+            wordDeleteAction(item)
         }
-        .swipeActions(edge: .leading) {
-            if menuFilter == .recent {
-                Button { toggleFavorite(item) } label: {
-                    Label(item.isFavorite ? "取消收藏" : "收藏", systemImage: item.isFavorite ? "star.slash" : "star")
-                }
-                .tint(JerreaderTheme.accent)
+    }
+
+    @ViewBuilder
+    private func wordDeleteAction(_ item: NotebookWordItem) -> some View {
+        if menuFilter == .recent {
+            Button(role: .destructive) { removeFromHistory(item) } label: { Label("删除历史", systemImage: "trash") }
+        } else {
+            Button(role: .destructive) { removeFavorite(item) } label: { Label("取消收藏", systemImage: "star.slash") }
+        }
+    }
+
+    /// Only the history has a second action; a word of the notebook is removed by `wordDeleteAction`.
+    @ViewBuilder
+    private func wordFavoriteAction(_ item: NotebookWordItem) -> some View {
+        if menuFilter == .recent {
+            Button { toggleFavorite(item) } label: {
+                Label(item.isFavorite ? "取消收藏" : "收藏", systemImage: item.isFavorite ? "star.slash" : "star")
             }
         }
     }
@@ -618,6 +629,9 @@ struct VocabularyView: View {
                     )
                     .learningListCard(order: LearningStagger.order(of: item, in: items), active: staggerActive)
                     .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) { removeSentence(item) } label: { Label("取消收藏", systemImage: "star.slash") }
+                    }
+                    .contextMenu {
                         Button(role: .destructive) { removeSentence(item) } label: { Label("取消收藏", systemImage: "star.slash") }
                     }
                 }
