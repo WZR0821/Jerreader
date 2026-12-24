@@ -1299,24 +1299,26 @@ internal fun QuizHistory(graph: AppGraph, initialSet: String? = null, resume: (S
                         ?: view?.prompt ?: local?.optString(0).orEmpty()
                     Text(title, style = JerreaderLearningType.headline)
                     if (local != null) Text(local.optString(1))
-                    Text(if (row.answer.correct) "答对" else "答错")
+                    Text(if (row.answer.correct) "答对" else "答错",
+                        color = if (row.answer.correct) com.jerreader.shared.ui.jerreaderPalette.jade
+                            else com.jerreader.shared.ui.jerreaderPalette.vermilion)
                     row.answer.explanationNote?.let { Text(it, maxLines = 2) }
                 }
             }
         } else {
             if (groups.isEmpty()) item { Text("练习后，答卷和讲解会保存在这里。") }
             items(groups, key = { it.id }) { set ->
-                val label = if (set.status != "done") "继续答题"
-                    else when (runCatching { org.json.JSONObject(set.scopeJson).optString("direct") }.getOrNull()) {
-                        "review" -> "已译句复习"
-                        "practice" -> "本机练习"
-                        else -> "查看答卷"
-                    }
+                // iOS：本机练习和已译句复习只写名字，其余带题数。
+                val label = when (runCatching { org.json.JSONObject(set.scopeJson).optString("direct") }.getOrNull()) {
+                    "review" -> "已译句复习"
+                    "practice" -> "本机练习"
+                    else -> (if (set.status == "done") "查看答卷" else "继续答题") + " · ${set.questionCount} 题"
+                }
                 LearningCard(Modifier.fillMaxWidth().clickable {
                     if (set.status == "done") group = set.id else resume(set.id)
                 }) {
-                    Text("$label · " + set.questionCount + " 题", style = JerreaderLearningType.headline)
-                    Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(set.createdAtEpochMillis)),
+                    Text(label, style = JerreaderLearningType.headline)
+                    Text(java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA).format(java.util.Date(set.createdAtEpochMillis)),
                         style = JerreaderLearningType.caption)
                 }
             }
