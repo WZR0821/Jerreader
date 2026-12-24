@@ -2061,7 +2061,10 @@ final class JerreaderParityShotsUITests: XCTestCase {
 
     private func attach(_ name: String, wholeScreen: Bool = false) {
         Thread.sleep(forTimeInterval: 0.8)
-        let attachment = XCTAttachment(screenshot: wholeScreen ? XCUIScreen.main.screenshot() : app.screenshot())
+        // The landscape iPad app crop can stop at the portrait width and leave
+        // a black strip. Preserve the full physical display, including its sidebar.
+        let landscapePad = UIDevice.current.userInterfaceIdiom == .pad && XCUIDevice.shared.orientation.isLandscape
+        let attachment = XCTAttachment(screenshot: (wholeScreen || landscapePad) ? XCUIScreen.main.screenshot() : app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
