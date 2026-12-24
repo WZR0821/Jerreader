@@ -215,6 +215,12 @@ SCREEN_CLASSES = [
         "aiReadingStates", "navigationEmpty", "navigationRecords", "navigationSearch", "ruler", "settings",
         "settingsMenus", "settingsPages", "settingsSubpages", "comicWindow", "comicNavigationAndSettings", "comicPageTranslation",
         "comicAlreadyChinese", "textPdf", "scannedPdf", "openFailure")),
+    *("parity.U6HomeShotsTest#" + name for name in (
+        "home", "homeMenus", "cardMenusAndDelete", "allPageMenus", "allPageSearch", "dockSearch",
+        "emptyLibrary", "importSheet", "importWrongFile", "folderBrowser", "importing", "batchImport",
+        "importResults", "comicRefusal", "regenerateConfirm", "editBook", "batchEdit", "photoReview",
+        "photoReviewStates", "photoFrame", "confirmAndEdit", "targetChoice", "readFailure"
+    )),
 ]
 # The instrumentation runner of the test package (androidApp/src/androidTest/.../test/JerreaderTestRunner.kt).
 TEST_RUNNER = "com.jerreader.android.test/com.jerreader.android.test.JerreaderTestRunner"
