@@ -711,7 +711,7 @@ private fun QuizQuestionPage(
             try {
                 answer = repository.answer(question, correct, hinted, chosen, (System.currentTimeMillis() - startedAt).toInt(), waitForFeedback = true)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { failure = "未能保存答卷，请重新作答。"; picked = null }
+            catch (_: Exception) { failure = "答卷未保存，请重新作答。"; picked = null }
             finally { submitting = false }
         }
     }

@@ -44,14 +44,14 @@ internal fun QuizReviewResult(
     var due by remember { mutableIntStateOf(0) }
     var detail by remember { mutableStateOf<QuizReviewCandidate?>(null) }
 
-    fun perform(block: suspend () -> Unit) {
+    fun perform(failed: String = "操作未能完成，请重试。", block: suspend () -> Unit) {
         if (busy) return
         busy = true
         failure = null
         scope.launch {
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { failure = "操作未能完成，请重试。" }
+            catch (_: Exception) { failure = failed }
             finally { busy = false }
         }
     }
@@ -90,14 +90,14 @@ internal fun QuizReviewResult(
                 }
             }
             if (!added) LearningButton(onClick = {
-                perform { undo = review.add(selected); added = true }
+                perform("未能保存复习，请重试。") { undo = review.add(selected); added = true }
             }, enabled = !busy && selected.isNotEmpty(), kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("quiz-review-add")) {
                 Text("把选中的 ${selected.size} 条加进今天的复习")
             } else Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("已加进今天的复习")
                 undo?.let { previous ->
                     TextButton(onClick = {
-                        perform { previous.undo(); undo = null; added = false }
+                        perform("未能撤销，请重试。") { previous.undo(); undo = null; added = false }
                     }, modifier = Modifier.testTag("quiz-review-undo")) { Text("撤销") }
                 }
             }
