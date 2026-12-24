@@ -828,15 +828,16 @@ private fun ThemeSwatch(
             JerreaderGlyph(
                 JerreaderIcon.CHECK,
                 check,
-                Modifier.padding(5.dp)
-                    .size(28.dp)
+                // iOS: a bold caption tick, 6 round it and 6 in from the corner.
+                Modifier.padding(6.dp)
+                    .size(24.dp)
                     .graphicsLayer {
                         val scale = 0.5f + 0.5f * shown
                         scaleX = scale
                         scaleY = scale
                         alpha = shown.coerceIn(0f, 1f)
                     }
-                    .background(tint, CircleShape).padding(4.dp)
+                    .background(tint, CircleShape).padding(6.dp)
             )
         }
         Text(
