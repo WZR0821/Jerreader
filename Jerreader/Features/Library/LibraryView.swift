@@ -304,7 +304,7 @@ struct LibraryView: View {
                       choose: { book, _ in selectDesk(book.id) }, open: openDesk,
                       menu: HomeBookActions(open: { open($0) }, edit: { selectedManagedBook = $0 },
                           cover: { coverOnOpen = $0.id; selectedManagedBook = $0 },
-                          regenerate: { comicRegenerationBook = $0 }, delete: { pendingDeletion = $0 }),
+                          regenerate: { requestRegeneration($0) }, delete: { pendingDeletion = $0 }),
                       revision: deskRevision,
                       showAll: { kind in shelfKindBinding.wrappedValue = kind; allVisible = true },
                       add: addToShelf, restore: { isShowingBackupRestore = true },

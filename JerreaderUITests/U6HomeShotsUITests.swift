@@ -374,6 +374,21 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     func testPhotoFrame() {
         guard let photos = makePhotos(broken: false) else { return }
+        if needsShot("S10", "frame-editor", "menu") && !needsShot("S10", "frame-editor") {
+            // At the default size ViewThatFits displays both controls inline.
+            // Check its menu fallback at the largest size the bar supports.
+            XCUIDevice.shared.appearance = .light
+            guard openReview(photos, ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]),
+                  tap(app.buttons["photoScan.frame.1"].firstMatch, "调整边框"),
+                  wait(element("library-photo-frame"), "调整边框页") else { return }
+            let presets = element("photoFrame.presets")
+            if presets.exists, tap(presets, "调框") {
+                shot("S10", "frame-editor", "menu")
+            } else if wait(element("photoFrame.auto"), "自动"), wait(element("photoFrame.full"), "整张") {
+                shot("S10", "frame-editor", "inline-large")
+            }
+            return
+        }
         eachAppearance {
             if openReview(photos), tap(app.buttons["photoScan.frame.1"].firstMatch, "调整边框"),
                wait(element("library-photo-frame"), "调整边框页") {
