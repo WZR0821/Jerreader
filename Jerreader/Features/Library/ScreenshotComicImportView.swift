@@ -525,8 +525,14 @@ final class ScreenshotComicImportModel {
             let direction = self.direction
             task = Task { [weak self] in
                 do {
+#if DEBUG
+                    let inputs = ScreenshotComicUITest.testsFailedWrite
+                        ? chosen.map(ScreenshotComicUITest.missingFile) : chosen
+#else
+                    let inputs = chosen
+#endif
                     let result = try await importer.writeScreenshotComic(
-                        chosen,
+                        inputs,
                         webtoon: direction == .webtoon,
                         title: title,
                         language: language,
@@ -1019,6 +1025,11 @@ struct ScreenshotComicImportView: View {
                 : "共 \(model.entries.count) 张，收入 \(model.includedCount) 张。")
                 .font(.headline)
                 .accessibilityIdentifier("screenshot-import-summary")
+#if DEBUG
+                .accessibilityValue(ScreenshotComicUITest.testsFailedWrite ? model.entries.map {
+                    String($0.picture.source.selectionIndex) + ($0.included ? "+" : "-")
+                }.joined(separator: ",") : "")
+#endif
             Text("长按拖动调整顺序，点一下切换收与不收。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -1410,6 +1421,29 @@ enum ScreenshotComicUITest {
 
     static var isActive: Bool {
         ProcessInfo.processInfo.arguments.contains(argument)
+    }
+
+    static var testsFailedWrite: Bool {
+        let args = ProcessInfo.processInfo.arguments
+        return args.contains("--jerreader-learning-ui-empty") && args.contains("--jerreader-missing-screenshot")
+    }
+
+    static func unsavedBatch() throws -> ScreenshotImportRequest {
+        let urls = try (0 ..< 4).map { index in
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+            try drawPicture(index).write(to: url)
+            return url
+        }
+        return ScreenshotImportRequest(source: .files(urls))
+    }
+
+    // Hand the writer a missing file without touching the sheet's source files.
+    static func missingFile(_ picture: ScreenshotPreparedPicture) -> ScreenshotPreparedPicture {
+        let original = picture.source
+        let missing = ScreenshotSourcePicture(id: original.id, fileURL: original.fileURL.appendingPathExtension("missing"),
+            fileName: original.fileName, selectionIndex: original.selectionIndex)
+        return ScreenshotPreparedPicture(source: missing, signature: picture.signature,
+            thumbnail: picture.thumbnail, captureTimeMillis: picture.captureTimeMillis)
     }
 
     static func importFixture(importer: EPUBImportService, context: ModelContext) async throws -> BookRecord {

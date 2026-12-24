@@ -13,6 +13,48 @@ final class JerreaderScreenshotComicUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testWriteFailureKeepsTheEditedBatch() {
+        executionTimeAllowance = 120
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-learning-ui-fixture", "--jerreader-learning-ui-empty", "--jerreader-missing-screenshot",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+        func element(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        let summary = element("screenshot-import-summary")
+        let confirm = element("screenshot-import-confirm")
+        XCTAssertTrue(summary.waitForExistence(timeout: 25))
+        func order() -> [String] {
+            (summary.value as? String ?? "").components(separatedBy: ",")
+        }
+        let before = order()
+        XCTAssertEqual(before.count, 4)
+        let first = element("screenshot-cell-1")
+        let next = element("screenshot-cell-2")
+        first.press(forDuration: 1.0, thenDragTo: next)
+        Thread.sleep(forTimeInterval: 0.8)
+        let edited = order()
+        XCTAssertNotEqual(edited, before)
+        XCTAssertEqual(edited.sorted(), before.sorted())
+        XCTAssertTrue(confirm.isEnabled)
+        attach("u6-reordered")
+        confirm.tap()
+        let alert = app.alerts["截图成册"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 15))
+        attach("u6-write-failed")
+        alert.buttons["好"].tap()
+        XCTAssertTrue(summary.waitForExistence(timeout: 5))
+        XCTAssertEqual(order(), edited)
+        XCTAssertTrue(confirm.isEnabled)
+        attach("u6-kept-order")
+        next.tap()
+        XCTAssertNotEqual(order(), edited, "The returned review grid must still be editable")
+        element("screenshot-import-cancel").tap()
+    }
+
     func testScreenshotsOpenAsAStripThatScrollsAndAnswersTaps() {
         executionTimeAllowance = 240
         app = XCUIApplication()

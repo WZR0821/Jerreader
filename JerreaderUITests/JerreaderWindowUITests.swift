@@ -801,22 +801,55 @@ final class JerreaderWindowUITests: XCTestCase {
         XCTAssertEqual(restored.midY, start.midY, accuracy: 2)
     }
 
+    // Only the first tap of a new process can measure off-screen text preparation.
+    func testFirstSentenceOpeningThreeLaunches() {
+        executionTimeAllowance = 360
+        for attempt in 1 ... 3 {
+            launch(quickTranslation: true, extra: [
+                "--jerreader-paper-comparison", "--jerreader-unmarked-sample",
+                "--jerreader-trace-opening", "--jerreader-probe-stream"
+            ])
+            translateASentence()
+            recordOpening("u6-opening-\(attempt)", requireStream: true)
+            app.terminate()
+        }
+    }
+
+    // Separate from the display-link runs. Use the unmodified Mock timing.
+    func testFirstSentenceOpeningRecording() {
+        launch(quickTranslation: true, extra: ["--jerreader-paper-comparison", "--jerreader-unmarked-sample"])
+        XCTContext.runActivity(named: "Opening recording ready") { _ in
+            Thread.sleep(forTimeInterval: 2)
+            translateASentence()
+            Thread.sleep(forTimeInterval: 2)
+        }
+    }
+
+    private func recordOpening(_ name: String, requireStream: Bool = false) {
+        let trace = element("reader-opening-trace")
+        if trace.waitForExistence(timeout: 10), let result = trace.value as? String {
+            let report = XCTAttachment(string: result)
+            report.name = name
+            report.lifetime = .keepAlways
+            add(report)
+            XCTAssertTrue(result.contains("\"grown\""), "Opening did not finish: \(result)")
+            if requireStream {
+                for event in ["partialArrived", "animation", "stream"] {
+                    XCTAssertTrue(result.contains("\"\(event)\""), "Missing \(event): \(result)")
+                }
+            }
+        } else {
+            XCTFail("No display-link data for the tapped sentence")
+        }
+    }
+
     // MARK: 5. 透明度 in 更多
 
     func testOpacityInMoreIsTheSliderOfTheReadingSettings() {
         executionTimeAllowance = 180
         launch(quickTranslation: true, extra: ["--jerreader-paper-comparison", "--jerreader-trace-opening"])
         translateASentence()
-        let trace = element("reader-opening-trace")
-        if trace.waitForExistence(timeout: 10), let result = trace.value as? String {
-            let report = XCTAttachment(string: result)
-            report.name = "u5-opening-trace"
-            report.lifetime = .keepAlways
-            add(report)
-            XCTAssertTrue(result.contains("\"grown\""), "Opening did not finish: \(result)")
-        } else {
-            XCTFail("No display-link data for the tapped sentence")
-        }
+        recordOpening("u5-opening-trace")
         let more = app.buttons["更多翻译操作"]
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()

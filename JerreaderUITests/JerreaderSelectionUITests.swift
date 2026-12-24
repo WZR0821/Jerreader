@@ -389,6 +389,135 @@ final class JerreaderLearningUITests: XCTestCase {
         app.terminate()
     }
 
+    // A fresh in-memory library per case. Only the sentence and explanation
+    // use the Mock. Word lookup, saves, notebook queries and the editor are real.
+    private func translateOffline(_ text: String, word: Bool = false, sampleAnalysis: Bool = false) {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-learning-ui-fixture", "--jerreader-learning-ui-empty",
+            "--jerreader-standalone-translator-ui-test", "--jerreader-offline-result-actions",
+            "-translation.sourceLanguageChoice", word ? "english" : "japanese",
+            "-translation.targetLanguage", "zh-Hans", "-translation.provider", "apple",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES"
+        ]
+        if sampleAnalysis { app.launchArguments.append("--jerreader-sample-analysis") }
+        app.launch()
+        let input = element("standalone-translation-input")
+        XCTAssertTrue(input.waitForExistence(timeout: 20))
+        if word { app.buttons["词语"].firstMatch.tap() }
+        input.tap()
+        input.typeText(text)
+        element("standalone-translate-button").tap()
+        let analyse = element("standalone-translation-analyse")
+        XCTAssertTrue(analyse.waitForExistence(timeout: 15))
+        XCTAssertEqual(analyse.label, "AI 结构分析")
+        XCTAssertEqual(element("standalone-translation-add").exists, word)
+    }
+
+    private func resultSnapshot(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.5)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "u6-" + name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testWordResultAddsOnceAndUnstarringEnablesAdd() {
+        executionTimeAllowance = 210
+        translateOffline("serendipity", word: true)
+        let add = element("standalone-translation-add")
+        let run = element("standalone-translate-button")
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "serendipity"))
+        func checkNotebook() {
+            tab("词句本")
+            XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 6))
+            XCTAssertEqual(rows.count, 1)
+        }
+        func checkAdded() {
+            XCTAssertTrue(add.waitForExistence(timeout: 6))
+            XCTAssertEqual(add.label, "已加入生词本")
+            XCTAssertFalse(add.isEnabled)
+        }
+        XCTAssertTrue(add.isEnabled)
+        XCTAssertEqual(add.label, "加入生词本")
+        resultSnapshot("word-buttons")
+        add.tap()
+        checkAdded()
+        resultSnapshot("word-added")
+        checkNotebook()
+        rows.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["词条详情"].waitForExistence(timeout: 6))
+        let count = element(containing: "最近查询 · 1 次")
+        reveal(count)
+        XCTAssertTrue(count.exists)
+        resultSnapshot("word-count")
+        app.navigationBars["词条详情"].buttons.firstMatch.tap()
+        tab("翻译")
+        XCTAssertTrue(run.waitForExistence(timeout: 6))
+        run.tap()
+        let star = app.buttons.matching(NSPredicate(format: "label == %@", "已收藏")).firstMatch
+        XCTAssertTrue(star.waitForExistence(timeout: 10))
+        checkAdded()
+        reveal(star)
+        star.tap()
+        XCTAssertTrue(add.isEnabled)
+        XCTAssertEqual(add.label, "加入生词本")
+        resultSnapshot("word-unstarred")
+        add.tap()
+        checkAdded()
+        checkNotebook()
+        resultSnapshot("word-one-row")
+    }
+
+    func testSentenceAnalysisReportsMissingConfiguration() {
+        translateOffline("雨がやんだ。")
+        element("standalone-translation-analyse").tap()
+        let message = element(containing: "请先在设置中设置 AI 大模型或 AI 代理")
+        XCTAssertTrue(message.waitForExistence(timeout: 6))
+        reveal(message)
+        XCTAssertFalse(element("standalone-translation-save-grammar").exists)
+        resultSnapshot("no-ai")
+    }
+
+    func testGrammarEditorSurvivesRotationAndSavesJustOnce() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        executionTimeAllowance = 210
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        defer { device.orientation = .portrait }
+        let sentence = "雨がやんだ。"
+        translateOffline(sentence, sampleAnalysis: true)
+        element("standalone-translation-analyse").tap()
+        let save = element("standalone-translation-save-grammar")
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        reveal(save)
+        resultSnapshot("sample-analysis")
+        let editor = app.navigationBars["保存语法"]
+        for attempt in 1 ... 2 {
+            save.tap()
+            XCTAssertTrue(editor.waitForExistence(timeout: 6))
+            if attempt == 1 {
+                for orientation: UIDeviceOrientation in [.landscapeLeft, .portrait] {
+                    device.orientation = orientation
+                    let wide = orientation == .landscapeLeft
+                    let bounds = app.frame
+                    XCTAssertEqual(bounds.width > bounds.height, wide)
+                    XCTAssertTrue(editor.exists)
+                    XCTAssertTrue(editor.buttons["保存"].isEnabled)
+                    resultSnapshot(wide ? "editor-landscape" : "editor-portrait")
+                }
+            }
+            editor.buttons["保存"].tap()
+            XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+        }
+        tab("词句本")
+        tab("语法")
+        XCTAssertTrue(app.staticTexts[sentence].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "编辑")).count, 1)
+        resultSnapshot("grammar-one-entry")
+    }
+
     func testWordDictionaryAndNewGrammarFromContext() {
         launch(locations: true)
         tab("词句本")
@@ -3356,7 +3485,8 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
 
     private func verifyTranslationSelection(native: Bool) {
         executionTimeAllowance = 180
-        launchSampleTextWithMockTranslation(extraArguments: native ? ["-appearance.theme-color", "native"] : [])
+        launchSampleTextWithMockTranslation(extraArguments: ["--jerreader-unmarked-sample",
+            "-translation.quickSentenceEnabled", "YES"] + (native ? ["-appearance.theme-color", "native"] : []))
         if native { attach("u4-native-reader") }
         translateASentence()
         if native { attach("u4-native-tap") }

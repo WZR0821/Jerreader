@@ -897,6 +897,15 @@ struct LibraryView: View {
     /// vertical comic (the one a run before left is deleted first) and opened.
     @MainActor
     private func startScreenshotComicUITestIfNeeded() {
+        if ScreenshotComicUITest.testsFailedWrite, !didStartSelectionUITestImport {
+            didStartSelectionUITestImport = true
+            do {
+                screenshotImport = try ScreenshotComicUITest.unsavedBatch()
+            } catch {
+                alert = LibraryAlert(title: "无法准备截图", message: ScreenshotComicLibrary.message(for: error))
+            }
+            return
+        }
         guard ScreenshotComicUITest.isActive, !didStartSelectionUITestImport else { return }
         didStartSelectionUITestImport = true
         let leftOver = books.filter { $0.isScreenshotComic && $0.title == ScreenshotComicUITest.title }

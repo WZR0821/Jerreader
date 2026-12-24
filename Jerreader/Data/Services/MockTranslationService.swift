@@ -109,6 +109,14 @@ struct MockTranslationService: StreamingTranslationService, StreamingContextExpl
         var end = 0
         while end < characters.count {
             try await Task.sleep(for: pieceDelay)
+#if DEBUG
+            // Keep the last chunk in flight while measuring the first partial.
+            // Otherwise the complete 4 × 80 ms answer can supersede it during growth.
+            if end + size >= characters.count,
+               ProcessInfo.processInfo.arguments.contains("--jerreader-probe-stream") {
+                try await Task.sleep(for: .seconds(2))
+            }
+#endif
             end = min(characters.count, end + size)
             await handler(String(characters[..<end]))
         }

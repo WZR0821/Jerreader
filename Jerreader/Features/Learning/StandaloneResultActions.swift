@@ -37,6 +37,13 @@ extension TranslationSettingsStore {
     /// 阅读器以外（查词、翻译页）讲解找谁回答：服务选了 AI 代理就用代理，
     /// 否则用 AI 大模型或已登录的套餐（2.1.0 §7），再不行用代理；都没有就是 nil。
     var explanationService: (service: any ContextExplanationService, identifier: String, version: String)? {
+#if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--jerreader-offline-result-actions") {
+            guard arguments.contains("--jerreader-sample-analysis") else { return nil }
+            return (MockTranslationService(), "offline-sample", "1")
+        }
+#endif
         if provider != .backendProxy || backendConfiguration == nil,
            let configuration = aiFeatureConfiguration
         {

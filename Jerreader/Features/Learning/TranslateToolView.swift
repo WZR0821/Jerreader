@@ -1376,6 +1376,19 @@ struct TranslateToolView: View {
                 }
             }
             guard !Task.isCancelled, activeRequestID == request.id else { return }
+#if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--jerreader-offline-result-actions") {
+                // Sentence fixtures need no downloaded system language pack.
+                // Words above must still come from the bundled dictionary.
+                guard request.mode == .sentence else {
+                    cancelTranslation(clearResult: true)
+                    errorMessage = "测试词未命中本机词典"
+                    return
+                }
+                await performTranslation(request, using: MockTranslationService())
+                return
+            }
+#endif
             startConfiguredTranslation(request)
         }
     }
