@@ -2691,15 +2691,17 @@ class ReaderActivity : AppCompatActivity() {
         val libraryBook = book ?: return
         val key = bookmarkAt(locator)?.bookmarkKey ?: bookmarkKey(locator)
         lifecycleScope.launch {
-            graph.readerRecords.toggleBookmark(
-                key = key,
-                bookId = libraryBook.id,
-                bookTitle = libraryBook.title,
-                locatorJson = locator.toJSON().toString(),
-                chapterTitle = currentChapterTitle(locator),
-                excerpt = locator.text.highlight ?: locator.text.after?.take(60),
-                progress = locator.locations.totalProgression ?: currentProgress
-            )
+            runCatching {
+                graph.readerRecords.toggleBookmark(
+                    key = key,
+                    bookId = libraryBook.id,
+                    bookTitle = libraryBook.title,
+                    locatorJson = locator.toJSON().toString(),
+                    chapterTitle = currentChapterTitle(locator),
+                    excerpt = locator.text.highlight ?: locator.text.after?.take(60),
+                    progress = locator.locations.totalProgression ?: currentProgress
+                )
+            }.onFailure { readerAlertMessage = "暂时无法更新书签，请稍后重试。" }
         }
     }
 
@@ -3008,7 +3010,10 @@ class ReaderActivity : AppCompatActivity() {
                     dialog.dismiss()
                 },
                 onDeleteBookmark = { id ->
-                    lifecycleScope.launch { graph.readerRecords.deleteBookmark(id) }
+                    lifecycleScope.launch {
+                        runCatching { graph.readerRecords.deleteBookmark(id) }
+                            .onFailure { readerAlertMessage = "暂时无法删除书签，请稍后重试。" }
+                    }
                 },
                 onSelectAnnotation = { id ->
                     annotations.firstOrNull { it.id == id }?.let { record ->
@@ -3036,7 +3041,7 @@ class ReaderActivity : AppCompatActivity() {
                     }
                 },
                 onDeleteAnnotation = { id ->
-                    lifecycleScope.launch { graph.readerRecords.deleteAnnotation(id) }
+                    deleteAnnotationOrSay(id)
                 }
             )
         }.setOnDismissListener { stopSearch() }
@@ -3286,7 +3291,7 @@ class ReaderActivity : AppCompatActivity() {
                         onColorChange = { color = it },
                         onDelete = target.existingId?.let { id ->
                             {
-                                lifecycleScope.launch { graph.readerRecords.deleteAnnotation(id) }
+                                deleteAnnotationOrSay(id)
                                 dialog.dismiss()
                             }
                         },
@@ -3456,13 +3461,20 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
+    private fun deleteAnnotationOrSay(id: String) {
+        lifecycleScope.launch {
+            runCatching { graph.readerRecords.deleteAnnotation(id) }
+                .onFailure { readerAlertMessage = "暂时无法删除批注，请稍后重试。" }
+        }
+    }
+
     private fun saveAnnotation(
         target: PendingAnnotation, note: String, color: String, onSaved: () -> Unit = {}
     ) {
         val libraryBook = book ?: return
         lifecycleScope.launch {
             val existingId = target.existingId
-            if (existingId != null) {
+            val saved = runCatching { if (existingId != null) {
                 graph.readerRecords.updateAnnotation(existingId, note, color)
             } else {
                 graph.readerRecords.saveAnnotation(
@@ -3476,6 +3488,10 @@ class ReaderActivity : AppCompatActivity() {
                     progress = target.locator.locations.totalProgression ?: currentProgress,
                     geometryJson = target.geometryJson
                 )
+            } }.isSuccess
+            if (!saved) {
+                readerAlertMessage = "暂时无法保存笔记，请稍后重试。"
+                return@launch
             }
             onSaved()
             navigator?.clearSelection()
