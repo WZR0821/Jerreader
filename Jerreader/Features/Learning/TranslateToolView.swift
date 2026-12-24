@@ -478,9 +478,9 @@ struct TranslateToolView: View {
                     errorCard(errorMessage)
                         .padding(.top, 12)
                 }
+                // Keeps both its lines; the card above gives up the height.
                 providerHelp
                     .padding(.top, 12)
-                    .shrinks()
             }
             .padding(.horizontal, JerreaderTheme.pagePadding)
             .padding(.top, 12)
@@ -1220,6 +1220,9 @@ struct TranslateToolView: View {
     private var providerHelp: some View {
         Label(providerDescription, systemImage: providerSymbol)
             .font(.caption)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+            .minimumScaleFactor(0.8)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(JerreaderTheme.text)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 2)
