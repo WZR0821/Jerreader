@@ -2405,8 +2405,6 @@ private fun ComicFloatingTranslationLayer(
                 onLookUpWord = { session.openContextualLookupForCurrentCard() },
                 offersLookUpForAnyText = true,
                 isRetryCoolingDown = session.isRetryCoolingDown,
-                // The caption's 第 N 次查 of a one-word card, as on the reader's card.
-                lookupHint = session.lookupHint?.takeIf { it.first == cardState.id }?.second,
                 // 上次见 (2.7.0): another place the word was met; a tap opens its detail over the comic.
                 previousEncounterRow = session.previousEncounter?.takeIf { it.first == cardState.id }?.second?.let { line ->
                     @Composable {

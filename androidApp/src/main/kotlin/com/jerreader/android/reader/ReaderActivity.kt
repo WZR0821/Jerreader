@@ -4033,9 +4033,7 @@ class ReaderActivity : AppCompatActivity() {
                         },
                         onOpenSettings = ::openTranslationSettings,
                         scrollProbe = scrollProbe,
-                        // The caption's 第 N 次查 (2.5.0); under the translation the hint's
-                        // rest, 上次见 and, on a card wide enough, 加入生词本 (2.7.0).
-                        lookupHint = translatedWordTally?.hint,
+                        // 上次见 (2.7.0), under 更多 › 其他操作.
                         previousEncounterRow = previousEncounterRowOf(translatedWordTally)
                     )
                 }

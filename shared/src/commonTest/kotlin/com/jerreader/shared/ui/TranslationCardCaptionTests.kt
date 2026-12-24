@@ -24,18 +24,17 @@ class TranslationCardCaptionTests {
     private fun parts(
         state: TranslationCardState,
         directionOverride: String? = null,
-        lookupHint: String? = null,
         typed: Boolean = false,
         requestSource: LanguageCode? = null,
         requestTarget: LanguageCode? = null
-    ) = cardCaptionParts(state, requestSource, requestTarget, directionOverride, lookupHint, typed)
+    ) = cardCaptionParts(state, requestSource, requestTarget, directionOverride, typed)
 
     @Test
-    fun aFinishedTranslationNamesTheDirectionTheModelAndTheCount() {
-        val shown = parts(TranslationCardState.Success("彼女は帰った。", result()), lookupHint = "第 3 次查 · 上次 昨天")
-        assertEquals(listOf("日语 → 简体中文", "来源：Mock", "第 3 次查"), shown.map { it.text })
-        assertEquals(listOf("日语译为简体中文", "来源：Mock", "第 3 次查"), shown.map { it.spoken })
-        assertEquals("日语译为简体中文，来源：Mock，第 3 次查", captionSpoken(shown))
+    fun aFinishedTranslationNamesTheDirectionAndTheModel() {
+        val shown = parts(TranslationCardState.Success("彼女は帰った。", result()))
+        assertEquals(listOf("日语 → 简体中文", "来源：Mock"), shown.map { it.text })
+        assertEquals(listOf("日语译为简体中文", "来源：Mock"), shown.map { it.spoken })
+        assertEquals("日语译为简体中文，来源：Mock", captionSpoken(shown))
     }
 
     @Test
@@ -67,23 +66,19 @@ class TranslationCardCaptionTests {
 
     @Test
     fun aSoundEffectSaysSoundEffectAndDictionaryAndNamesNoTranslator() {
-        val shown = parts(TranslationCardState.Success("ドン", result()), directionOverride = "拟声词 · 词典", lookupHint = "第 2 次查")
+        val shown = parts(TranslationCardState.Success("ドン", result()), directionOverride = "拟声词 · 词典")
         assertEquals(listOf("拟声词", "词典"), shown.map { it.text })
     }
 
     @Test
     fun aTypedEntryIsOnlyThatUntilSomethingIsTranslated() {
-        val shown = parts(TranslationCardState.Loading(""), typed = true, lookupHint = "第 2 次查")
+        val shown = parts(TranslationCardState.Loading(""), typed = true)
         assertEquals(listOf("输入原文"), shown.map { it.text })
         assertEquals("输入原文", captionSpoken(shown))
     }
 
     @Test
-    fun aHintWithNoCountAddsNoRow() {
-        assertEquals(
-            listOf("日语 → 简体中文", "来源：Mock"),
-            parts(TranslationCardState.Success("a", result()), lookupHint = "  ").map { it.text }
-        )
+    fun noPartsSayNothing() {
         assertTrue(captionSpoken(emptyList()).isEmpty())
     }
 }

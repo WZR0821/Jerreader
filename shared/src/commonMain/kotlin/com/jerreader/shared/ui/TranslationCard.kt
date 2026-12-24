@@ -162,8 +162,8 @@ private val CardMinimumHeight = 88.dp
  * 44dp header, then only the translation. 2.8.0: the header holds only what
  * is pressed, 原文 on the left, a grabber in the middle, 更多 and 关闭 on the
  * right (a card too narrow for 原文 has 更多 on the left, with 原文 first in
- * it); what the card is about (the direction, who translated, a word's 第 N
- * 次查, 拟声词 · 词典, 输入原文) heads 更多, in full. What can be done — 收藏,
+ * it); what the card is about (the direction, who translated, 拟声词 · 词典,
+ * 输入原文) heads 更多, in full. What can be done — 收藏,
  * 朗读, AI 解读, 划线与笔记, 加入生词本… — is in the 更多 menu; AI 解读 opens its
  * own sheet, as iOS `ReaderContextExplanationSheet`, and what a comic opens
  * from there (让 AI 看图) shows under the translation. The source sentence is
@@ -240,8 +240,6 @@ fun TranslationCard(
     loadingDetail: String = "正在安全请求所选 AI 服务",
     /** The line over [loadingDetail]; a comic sound effect says 正在查询词典… (2.2.2 §6.5), as on iOS. */
     loadingTitle: String = "正在翻译…",
-    /** 「第 N 次查 · 上次 MM-dd」 of one word (2.1.0 §8); 更多 shows its 第 N 次查 (2.8.0). */
-    lookupHint: String? = null,
     /**
      * 上次见 (2.7.0): the line under a word's finished translation that opens
      * the word where it was met before. The caller draws it (it reads the
@@ -352,7 +350,6 @@ fun TranslationCard(
         requestSource = requestSourceLanguage,
         requestTarget = requestTargetLanguage,
         directionOverride = directionOverride,
-        lookupHint = null,
         isTypedEntry = !showsPhase
     )
     // 2.7.0: 加入生词本 is on a word's card itself; only a card too narrow for
@@ -490,7 +487,7 @@ internal fun bandColor(tone: CardBandTone, palette: JerreaderColors): Color {
 /**
  * The header (2.8.0): 原文 on the left, a grabber in the middle, 更多 and 关闭
  * on the right, over a drag zone that fills it. Everything the caption said
- * since 2.5.0 (the direction, who translated, a word's lookup count) is the
+ * since 2.5.0 (the direction, who translated) is the
  * first group of 更多 ([captionGroup]), visible as soon as it opens; TalkBack
  * hears it from one node over the grabber, which draws nothing and takes no
  * touch. The buttons take their taps; a touch anywhere else in the header
@@ -857,16 +854,15 @@ internal class CardCaptionPart(
  * The caption's parts (2.5.0 as a line in the header, since 2.8.0 the first
  * group of 更多), as iOS `captionParts`: the direction (翻译未完成 after a
  * failure, the pieces of [directionOverride] on a comic's sound effect,
- * 输入原文 for 手输 before anything is translated), who translated once the
- * whole translation is in, and a word's 第 N 次查 out of [lookupHint]. A
- * comic's reading is in its 原文 section since 2.6.0 ([TranslationCardSource]).
+ * 输入原文 for 手输 before anything is translated) and who translated once
+ * the whole translation is in. How often a word was looked up is in 词条详情,
+ * not here (as iOS). A comic's reading is in its 原文 section since 2.6.0 ([TranslationCardSource]).
  */
 internal fun cardCaptionParts(
     state: TranslationCardState,
     requestSource: LanguageCode?,
     requestTarget: LanguageCode?,
     directionOverride: String?,
-    lookupHint: String?,
     isTypedEntry: Boolean = false
 ): List<CardCaptionPart> {
     if (isTypedEntry) return listOf(CardCaptionPart("输入原文", "输入原文"))
@@ -885,9 +881,6 @@ internal fun cardCaptionParts(
                 add(CardCaptionPart("来源：$name", "来源：$name"))
             }
         }
-        lookupHint?.substringBefore(" · ")?.trim()?.takeIf(String::isNotEmpty)?.let { count ->
-            add(CardCaptionPart(count, count))
-        }
     }
 }
 
@@ -904,7 +897,7 @@ private fun captionGroup(parts: List<CardCaptionPart>): TranslationMenuGroup? =
     }
 
 /**
- * What a word's [hint] says after its 第 N 次查 (2.7.0, as iOS `lookupHintTail`):
+ * What a word's [hint] says after its 第 N 次查 (2.7.0):
  * 「上次 昨天 · 学习中 · 已排进今天的复习」 out of 「第 3 次查 · 上次 昨天 · 学习中 ·
  * 已排进今天的复习」, which the caption does not show. Null when there is no more.
  */
@@ -1053,7 +1046,7 @@ private fun TranslationCardMenuItem(action: TranslationMenuEntry.Action, onDone:
  *   加入生词本 and, for a sentence a page edge cut, 扩展跨页句段;
  * - 日语注音, after a failure the other source languages and 翻译设置, then 重新翻译.
  *
- * What the card is about (the direction, who translated, the lookup count) is
+ * What the card is about (the direction, who translated) is
  * the group above them (2.8.0). 句子结构, 读懂这段, 省略与指代 and
  * AI 阅读透镜 became AI 解读, which opens the explanation sheet; 直译对照,
  * 追问, 语境查词 / 修改词语 and 查看翻译来源 are gone.
