@@ -377,68 +377,78 @@ struct LibraryView: View {
     }
 
 
-    private var shelfWithSheets: some View {
+    /// The pages, and what has to show over either of them: the shelf and
+    /// 全部 are both inside the stack, so what hangs on the shelf alone never
+    /// appears once 全部 is pushed. Its own property for the type checker.
+    private var shelfStack: some View {
         NavigationStack {
             home
             .navigationDestination(isPresented: $allVisible) { allPage }
-            // Its own view, apart from the shelf's other alert below.
-            .alert(
-                Text(libraryPrompt?.title ?? ""),
-                isPresented: Binding(
-                    get: { libraryPrompt != nil },
-                    set: { if !$0 { libraryPrompt = nil } }
-                ),
-                presenting: libraryPrompt
-            ) { prompt in
-                libraryPromptActions(prompt)
-            } message: { prompt in
-                Text(prompt.message)
-            }
-            .overlay {
-                if isImporting {
-                    importingOverlay
-                        .transition(importingOverlayTransition)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if let shelfToast {
-                    LibraryShelfToastView(text: shelfToast.text)
-                        // Above the floating dock; its collapsed bead sits lower still.
-                        .padding(.bottom, JerreaderSpacing.md + phoneDockInset)
-                        .allowsHitTesting(false)
-                        .id(shelfToast.id)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .move(edge: .bottom).combined(with: .opacity)
-                        )
-                }
-            }
-            .animation(
-                JerreaderMotion.choose(JerreaderMotion.stateChange, reduceMotion: reduceMotion),
-                value: isImporting
-            )
-            .animation(
-                JerreaderMotion.choose(JerreaderMotion.stateChange, reduceMotion: reduceMotion),
-                value: shelfToast?.id
-            )
             .task {
                 // Only the shelf's first second on screen staggers in; tab
                 // switches and a closed reader show it at once.
                 try? await Task.sleep(for: .seconds(1))
                 isShelfRevealOpen = false
             }
-            .task(id: shelfToast?.id) {
-                // As long as Android's shelf message stays.
-                guard let shown = shelfToast else { return }
-                #if DEBUG && targetEnvironment(simulator)
-                if U6ShotsSeed.holds("toast") { try? await Task.sleep(for: .seconds(5)) }
-                #endif
-                try? await Task.sleep(for: .seconds(3))
-                guard !Task.isCancelled, shelfToast?.id == shown.id else { return }
-                shelfToast = nil
+        }
+        // Its own view, apart from the shelf's other alert.
+        .background {
+            Color.clear
+                .alert(
+                    Text(libraryPrompt?.title ?? ""),
+                    isPresented: Binding(
+                        get: { libraryPrompt != nil },
+                        set: { if !$0 { libraryPrompt = nil } }
+                    ),
+                    presenting: libraryPrompt
+                ) { prompt in
+                    libraryPromptActions(prompt)
+                } message: { prompt in
+                    Text(prompt.message)
+                }
+        }
+        .overlay {
+            if isImporting {
+                importingOverlay
+                    .transition(importingOverlayTransition)
             }
         }
+        .overlay(alignment: .bottom) {
+            if let shelfToast {
+                LibraryShelfToastView(text: shelfToast.text)
+                    // Above the floating dock; its collapsed bead sits lower still.
+                    .padding(.bottom, JerreaderSpacing.md + phoneDockInset)
+                    .allowsHitTesting(false)
+                    .id(shelfToast.id)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .move(edge: .bottom).combined(with: .opacity)
+                    )
+            }
+        }
+        .animation(
+            JerreaderMotion.choose(JerreaderMotion.stateChange, reduceMotion: reduceMotion),
+            value: isImporting
+        )
+        .animation(
+            JerreaderMotion.choose(JerreaderMotion.stateChange, reduceMotion: reduceMotion),
+            value: shelfToast?.id
+        )
+        .task(id: shelfToast?.id) {
+            // As long as Android's shelf message stays.
+            guard let shown = shelfToast else { return }
+            #if DEBUG && targetEnvironment(simulator)
+            if U6ShotsSeed.holds("toast") { try? await Task.sleep(for: .seconds(5)) }
+            #endif
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, shelfToast?.id == shown.id else { return }
+            shelfToast = nil
+        }
+    }
+
+    private var shelfWithSheets: some View {
+        shelfStack
         .tint(JerreaderTheme.accent)
         .sheet(isPresented: $isShowingImportOptions, onDismiss: {
             if let (result, choice, shelf) = pendingBookPick {
