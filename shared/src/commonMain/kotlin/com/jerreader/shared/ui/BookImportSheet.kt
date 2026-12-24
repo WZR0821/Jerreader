@@ -239,9 +239,9 @@ fun BookImportOptionsSheet(
                     )
                     Text(
                         if (shelf == LibraryShelfKind.BOOKS) {
-                            "所有方式都只会将书籍复制或转换到 Jerreader 的本地空间，不会自动上传。"
+                            "所有方式都只会将书籍复制或转换到Jerreader的本地空间，不会自动上传。"
                         } else {
-                            "所有方式都只会将漫画复制或转换到 Jerreader 的本地空间，不会自动上传。"
+                            "所有方式都只会将漫画复制或转换到Jerreader的本地空间，不会自动上传。"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.secondaryText
@@ -344,7 +344,7 @@ fun BookImportOptionsSheet(
                     if (onChoosePhotos != null) {
                         TransferMethodCard(
                             title = "从相册选择截图",
-                            description = "用系统照片选择器一次选多张，不需要相册权限。Jerreader 只读取所选图片，不会改动原图。",
+                            description = "用系统照片选择器一次选多张，不需要相册权限。Jerreader只读取所选图片，不会改动原图。",
                             icon = JerreaderIcon.PHOTO_FILLED,
                             showsDisclosure = true,
                             enabled = !isImporting,
@@ -375,7 +375,7 @@ fun BookImportOptionsSheet(
                         description = if (browsing) {
                             "选择并授权一个文件夹，按格式查找文件。可以包含子文件夹，选中的文件会复制到本机。"
                         } else {
-                            "从“文件”、云盘、下载目录或外接存储中选择。系统会交给 Jerreader 一个只读副本，不会直接打开或写回原文件；当前支持 ${selected.filePickerDescription(shelf)}；$IMPORT_PICKER_NOTE"
+                            "从“文件”、云盘、下载目录或外接存储中选择。系统会交给Jerreader一个只读副本，不会直接打开或写回原文件；当前支持 ${selected.filePickerDescription(shelf)}；$IMPORT_PICKER_NOTE"
                         },
                         icon = JerreaderIcon.FOLDER,
                         showsDisclosure = true,
