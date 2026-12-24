@@ -144,7 +144,7 @@ fun TodayAIBlock(
         if (hasSentences || organizeNote != null || organizing) {
             Column(Modifier.fillMaxWidth().testTag("today-organize")) {
                 Row(
-                    Modifier.fillMaxWidth().jerreaderPaperCard(RoundedCornerShape(JerreaderRadius.card)).padding(horizontal = 12.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().jerreaderPaperCard(RoundedCornerShape(JerreaderRadius.card)).padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
@@ -152,7 +152,7 @@ fun TodayAIBlock(
                         Modifier.weight(1f), style = JerreaderLearningType.subheadline, color = secondary
                     )
                     LearningButton(
-                        onClick = ::organize, enabled = hasSentences && !organizing, kind = LearningButtonKind.OUTLINE, compact = true,
+                        onClick = ::organize, enabled = hasSentences && !organizing, kind = LearningButtonKind.PLAIN,
                         modifier = Modifier.testTag("today-organize-button")
                     ) { Text("AI 整理") }
                 }
@@ -225,10 +225,11 @@ fun TodayAIBlock(
     }
     if (pageEmpty) demoCard()
     suggestionsCard()
-    organizeCard()
     if (!pageEmpty && demoPresent) demoCard()
     if (!pageEmpty) reading()
-    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    // iOS: the AI 整理 row comes after 在读、最近 and the notebook row.
+    organizeCard()
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         shortcuts()
         if (!pageEmpty && demoOffered && !demoPresent) {
             LearningButton(onClick = { writeDemo(false) }, enabled = !demoBusy, kind = LearningButtonKind.OUTLINE,

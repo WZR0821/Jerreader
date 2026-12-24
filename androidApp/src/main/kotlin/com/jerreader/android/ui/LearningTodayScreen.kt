@@ -160,7 +160,7 @@ fun LearningTodayScreen(
         BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             // The space left by the tab bar and system navigation varies by device.
             // Tighten gaps only. Keep the touch targets and scrolling for larger text.
-            val sectionGap = if (maxHeight < 680.dp) 6.dp else 10.dp
+            val sectionGap = if (maxHeight < 680.dp) 6.dp else 7.dp
             Column(
                 Modifier
                     .widthIn(max = 720.dp)
@@ -263,7 +263,8 @@ private fun TodayReviewCard(overview: LearningOverview, onPick: () -> Unit, onSt
                         }
                         if (i < 2) Box(Modifier.weight((2-i).toFloat()))
                     }
-                    Box(Modifier.fillMaxSize().shadow(2.dp, card).background(p.homePaper).background(ink.copy(alpha = .23f)))
+                    val body = RoundedCornerShape(8.dp)
+                    Box(Modifier.fillMaxSize().shadow(2.dp, body).background(p.homePaper).background(ink.copy(alpha = .23f)))
                 }
             }
             val depth = if (done) 1 else summary.sessionCount.coerceIn(1, 3)
@@ -273,12 +274,12 @@ private fun TodayReviewCard(overview: LearningOverview, onPick: () -> Unit, onSt
                     .shadow(3.dp, card).background(p.homePaper)
                     .then(if (LocalJerreaderBackdropGlow.current) Modifier.storeTexture("paper", .27f) else Modifier)
                     .border(.6.dp, p.separator, card)) {
-                    if (i == 0) {
+                    if (i == 0 && !done) {
                         Box(Modifier.align(Alignment.TopStart).offset(14.dp, 49.dp).size(12.dp)
                             .background(p.text.copy(alpha = .32f), CircleShape).border(1.dp, p.separator, CircleShape))
                         Text(overview.firstBook, Modifier.align(Alignment.TopEnd).padding(horizontal = 14.dp, vertical = 8.dp),
                             style = JerreaderLearningType.footnote, color = p.paperSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (!done) Text(overview.firstCard, Modifier.align(Alignment.TopCenter)
+                        Text(overview.firstCard, Modifier.align(Alignment.TopCenter)
                             .padding(horizontal = 32.dp).padding(top = 30.dp),
                             style = JerreaderLearningType.title3, fontSize = if (overview.firstCard.length > 8 || large) 21.sp else 38.sp,
                             fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Serif, color = p.paperText,
