@@ -355,7 +355,7 @@ class ScreenshotComicImportViewModel(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                if (run == current) fail(error)
+                if (run == current) writeFailed(error)
             }
         }
     }
@@ -381,7 +381,17 @@ class ScreenshotComicImportViewModel(
         errorMessage = null
     }
 
-    /** 读取或生成失败都换成一整页说明，和 iOS 的 `.failed` 一样。 */
+    /** 生成没写成：回到确认页说明原因，排好的顺序留着；和 iOS 一样。 */
+    private fun writeFailed(error: Throwable) {
+        errorMessage = when {
+            error == LibraryImportException.InvalidComic -> "有图片或页面没能读出来，没有生成新漫画。请去掉读不出的图片后再试。"
+            error is java.io.IOException -> "无法将电子书保存到本机。请检查可用空间后重试。"
+            else -> error.message?.takeIf(String::isNotBlank)
+        } ?: "没有生成成功，请稍后重试。"
+        stage = Stage.Reviewing
+    }
+
+    /** 读取失败换成一整页说明，和 iOS 的 `.failed` 一样。 */
     private fun fail(error: Throwable) {
         stage = Stage.Failed(error.message?.takeIf(String::isNotBlank) ?: "没有生成成功，请稍后重试。")
     }

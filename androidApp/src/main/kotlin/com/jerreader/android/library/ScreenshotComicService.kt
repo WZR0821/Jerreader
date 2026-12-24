@@ -46,7 +46,7 @@ sealed class ScreenshotComicException(message: String) : Exception(message) {
     /** The comic's copy is not the one the pictures were compared with. */
     data object BookChanged : ScreenshotComicException("这本漫画在整理期间有了变化，请重新选择要加入的图片。")
     /** The shelf record could not be switched; the comic still reads its old copy. */
-    data object SwitchFailed : ScreenshotComicException("没有加进去，这本漫画仍是原来的样子。请稍后重试。")
+    data object SwitchFailed : ScreenshotComicException("书架记录没有更新，这本书仍使用原来的副本。请稍后重试。")
 }
 
 /** One picked picture (2.6.0): where it is, and what its name and metadata say. */
