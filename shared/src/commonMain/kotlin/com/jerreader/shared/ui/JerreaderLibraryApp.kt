@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items as lazyItems
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -46,6 +47,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -161,7 +163,6 @@ fun JerreaderLibraryApp(
      */
     onRestoreBackup: (() -> Unit)? = null,
     onDismissMessage: () -> Unit = {},
-    onChangeCover: (String) -> Unit = {},
     onPickCover: (((String) -> Unit) -> Unit)? = null,
     coverDraftContent: (@Composable (String) -> Unit)? = null,
     onSaveCover: (String, String) -> Unit = { _, _ -> },
@@ -244,6 +245,8 @@ fun JerreaderLibraryApp(
 ) {
     var pendingDeletion by remember { mutableStateOf<LibraryBook?>(null) }
     var editingBook by remember { mutableStateOf<LibraryBook?>(null) }
+    // 更换封面 opens 管理书籍 with the picker up; 保存 applies the new cover, as on iOS.
+    var coverOnOpen by remember { mutableStateOf(false) }
     var searchQuery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     // 小说｜漫画 (2.5.0). Hosts without a store keep the choice here.
     var localShelfKind by rememberSaveable { mutableStateOf(state.shelfKind) }
@@ -466,7 +469,8 @@ fun JerreaderLibraryApp(
         }
     }
     fun bookActions(book: LibraryBook, start: () -> Unit) = LibraryBookActions(
-        open = start, edit = { editingBook = book }, cover = { onChangeCover(book.id) },
+        open = start, edit = { coverOnOpen = false; editingBook = book },
+        cover = { coverOnOpen = true; editingBook = book },
         delete = { pendingDeletion = book }, regenerate = onRegenerateComic?.takeIf { canRegenerateComic(book) }
             ?.let { regenerate -> { regenerate(book.id) } }
     )
@@ -741,8 +745,8 @@ fun JerreaderLibraryApp(
                                     LibraryBookTile(
                                         book = book,
                                         onOpen = { coverBounds -> openBook(book.id, coverBounds) },
-                                        onEdit = { editingBook = book },
-                                        onChangeCover = { onChangeCover(book.id) },
+                                        onEdit = { coverOnOpen = false; editingBook = book },
+                                        onChangeCover = { coverOnOpen = true; editingBook = book },
                                         onDelete = { pendingDeletion = book },
                                         modifier = Modifier
                                             .animateItem(fadeInSpec = itemFade, placementSpec = itemPlacement, fadeOutSpec = itemFade)
@@ -831,14 +835,14 @@ fun JerreaderLibraryApp(
             JerreaderAlertDialog(
                 onDismissRequest = { pendingDeletion = null },
                 title = { Text("删除《${book.title}》？") },
-                text = { Text("将删除应用内的出版物副本和阅读位置，不会修改原始导入文件。") },
+                text = { Text("将同时删除书架记录、本地阅读副本和封面。此操作不会影响原始导入文件。") },
                 confirmButton = {
                     TextButton(
                         onClick = {
                             pendingDeletion = null
                             onDeleteBook(book.id)
                         }
-                    ) { Text("删除") }
+                    ) { Text("删除本地副本", color = MaterialTheme.colorScheme.error) }
                 },
                 dismissButton = {
                     TextButton(onClick = { pendingDeletion = null }) { Text("取消") }
@@ -849,6 +853,8 @@ fun JerreaderLibraryApp(
     editingBook?.let { book ->
         BookEditDialog(
             book = book,
+            existingFolders = categories,
+            chooseCover = coverOnOpen,
             coverContent = coverContent,
             onPickCover = onPickCover,
             coverDraftContent = coverDraftContent,
@@ -1002,6 +1008,10 @@ internal enum class LibrarySortOrder(val title: String) {
 @Composable
 private fun BookEditDialog(
     book: LibraryBook,
+    /** The section's folders, offered under the folder field. */
+    existingFolders: List<String>,
+    /** Opened from 更换封面: the picker comes up with the page. */
+    chooseCover: Boolean,
     coverContent: (@Composable (LibraryBook) -> Unit)?,
     onPickCover: (((String) -> Unit) -> Unit)?,
     coverDraftContent: (@Composable (String) -> Unit)?,
@@ -1018,6 +1028,9 @@ private fun BookEditDialog(
     var series by remember(book.id) { mutableStateOf(book.series) }
     var tags by remember(book.id) { mutableStateOf(book.tags.joinToString("，")) }
     var readsAsComic by remember(book.id) { mutableStateOf(book.sourceFormat.equals("comic", ignoreCase = true)) }
+    LaunchedEffect(book.id) {
+        if (chooseCover) onPickCover?.invoke { uri -> pendingCover = uri }
+    }
     JerreaderSheetDialog(
         title = "管理书籍",
         onDismiss = onDismiss,
@@ -1087,6 +1100,17 @@ private fun BookEditDialog(
                 }
                 SettingsGroup("整理") {
                     SettingsTextFieldRow("文件夹，例如：日本文学", category, { category = it })
+                    if (existingFolders.isNotEmpty()) SettingsInsetRow {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            existingFolders.forEach { folder ->
+                                OutlinedButton(
+                                    onClick = { category = folder },
+                                    modifier = Modifier.height(32.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                                ) { Text(folder, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                            }
+                        }
+                    }
                     SettingsTextFieldRow("标签，用逗号分隔", tags, { tags = it }, minLines = 2, maxLines = 4)
                     SettingsFootnote("文件夹会显示在书架顶部；系列与标签都参与搜索。", showDivider = false)
                 }

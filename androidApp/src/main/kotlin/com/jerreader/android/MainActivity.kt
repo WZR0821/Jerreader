@@ -339,18 +339,13 @@ class MainActivity : ComponentActivity() {
         learningWordRequests++
     }
 
-    private var pendingCoverBookId: String? = null
+    /** The cover picked in 管理书籍; kept there until 保存. */
     private var pendingCoverSelection: ((Uri) -> Unit)? = null
     private val chooseCover =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            val bookId = pendingCoverBookId
             val selection = pendingCoverSelection
-            pendingCoverBookId = null
             pendingCoverSelection = null
-            if (uri != null) {
-                if (selection != null) selection(uri)
-                else if (bookId != null) viewModel.updateCover(bookId, uri)
-            }
+            if (uri != null) selection?.invoke(uri)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -556,13 +551,7 @@ class MainActivity : ComponentActivity() {
                             selectedTab = AndroidAppTab.SETTINGS
                         },
                         onDismissMessage = viewModel::clearMessage,
-                        onChangeCover = { bookId ->
-                            pendingCoverSelection = null
-                            pendingCoverBookId = bookId
-                            chooseCover.launch(arrayOf("image/*"))
-                        },
                         onPickCover = { onPicked ->
-                            pendingCoverBookId = null
                             pendingCoverSelection = { uri -> onPicked(uri.toString()) }
                             chooseCover.launch(arrayOf("image/*"))
                         },

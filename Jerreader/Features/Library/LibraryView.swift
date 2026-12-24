@@ -130,8 +130,7 @@ struct LibraryView: View {
     // MARK: Sections (2.5.0)
 
     private var deletionTitle: String {
-        let kind = pendingDeletion.map { LibraryShelfKind(sourceFormat: $0.sourceFormat) } ?? shelfKind
-        return kind == .comics ? "删除这本漫画？" : "删除这本电子书？"
+        pendingDeletion.map { "删除《\($0.title)》？" } ?? ""
     }
 
     private var shelfKind: LibraryShelfKind {

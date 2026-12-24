@@ -1313,8 +1313,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
             cover.press(forDuration: 1.1)
             tap("删除")
             XCTAssertTrue(app.buttons["删除本地副本"].waitForExistence(timeout: 6))
-            let title = comic ? "删除这本漫画？" : "删除这本电子书？"
-            XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 4))
+            XCTAssertTrue(app.staticTexts["删除《\(title)》？"].waitForExistence(timeout: 4))
             shot(key, "delete")
             let dismiss = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "关闭", "Cancel", "Close", "Dismiss"])).firstMatch
             if dismiss.waitForExistence(timeout: 2) && dismiss.isHittable {

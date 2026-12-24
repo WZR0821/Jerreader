@@ -224,7 +224,7 @@ class ShelfInteractionTest {
                     click("删除")
                     see("删除《" + book.title + "》？")
                     capture("shelf-$i-delete")
-                    click("删除")
+                    click("删除本地副本")
                     waitForState("deleted test import") { true.takeIf { graph.repository.book(id) == null } }
                     gone(more)
                     click("返回书架")
