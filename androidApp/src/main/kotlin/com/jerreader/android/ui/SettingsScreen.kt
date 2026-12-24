@@ -178,6 +178,9 @@ enum class SettingsRoute {
 
     /** 默认阅读排版, opened from 界面主题 → 阅读纸张: back returns there. */
     THEME_READER_DEFAULTS,
+
+    /** 招牌字体开源许可, opened from 界面主题. */
+    THEME_FONT_LICENSES,
     TRANSLATION,
 
     /** AI 大模型, opened from the settings home. */
@@ -197,14 +200,15 @@ enum class SettingsRoute {
 /** The page back leads to from [route] (iOS NavigationStack pop). */
 internal fun settingsParentRoute(route: SettingsRoute): SettingsRoute = when (route) {
     SettingsRoute.OFFLINE, SettingsRoute.TRANSLATION_AI_MODELS, SettingsRoute.LEARNING_AI -> SettingsRoute.TRANSLATION
-    SettingsRoute.THEME_READER_DEFAULTS -> SettingsRoute.THEME
+    SettingsRoute.THEME_READER_DEFAULTS, SettingsRoute.THEME_FONT_LICENSES -> SettingsRoute.THEME
     else -> SettingsRoute.ROOT
 }
 
 /** How deep [route] sits in the settings stack: tells a push from a pop. */
 internal fun settingsRouteDepth(route: SettingsRoute): Int = when (route) {
     SettingsRoute.ROOT -> 0
-    SettingsRoute.OFFLINE, SettingsRoute.TRANSLATION_AI_MODELS, SettingsRoute.LEARNING_AI, SettingsRoute.THEME_READER_DEFAULTS -> 2
+    SettingsRoute.OFFLINE, SettingsRoute.TRANSLATION_AI_MODELS, SettingsRoute.LEARNING_AI, SettingsRoute.THEME_READER_DEFAULTS,
+    SettingsRoute.THEME_FONT_LICENSES -> 2
     else -> 1
 }
 
@@ -341,8 +345,12 @@ fun SettingsScreen(
                     showDivider = false
                 )
             }
-            SettingsGroup(title = "") { StoreFontLicenses() }
+            SettingsGroup(title = "") {
+                SettingsLinkRow("招牌字体开源许可", "", { onRouteChanged(SettingsRoute.THEME_FONT_LICENSES) }, showDivider = false)
+            }
         }
+
+        SettingsRoute.THEME_FONT_LICENSES -> StoreFontLicenses(onBack = { onRouteChanged(SettingsRoute.THEME) }, bottomBar = bottomBar)
 
         SettingsRoute.READER_DEFAULTS, SettingsRoute.THEME_READER_DEFAULTS -> SettingsPage(
             title = "默认阅读排版",
@@ -1875,28 +1883,26 @@ private fun SettingsNote(text: String) {
     )
 }
 
+/** 招牌字体开源许可 (iOS `StoreFontLicenses`): the three fonts, each opening its own licence. */
 @Composable
-private fun StoreFontLicenses() {
-    var show by remember { mutableStateOf(false) }
-    SettingsLinkRow("招牌字体开源许可", "", { show = true }, showDivider = false)
-    if (show) {
-        val assets = LocalContext.current.assets
-        val text = remember(assets) {
-            listOf("lxgw", "notosanssc", "notoserifsc").joinToString("\n\n") {
-                assets.open("Storefront/OFL_$it.txt").bufferedReader().use { file -> file.readText() }
+private fun StoreFontLicenses(onBack: () -> Unit, bottomBar: @Composable () -> Unit) {
+    val fonts = listOf("霞鹜文楷" to "lxgw", "思源黑体" to "notosanssc", "思源宋体" to "notoserifsc")
+    var opened by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val font = fonts.firstOrNull { it.second == opened }
+    if (font == null) SettingsPage(title = "招牌字体开源许可", onBack = onBack, bottomBar = bottomBar, backTitle = "界面主题") {
+        SettingsGroup(title = "") {
+            fonts.forEachIndexed { index, (title, file) ->
+                SettingsLinkRow(title, "", { opened = file }, showDivider = index != fonts.lastIndex)
             }
         }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { show = false },
-            title = { Text("招牌字体开源许可") },
-            text = {
-                androidx.compose.foundation.text.selection.SelectionContainer {
-                    Text(text, Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()))
-                }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { show = false }) { Text("完成") }
-            }
-        )
+    } else {
+        BackHandler { opened = null }
+        val assets = LocalContext.current.assets
+        val licence = remember(assets, font.second) {
+            assets.open("Storefront/OFL_${font.second}.txt").bufferedReader().use { file -> file.readText() }
+        }
+        SettingsPage(title = font.first, onBack = { opened = null }, bottomBar = bottomBar, backTitle = "招牌字体开源许可") {
+            androidx.compose.foundation.text.selection.SelectionContainer { Text(licence) }
+        }
     }
 }
