@@ -570,13 +570,14 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onUpdateBook = viewModel::updateBook,
-                        onBatchUpdateBooks = { ids, category, series, language, tags ->
+                        onBatchUpdateBooks = { ids, category, series, language, tags, onSaved ->
                             viewModel.updateBooks(
                                 books = state.books.filter { it.id in ids },
                                 category = category,
                                 series = series,
                                 language = language,
-                                tags = tags
+                                tags = tags,
+                                onSaved = onSaved
                             )
                         },
                         coverContent = { book -> AndroidBookCover(book) },

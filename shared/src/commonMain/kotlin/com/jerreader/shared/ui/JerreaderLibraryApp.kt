@@ -174,16 +174,19 @@ fun JerreaderLibraryApp(
         language: String?,
         category: String,
         series: String,
-        tags: List<String>
-    ) -> Unit = { _, _, _, _, _, _, _ -> },
+        tags: List<String>,
+        /** Called once it is written; 编辑书籍 closes then, and stays with what was typed otherwise. */
+        onSaved: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, onSaved -> onSaved() },
     /** A null folder, series or language leaves it as it is; a blank one clears it, as iOS's 修改文件夹 / 系列 / 语言 switches do. */
     onBatchUpdateBooks: (
         selectedIds: Set<String>,
         category: String?,
         series: String?,
         language: String?,
-        tags: List<String>
-    ) -> Unit = { selectedIds, category, series, language, tags ->
+        tags: List<String>,
+        onSaved: () -> Unit
+    ) -> Unit = { selectedIds, category, series, language, tags, onSaved ->
         state.books.filter { it.id in selectedIds }.forEach { book ->
             onUpdateBook(
                 book.id,
@@ -193,9 +196,11 @@ fun JerreaderLibraryApp(
                 category?.trim() ?: book.category,
                 series?.trim() ?: book.series,
                 (book.tags + tags).map(String::trim).filter(String::isNotBlank)
-                    .distinctBy(String::lowercase)
+                    .distinctBy(String::lowercase),
+                {}
             )
         }
+        onSaved()
     },
     /**
      * Opens a book from its cover, with the cover's bounds in window pixels
@@ -859,11 +864,12 @@ fun JerreaderLibraryApp(
             onSaveCover = { uri -> onSaveCover(book.id, uri) },
             onDismiss = { editingBook = null },
             onSave = { title, author, language, category, series, tags, newSourceFormat ->
-                onUpdateBook(book.id, title, author, language, category, series, tags)
+                onUpdateBook(book.id, title, author, language, category, series, tags) {
+                    if (editingBook?.id == book.id) editingBook = null
+                }
                 if (newSourceFormat != null && !newSourceFormat.equals(book.sourceFormat, ignoreCase = true)) {
                     onUpdateSourceFormat(book.id, newSourceFormat, language)
                 }
-                editingBook = null
             }
         )
     }
@@ -914,8 +920,7 @@ fun JerreaderLibraryApp(
             books = sectionBooks,
             onDismiss = { isBatchEditing = false },
             onApply = { selectedIds, category, series, language, tags ->
-                onBatchUpdateBooks(selectedIds, category, series, language, tags)
-                isBatchEditing = false
+                onBatchUpdateBooks(selectedIds, category, series, language, tags) { isBatchEditing = false }
             }
         )
     }

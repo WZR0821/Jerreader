@@ -556,7 +556,8 @@ class LibraryViewModel(
         language: String?,
         category: String,
         series: String,
-        tags: List<String>
+        tags: List<String>,
+        onSaved: () -> Unit = {}
     ) {
         bookUpdateJob = viewModelScope.launch {
             runCatching {
@@ -569,7 +570,7 @@ class LibraryViewModel(
                     series = series,
                     tags = tags
                 )
-            }.onFailure {
+            }.onSuccess { onSaved() }.onFailure {
                 promptState.value = LibraryPrompt.Notice("无法保存书籍信息", "修改没有写入，请稍后重试。")
             }
         }
@@ -600,7 +601,8 @@ class LibraryViewModel(
         category: String?,
         series: String?,
         language: String?,
-        tags: List<String>
+        tags: List<String>,
+        onSaved: () -> Unit = {}
     ) {
         if (books.isEmpty()) return
         viewModelScope.launch {
@@ -627,7 +629,7 @@ class LibraryViewModel(
                         )
                     }
                 }
-            }.onFailure {
+            }.onSuccess { onSaved() }.onFailure {
                 promptState.value = LibraryPrompt.Notice("批量整理失败", "修改没有写入，请稍后重试。")
             }
         }
