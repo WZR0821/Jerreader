@@ -363,7 +363,7 @@ fun ReviewSessionScreen(
                     revealed = false
                     loadNext()
                     if (current == null) finish()
-                    error = "这张卡已变更，已跳过，未重复计入。"
+                    error = "这张卡已更新或已移出复习，已跳过。"
                     return@launch
                 }
                 error = null
