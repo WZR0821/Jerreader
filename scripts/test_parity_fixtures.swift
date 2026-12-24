@@ -805,6 +805,55 @@ private func checkWordEncounter() throws {
     print("checked \(root.key.count) key, \(root.prune.count) prune, \(root.best.count) best, \(root.belongs.count) belongs, \(root.rotate.count) rotate cases")
 }
 
+private func checkLearningLoop() throws {
+    let url = URL(fileURLWithPath: "shared/parity/learning_loop.json")
+    guard let root = JerreaderStrictJSON.parse(try String(contentsOf: url, encoding: .utf8)) else {
+        return expect(false, true, "learning loop fixture")
+    }
+    func rows(_ key: String) -> [JerreaderJSONValue] { root[key]!.arrayValue! }
+    func number(_ value: JerreaderJSONValue?) -> Int {
+        if case .int(let n) = value { return n }
+        return -1
+    }
+    for c in rows("add") {
+        expect(LearningLoop.target(correct: c["correct"]!.isTrue, hint: c["hint"]!.isTrue,
+            selected: c["selected"]!.isTrue, kind: c["kind"]!.stringValue!), c["target"]!.stringValue!, "selection")
+    }
+    for c in rows("undo") {
+        expect(LearningLoop.undoable(milliseconds: number(c["ms"])), c["allowed"]!.isTrue, "undo deadline")
+    }
+    for c in rows("pick") {
+        expect(LearningLoop.matches(book: c["book"]!.stringValue!, books: ["A"], kind: c["kind"]!.stringValue!,
+            want: c["want"]!.stringValue!, filter: c["filter"]!.stringValue!, due: c["due"]!.isTrue,
+            learning: c["learning"]!.isTrue), c["in"]!.isTrue, "manual review filter")
+    }
+    for c in rows("details") {
+        expect(LearningLoop.detail(c["kind"]!.stringValue!), c["page"]!.stringValue!, "weak point")
+    }
+    for c in rows("retry") {
+        let original = c["payload"]!
+        let retry = LearningLoop.retry(original, shuffle: c["shuffle"]!.arrayValue!.map { number($0) })
+        expect(retry == nil, c["invalid"]?.isTrue == true, "invalid retry")
+        guard let retry else { continue }
+        expect(retry["answer"], c["answer"], "remapped answer")
+        expect(retry["order"], c["order"], "remapped parts")
+        expect(retry["y"], original["y"], "keep explanation")
+        expect(retry["options"]?[number(retry["answer"])], original["options"]?[number(original["answer"])], "same answer")
+    }
+    for c in rows("map") {
+        expect(LearningLoop.mapAction(saved: c["saved"]!.isTrue), c["action"]!.stringValue!, "confusion map")
+    }
+    for c in rows("next") {
+        expect(LearningLoop.next(wrong: number(c["wrong"]), due: number(c["due"]), book: c["book"]!.isTrue),
+               c["action"]!.stringValue!, "one next step")
+    }
+    expect(rows("entry").compactMap(\.stringValue), [LearningLoop.local, LearningLoop.ai], "entry costs")
+    for c in rows("relookup") {
+        expect(LearningLoop.relookup(known: c["known"]!.isTrue, rescheduled: c["rescheduled"]!.isTrue),
+               c["message"]!.stringValue!, "return mastered word")
+    }
+}
+
 private func checkQuizQuality() throws {
     struct Fixture: Decodable {
         struct Gate: Decodable { let source, translation, language: String; let allowed: Bool }
@@ -845,6 +894,7 @@ private func checkQuizQuality() throws {
 @main
 struct ParityFixtureTests {
     static func main() throws {
+        try checkLearningLoop()
         try checkQuizQuality()
         struct Quotations: Decodable {
             struct Sample: Decodable {

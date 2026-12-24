@@ -194,6 +194,49 @@ struct QuizAnswering {
         var results: [(itemKey: String, correct: Bool)]
     }
 
+    /// Create a new local set. Keep the old answer sheet, including its original option order.
+    func retryWrong(_ set: QuizSetRecord) throws -> QuizSetRecord? {
+        let id = set.id
+        let answers = try context.fetch(FetchDescriptor<QuizAnswerRecord>(predicate: #Predicate { $0.setId == id },
+            sortBy: [SortDescriptor(\.answeredAt)]))
+        let wrong = Set(Dictionary(answers.map { ($0.questionId, $0.correct) }, uniquingKeysWith: { first, _ in first })
+            .compactMap { key, value in value ? nil : key })
+        let stamp = now()
+        let created = QuizSetRecord(at: stamp)
+        created.status = "ready"
+        created.scopeJson = set.scopeJson
+        let blocked = try QuizSources.blocked(in: context)
+        let rows = try snapshot(set).questions
+        var copies: [QuizQuestionRecord] = []
+        for old in rows where wrong.contains(old.id) {
+            guard let payload = JerreaderStrictJSON.parse(old.payloadJson), let source = QuizTextGate.original(payload),
+                  !blocked.contains(QuizTextGate.blockedKey(source)),
+                  let shuffled = LearningLoop.retry(payload) else { continue }
+            let copy = QuizQuestionRecord(setId: created.id, at: stamp)
+            copy.position = copies.count
+            copy.type = old.type
+            copy.itemKey = old.itemKey
+            copy.sentenceKey = old.sentenceKey
+            copy.questionHash = old.questionHash
+            copy.payloadJson = shuffled.serialized()
+            copies.append(copy)
+        }
+        guard !copies.isEmpty else { return nil }
+        created.questionCount = copies.count
+        if set.scopeJson != DemoLearningSeed.demoScopeJson {
+            var scope = JerreaderStrictJSON.parse(set.scopeJson)?.objectValue ?? [:]
+            scope["retryOf"] = .string(id.uuidString)
+            scope["count"] = .int(copies.count)
+            created.scopeJson = JerreaderJSONValue.object(scope).serialized()
+            try LearningUpgrade.put("quizRetry:" + created.id.uuidString, id.uuidString, in: context)
+        }
+        context.insert(created)
+        for copy in copies { context.insert(copy) }
+        do { try context.save() } catch { context.rollback(); throw error }
+        LearningChange.post()
+        return created
+    }
+
     // Never touch a started set, even if its only answer was later reported.
     func recheckUnstarted(_ set: QuizSetRecord) throws {
         guard set.status == "ready", set.scopeJson != DemoLearningSeed.demoScopeJson else { return }

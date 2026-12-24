@@ -1679,6 +1679,7 @@ class Supervisor:
                                         "Jerreader/Core/Services/AIUsage.swift"], "test_chatgpt_plan"))
         # Same cases as the Android ParityFixturesTest, read from shared/parity/.
         suites.append(("parity-fixtures", ["Jerreader/Features/Library/QuotationColumns.swift",
+                                           "Jerreader/Core/Services/LearningLoop.swift",
                                            "Jerreader/Core/Services/QuizQuality.swift",
                                            "Jerreader/Core/Services/JerreaderStrictJSON.swift",
                                            learning + "WordReviewState.swift", learning + "SentencePractice.swift",

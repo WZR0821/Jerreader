@@ -218,6 +218,10 @@ enum LibraryBackupLearningFoundation {
                 record.scopeJson = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
             }
             record.status = item.status
+            if let parent = JerreaderStrictJSON.parse(item.scopeJson)?["retryOf"]?.stringValue,
+               let uuid = UUID(uuidString: parent), context.container.schema.entities.contains(where: { $0.name == "LearningLink" }) {
+                try LearningUpgrade.put("quizRetry:" + record.id.uuidString, uuid.uuidString, in: context)
+            }
             record.questionCount = item.questionCount
             record.prepared = item.prepared
             record.providerId = item.providerId

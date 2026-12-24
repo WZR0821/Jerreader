@@ -263,6 +263,7 @@ fun LearningQuizScreen(
             )
             is QuizStage.Done -> QuizResultPage(
                 modifier = modifier, result = current.result, weak = current.weak,
+                onRetry = { repository.retryWrong(current.setId)?.let { open(it); true } ?: false },
                 onAgain = { stage = QuizStage.Setup },
                 onClose = onClose, onHistory = { QuizHistory(graph, current.setId, ::open) }
             )
@@ -876,7 +877,10 @@ private fun LazyListScope.orderItems(
 // MARK: 结果
 
 @Composable
-private fun QuizResultPage(modifier: Modifier, result: QuizSetResult, weak: List<String>, onAgain: () -> Unit, onClose: () -> Unit, onHistory: @Composable () -> Unit) {
+private fun QuizResultPage(modifier: Modifier, result: QuizSetResult, weak: List<String>, onRetry: suspend () -> Boolean, onAgain: () -> Unit, onClose: () -> Unit, onHistory: @Composable () -> Unit) {
+    val retryScope = rememberCoroutineScope()
+    var retrying by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(false) }
     if (history) {
         androidx.activity.compose.BackHandler { history = false }
@@ -897,10 +901,26 @@ private fun QuizResultPage(modifier: Modifier, result: QuizSetResult, weak: List
                 Text("练习只记录答题结果，复习进度由正式复习中的自评更新。", style = JerreaderLearningType.footnote, color = secondary)
             }
         }
+        if (result.total > result.correct) item(key = "retry") {
+            LearningButton(onClick = {
+                if (!retrying) {
+                    retrying = true
+                    retryScope.launch {
+                        try { failed = !onRetry() }
+                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_: Exception) { failed = true }
+                        if (failed) retrying = false
+                    }
+                }
+            }, kind = LearningButtonKind.FILLED, modifier = Modifier.testTag("quiz-retry")) {
+                Text("重练错的 ${result.total - result.correct} 道")
+            }
+            if (failed) Text("这组错题已不可用，请换个范围。")
+        }
         item(key = "actions") {
             LearningActions {
                 if (result.total > 0) LearningButton(onClick = { history = true }, kind = LearningButtonKind.PLAIN) { Text("查看答卷") }
-                LearningButton(onClick = onAgain, kind = LearningButtonKind.FILLED, modifier = Modifier.testTag("quiz-again")) { Text(if (result.total == 0) "换个范围" else "再来一组") }
+                LearningButton(onClick = onAgain, kind = if (result.total > result.correct) LearningButtonKind.TINTED else LearningButtonKind.FILLED, modifier = Modifier.testTag("quiz-again")) { Text(if (result.total == 0) "换个范围" else "再来一组") }
                 LearningButton(onClick = onClose, kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("quiz-done")) { Text("完成") }
             }
         }

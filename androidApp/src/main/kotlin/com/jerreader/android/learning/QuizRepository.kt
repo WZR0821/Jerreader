@@ -47,6 +47,40 @@ class QuizRepository(
     private val database: JerreaderDatabase? = null,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
+    /** Build the local retry from the saved questions. Never overwrite the original answer sheet. */
+    suspend fun retryWrong(setId: String): String? {
+        val db = database ?: return null
+        return db.withTransaction {
+            val set = dao.quizSet(setId) ?: return@withTransaction null
+            val wrong = dao.quizAnswersOfSet(setId).distinctBy { it.questionId }
+                .filterNot { it.correct }.map { it.questionId }.toSet()
+            val id = UUID.randomUUID().toString()
+            val now = clock()
+            val blocked = db.sessionDao().blockedSources().toSet()
+            val copies = mutableListOf<QuizQuestionEntity>()
+            for (old in dao.quizQuestionsOfSet(setId)) {
+                if (old.status == "removed" || old.id !in wrong) continue
+                val payload = StrictJson.parse(old.payloadJson) as? JsonValue.Obj ?: continue
+                val source = QuizTextGate.original(payload) ?: continue
+                if (QuizTextGate.blockedKey(source) in blocked) continue
+                val shuffled = com.jerreader.shared.learning.LearningLoop.retry(payload) ?: continue
+                copies += old.copy(id = UUID.randomUUID().toString(), setId = id, position = copies.size,
+                    payloadJson = shuffled.toJson(), status = "pending", createdAtEpochMillis = now)
+            }
+            if (copies.isEmpty()) return@withTransaction null
+            val scope = if (set.scopeJson == DemoLearningSeed.DEMO_SCOPE_JSON) set.scopeJson else {
+                db.sessionDao().save(LearningLink("quizRetry:$id", setId))
+                val fields = (StrictJson.parse(set.scopeJson) as? JsonValue.Obj)?.fields.orEmpty()
+                JsonValue.Obj(fields + mapOf("retryOf" to JsonValue.str(setId), "count" to JsonValue.int(copies.size.toLong()))).toJson()
+            }
+            check(dao.insertQuizSetsIgnoringExisting(listOf(
+                QuizSetEntity(id, now, scope, "ready", copies.size, false, null, null, null)
+            )).single() >= 0)
+            check(dao.insertQuizQuestionsIgnoringExisting(copies).all { it >= 0 })
+            id
+        }
+    }
+
     suspend fun open(setId: String): QuizSession? =
         if (database != null) database.withTransaction { load(setId) } else load(setId)
 

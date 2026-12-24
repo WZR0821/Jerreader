@@ -1,0 +1,41 @@
+{
+  "add": [
+    {"correct":false,"hint":false,"selected":true,"kind":"w","target":"word"},
+    {"correct":true,"hint":true,"selected":true,"kind":"g","target":"sentence"},
+    {"correct":false,"hint":true,"selected":true,"kind":"c","target":"sentence"},
+    {"correct":false,"hint":false,"selected":true,"kind":"m","target":"sentence"},
+    {"correct":true,"hint":false,"selected":true,"kind":"w","target":""},
+    {"correct":false,"hint":false,"selected":false,"kind":"w","target":""}
+  ],
+  "undo":[{"ms":0,"allowed":true},{"ms":4999,"allowed":true},{"ms":5000,"allowed":false},{"ms":-1,"allowed":false}],
+  "pick":[
+    {"book":"A","filter":"all","kind":"word","want":"word","due":false,"learning":false,"in":true},
+    {"book":"B","filter":"all","kind":"word","want":"word","due":true,"learning":true,"in":false},
+    {"book":"","filter":"due","kind":"sentence","want":"","due":true,"learning":false,"in":true},
+    {"book":"","filter":"due","kind":"grammar","want":"","due":false,"learning":true,"in":false},
+    {"book":"A","filter":"learning","kind":"grammar","want":"grammar","due":false,"learning":true,"in":true},
+    {"book":"A","filter":"learning","kind":"sentence","want":"grammar","due":true,"learning":true,"in":false},
+    {"book":"","filter":"learning","kind":"word","want":"","due":false,"learning":false,"in":false}
+  ],
+  "details":[{"kind":"w","page":"word"},{"kind":"g","page":"grammar"},{"kind":"c","page":"question"},{"kind":"m","page":"question"}],
+  "retry":[
+    {"payload":{"source":"明日戻る。","options":["甲","乙","丙","丁"],"answer":0,"y":"理由"},"shuffle":[3,0,2,1],"answer":1},
+    {"payload":{"options":["左","右"],"answer":1},"shuffle":[1,0],"answer":0},
+    {"payload":{"parts":["起","落","转"],"order":[0,2,1]},"shuffle":[2,1,0],"order":[2,0,1]},
+    {"payload":{"options":["甲","乙"],"answer":0},"shuffle":[1,1],"invalid":true},
+    {"payload":{"parts":["甲","乙"],"order":[0,8]},"shuffle":[1,0],"invalid":true}
+  ],
+  "map":[{"saved":true,"action":"词语详情"},{"saved":false,"action":"加入生词本"}],
+  "next":[
+    {"wrong":2,"due":5,"book":true,"action":"retry"},
+    {"wrong":0,"due":1,"book":true,"action":"review"},
+    {"wrong":0,"due":0,"book":true,"action":"read"},
+    {"wrong":0,"due":0,"book":false,"action":""}
+  ],
+  "entry":["本机练习，不花钱","AI 出题，会用你的密钥"],
+  "relookup":[
+    {"known":true,"rescheduled":true,"message":"之前标了已掌握，已排回今天"},
+    {"known":true,"rescheduled":false,"message":""},
+    {"known":false,"rescheduled":true,"message":""}
+  ]
+}

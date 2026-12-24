@@ -130,6 +130,49 @@ class ParityFixturesTest {
         assertEquals(true, com.jerreader.shared.ai.QuizAuthor.system(planned).endsWith("这组只出 g。"))
     }
 
+    @Test fun learningLoop() {
+        val loop = com.jerreader.shared.learning.LearningLoop
+        val root = fixture("learning_loop.json")
+        root.getJSONArray("add").objects().forEach { c ->
+            assertEquals(c.getString("target"), loop.target(c.getBoolean("correct"), c.getBoolean("hint"),
+                c.getBoolean("selected"), c.getString("kind")))
+        }
+        root.getJSONArray("undo").objects().forEach { c ->
+            assertEquals(c.getBoolean("allowed"), loop.undoable(c.getLong("ms")))
+        }
+        root.getJSONArray("pick").objects().forEach { c ->
+            assertEquals(c.getBoolean("in"), loop.matches(c.getString("book"), setOf("A"), c.getString("kind"),
+                c.getString("want"), c.getString("filter"), c.getBoolean("due"), c.getBoolean("learning")))
+        }
+        root.getJSONArray("details").objects().forEach { c ->
+            assertEquals(c.getString("page"), loop.detail(c.getString("kind")))
+        }
+        root.getJSONArray("retry").objects().forEach { c ->
+            val sample = StrictJson.parse(c.toString()) as JsonValue.Obj
+            val original = sample.obj("payload")!!
+            val order = c.getJSONArray("shuffle")
+            val result = loop.retry(original, List(order.length()) { order.getInt(it) })
+            assertEquals(c.optBoolean("invalid"), result == null)
+            if (result != null) {
+                assertEquals(sample["answer"], result["answer"])
+                assertEquals(sample["order"], result["order"])
+                assertEquals(original["y"], result["y"])
+                fun choice(row: JsonValue.Obj) = row.array("options")?.get((row["answer"] as JsonValue.Num).raw.toInt())
+                assertEquals(choice(original), choice(result))
+            }
+        }
+        root.getJSONArray("map").objects().forEach { c ->
+            assertEquals(c.getString("action"), loop.mapAction(c.getBoolean("saved")))
+        }
+        root.getJSONArray("next").objects().forEach { c ->
+            assertEquals(c.getString("action"), loop.next(c.getInt("wrong"), c.getInt("due"), c.getBoolean("book")))
+        }
+        assertEquals(root.getJSONArray("entry").strings(), listOf(loop.LOCAL, loop.AI))
+        root.getJSONArray("relookup").objects().forEach { c ->
+            assertEquals(c.getString("message"), loop.relookup(c.getBoolean("known"), c.getBoolean("rescheduled")))
+        }
+    }
+
     @Test fun quizQuality() {
         fixture("quiz_history.json").getJSONArray("cases").objects().forEach { c ->
             val payload = StrictJson.parse(c.getJSONObject("payload").toString()) as JsonValue.Obj

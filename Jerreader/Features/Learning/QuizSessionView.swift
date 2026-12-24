@@ -2,7 +2,7 @@ import SwiftData
 import SwiftUI
 
 /// 做题 (2.10.0 R3): one question at a time, the six types, 看提示 (counts as 模糊), 题有问题, 讲一下 after a wrong
-/// or hinted answer, and a summary with the weakest points. Every answer goes into the review.
+/// or hinted answer, and a summary. The reader chooses which mistakes to review.
 struct QuizSessionView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -24,6 +24,7 @@ struct QuizSessionView: View {
     @State private var results: [(itemKey: String, correct: Bool)] = []
     @State private var requestID = UUID()
     @State private var failure: String?
+    @State private var retrySet: QuizSetRecord?
     @State private var weakNames: [String] = []
 
     private var answering: QuizAnswering { QuizAnswering(context: modelContext) }
@@ -53,6 +54,7 @@ struct QuizSessionView: View {
         .navigationTitle(index < questions.count ? "第 \(index + 1) / \(questions.count) 题" : "做完了")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("quiz-session")
+        .navigationDestination(item: $retrySet) { next in QuizSessionView(set: next) }
         .alert("移除此题？", isPresented: $confirmRemoval) {
             Button("取消", role: .cancel) {}
             Button("确认移除", role: .destructive) { reportProblem() }
@@ -327,6 +329,15 @@ struct QuizSessionView: View {
                     Text("最薄弱的点").font(.subheadline.weight(.semibold))
                     ForEach(weakNames, id: \.self) { Text("· \($0)") }
                 }
+            }
+            if right < results.count {
+                Button("重练错的 \(results.count - right) 道") {
+                    do { retrySet = try answering.retryWrong(set) }
+                    catch { failure = "未能保存重练题组，请重试。" }
+                    if retrySet == nil && failure == nil { failure = "这组错题已不可用，请换个范围。" }
+                }
+                .buttonStyle(LearningActionStyle(kind: .filled))
+                .accessibilityIdentifier("quiz-retry")
             }
             HStack {
                 NavigationLink("查看答卷") { QuizAnswerSheet(set: set) }

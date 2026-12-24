@@ -198,13 +198,20 @@ object LearningAIBackup {
         others += dao.insertGrammarLevelsIgnoringExisting(
             payload.objects(GRAMMAR_LEVELS).mapNotNull { runCatching { grammarLevel(it) }.getOrNull() }
         ).count { it >= 0L }
-        others += dao.insertQuizSetsIgnoringExisting(
-            payload.objects(QUIZ_SETS).mapNotNull { runCatching { quizSet(it) }.getOrNull() }.map { set ->
+        val restoredSets = payload.objects(QUIZ_SETS).mapNotNull { runCatching { quizSet(it) }.getOrNull() }.map { set ->
                 val fields = runCatching { JSONObject(set.scopeJson) }.getOrNull()
                 if (fields == null || fields.isNull("bookId")) set
                 else set.copy(scopeJson = fields.put("bookId", mapBook(fields.getString("bookId")) ?: "").toString())
             }
-        ).count { it >= 0L }
+        val setIds = dao.insertQuizSetsIgnoringExisting(restoredSets)
+        others += setIds.count { it >= 0L }
+        if (database != null) for ((set, id) in restoredSets.zip(setIds)) {
+            if (id < 0L) continue
+            val parent = runCatching { JSONObject(set.scopeJson).getString("retryOf") }.getOrNull() ?: continue
+            if (runCatching { java.util.UUID.fromString(parent) }.isSuccess) {
+                database.sessionDao().save(LearningLink("quizRetry:" + set.id, parent))
+            }
+        }
         val restoredQuestions = payload.objects(QUIZ_QUESTIONS).mapNotNull { runCatching { question(it) }.getOrNull() }
                 .map { q ->
                     fun replace(key: String, prefix: String): String? = if (key.startsWith(prefix))
