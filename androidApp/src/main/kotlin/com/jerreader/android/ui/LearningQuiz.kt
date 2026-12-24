@@ -81,7 +81,7 @@ private sealed interface QuizStage {
     data class Waiting(val taskId: String) : QuizStage
     data class Restoring(val setId: String) : QuizStage
     data class Playing(val session: QuizSession) : QuizStage
-    data class Done(val setId: String, val result: QuizSetResult, val weak: List<String>) : QuizStage
+    data class Done(val setId: String, val result: QuizSetResult) : QuizStage
 }
 
 /** What a failed 出题 task says, in words (the task keeps only a category). */
@@ -111,6 +111,7 @@ fun LearningQuizScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     /** The bar title while a question is up ("第 1 / 3 题", as the iOS navigation title); null on every other page. */
+    onReview: () -> Unit = {},
     onPlayTitle: (String?) -> Unit = {}
 ) {
     val dao = remember(graph) { graph.database.learningAiDao() }
@@ -186,7 +187,7 @@ fun LearningQuizScreen(
             }
             if (session != null && session.feedback == null && session.questions.all { it.id in session.answered }) {
                 val result = repository.finish(setId)
-                stage = QuizStage.Done(setId, result, repository.weakLabels(result))
+                stage = QuizStage.Done(setId, result)
             } else if (session == null) {
                 message = "这一组已经做完了，出新的一组吧。"
                 stage = QuizStage.Setup
@@ -258,11 +259,11 @@ fun LearningQuizScreen(
                 onOpenAISettings = onOpenAISettings,
                 onPlayTitle = onPlayTitle,
                 onFinished = { result ->
-                    scope.launch { stage = QuizStage.Done(current.session.set.id, result, repository.weakLabels(result)) }
+                    scope.launch { stage = QuizStage.Done(current.session.set.id, result) }
                 }
             )
             is QuizStage.Done -> QuizResultPage(
-                modifier = modifier, result = current.result, weak = current.weak,
+                modifier = modifier, result = current.result, graph = graph, setId = current.setId, onReview = onReview,
                 onRetry = { repository.retryWrong(current.setId)?.let { open(it); true } ?: false },
                 onAgain = { stage = QuizStage.Setup },
                 onClose = onClose, onHistory = { QuizHistory(graph, current.setId, ::open) }
@@ -877,10 +878,7 @@ private fun LazyListScope.orderItems(
 // MARK: 结果
 
 @Composable
-private fun QuizResultPage(modifier: Modifier, result: QuizSetResult, weak: List<String>, onRetry: suspend () -> Boolean, onAgain: () -> Unit, onClose: () -> Unit, onHistory: @Composable () -> Unit) {
-    val retryScope = rememberCoroutineScope()
-    var retrying by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+private fun QuizResultPage(modifier: Modifier, result: QuizSetResult, graph: AppGraph, setId: String, onReview: () -> Unit, onRetry: suspend () -> Boolean, onAgain: () -> Unit, onClose: () -> Unit, onHistory: @Composable () -> Unit) {
     var history by remember { mutableStateOf(false) }
     if (history) {
         androidx.activity.compose.BackHandler { history = false }
@@ -894,28 +892,12 @@ private fun QuizResultPage(modifier: Modifier, result: QuizSetResult, weak: List
                 Text("这一组做完了", style = JerreaderLearningType.headline)
                 Text(if (result.total == 0) "无有效题" else "对了 ${result.correct} / ${result.total} 道", style = JerreaderLearningType.title3.copy(fontWeight = FontWeight.Bold), modifier = Modifier.testTag("quiz-result-score"))
                 if (result.hinted > 0) Text("其中 ${result.hinted} 道看了提示", style = JerreaderLearningType.footnote, color = secondary)
-                if (weak.isNotEmpty()) {
-                    Text("最薄弱的点", style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold))
-                    weak.forEach { Text("· $it", style = JerreaderLearningType.body) }
-                } else if (result.total > 0 && result.total == result.correct) Text("没有答错的点。", style = JerreaderLearningType.subheadline, color = secondary)
+                if (result.total > 0 && result.total == result.correct) Text("没有答错的点。", style = JerreaderLearningType.subheadline, color = secondary)
                 Text("练习只记录答题结果，复习进度由正式复习中的自评更新。", style = JerreaderLearningType.footnote, color = secondary)
             }
         }
-        if (result.total > result.correct) item(key = "retry") {
-            LearningButton(onClick = {
-                if (!retrying) {
-                    retrying = true
-                    retryScope.launch {
-                        try { failed = !onRetry() }
-                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                        catch (_: Exception) { failed = true }
-                        if (failed) retrying = false
-                    }
-                }
-            }, kind = LearningButtonKind.FILLED, modifier = Modifier.testTag("quiz-retry")) {
-                Text("重练错的 ${result.total - result.correct} 道")
-            }
-            if (failed) Text("这组错题已不可用，请换个范围。")
+        item(key = "next") {
+            QuizReviewResult(graph, setId, result.total - result.correct, onReview, onRetry)
         }
         item(key = "actions") {
             LearningActions {

@@ -237,6 +237,58 @@ final class LearningTasksTests: XCTestCase {
         try? context.save()
     }
 
+    func testQuizSelectionDueUndoAndRetryKeepTheOriginalSheet() throws {
+        let context = try makeContext()
+        let now = Date()
+        let service = QuizAnswering(context: context, now: { now })
+        let set = QuizSetRecord()
+        set.status = "doing"
+        set.questionCount = 3
+        context.insert(set)
+        let rows = [
+            #"{"type":"word_meaning","kind":"w","focus":"帰る","source":"明日は帰る。","translation":"明天回去。","options":["回去","飞","跑","睡"],"answer":0,"y":"回到原处。"}"#,
+            #"{"type":"word_meaning","kind":"m","source":"雨が降った。","translation":"下雨了。","options":["下雨了。","晴天","台风","打雷"],"answer":0,"y":"过去式。"}"#,
+            #"{"type":"cloze","kind":"c","source":"本を読んだ。","translation":"读过书。","options":["本","海","天","雲"],"answer":0,"y":"读书。"}"#
+        ]
+        for (i, payload) in rows.enumerated() {
+            let q = QuizQuestionRecord(setId: set.id)
+            q.position = i
+            q.type = i == 2 ? "cloze" : "word_meaning"
+            q.payloadJson = payload
+            context.insert(q)
+        }
+        try context.save()
+        for q in try service.snapshot(set).questions {
+            _ = service.record(question: q, correct: q.position == 2, usedHint: q.position == 2, chosen: [q.position == 2 ? 0 : 2])
+        }
+        let candidates = try QuizReviewCandidate.candidates(set, in: context)
+        XCTAssertEqual(candidates.count, 3)
+        XCTAssertEqual(LearningStore.todayCounts(in: context).dueWords, 0)
+        let undo = try service.addToReview([candidates[0]])
+        XCTAssertEqual(LearningStore.todayCounts(in: context).dueWords, 1)
+        XCTAssertEqual(LearningStore.todayCounts(in: context).dueSentences, 0)
+        try undo.undo(in: context)
+        XCTAssertEqual(LearningStore.todayCounts(in: context).dueWords, 0)
+        _ = try service.addToReview([candidates[1]])
+        let sentence = try XCTUnwrap(context.fetch(FetchDescriptor<TranslationFavoriteRecord>()).first)
+        try LearningStore.grade(sentence, .known, at: now, in: context)
+        let before = LearningStore.state(of: sentence)
+        let schedule = try XCTUnwrap(FSRSRows.row(kind: FSRSRows.sentence, key: sentence.favoriteKey, in: context))
+        let due = schedule.dueAt, stability = schedule.stability
+        let second = try service.addToReview([candidates[1]])
+        XCTAssertEqual(schedule.stability, stability)
+        XCTAssertEqual(LearningStore.state(of: sentence).answers, before.answers)
+        XCTAssertEqual(LearningStore.todayCounts(in: context).dueSentences, 1)
+        try second.undo(in: context)
+        XCTAssertEqual(LearningStore.state(of: sentence), before)
+        XCTAssertEqual(schedule.dueAt, due)
+        let retry = try XCTUnwrap(service.retryWrong(set))
+        XCTAssertEqual(try service.snapshot(retry).questions.count, 2)
+        XCTAssertEqual(try service.snapshot(set).questions.map(\.payloadJson), rows)
+        XCTAssertEqual(try service.snapshot(set).results.count, 3)
+        XCTAssertEqual(try LearningUpgrade.link("quizRetry:" + retry.id.uuidString, in: context)?.value, set.id.uuidString)
+    }
+
     func testUnstartedScreeningAndExplicitReportSurviveBackup() throws {
         let context = try makeContext()
         let repo = QuizAnswering(context: context)

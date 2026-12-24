@@ -23,15 +23,16 @@ object QuizTextGate {
     private val whitespace = Regex("[\\s\\p{Z}]+")
     fun line(text: String): String = text.trim().replace(whitespace, " ")
 
-    fun admits(raw: String, translated: String, language: String): Boolean {
+    fun admits(raw: String, translated: String, language: String, hasFocus: Boolean = false): Boolean {
         val source = line(raw)
         val translation = line(translated)
-        return admitsSource(source, language) && clean(translation) && source.trim() != translation.trim() &&
+        return admitsSource(source, language, hasFocus) && clean(translation) && source.trim() != translation.trim() &&
             MangaUnicode.codePoints(translation).any(::isLetter)
     }
 
-    private fun admitsSource(source: String, language: String): Boolean {
+    private fun admitsSource(source: String, language: String, hasFocus: Boolean): Boolean {
         if (source.length > 500 || !clean(source)) return false
+        if (hasFocus) return MangaUnicode.codePoints(source).any(::isLetter)
         val text = compatibilityComposed(source)
         if (language.startsWith("en", true))
             return words.findAll(text).count { word -> word.value.any { it != 'w' && it != 'W' } } >= 3
@@ -133,11 +134,11 @@ object QuizTextGate {
         return null
     }
 
-    fun keepUnstarted(payload: JsonValue.Obj): Boolean {
+    fun keepUnstarted(payload: JsonValue.Obj, hasFocus: Boolean = false): Boolean {
         val source = original(payload) ?: return false
         if (payload.string("y") != null) return true
         val language = if (source.all { !it.isLetter() || it.code < 128 }) "en" else "ja"
-        if (!admitsSource(line(source), language)) return false
+        if (!admitsSource(line(source), language, hasFocus)) return false
         if (payload.string("type") == "sentence_order") return true
         val choices = payload.array("options")?.map { (it as? JsonValue.Str)?.value ?: return false } ?: return false
         val answer = (payload["answer"] as? JsonValue.Num)?.raw?.toIntOrNull() ?: return false
@@ -145,7 +146,7 @@ object QuizTextGate {
         if (payload.string("type") == "context_sense") {
             return choices.size == 2 && choices.map(::key).distinct().size == 2 && choices.all(::clean)
         }
-        return distinct(choices) && (payload.string("type") != "word_meaning" || admits(source, choices[answer], language))
+        return distinct(choices) && (payload.string("type") != "word_meaning" || admits(source, choices[answer], language, hasFocus))
     }
 }
 

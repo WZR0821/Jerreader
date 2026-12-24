@@ -30,7 +30,7 @@ class QuizSources(private val database: JerreaderDatabase) {
             val text = QuizTextGate.line(raw)
             val fragment = QuizTextGate.line(focus)
             val meaning = QuizTextGate.line(translated)
-            if (!LearningSessionRules.admits(book, origin, false) || !QuizTextGate.admits(text, meaning, language) ||
+            if (!LearningSessionRules.admits(book, origin, false) || !QuizTextGate.admits(text, meaning, language, kind != "sentence") ||
                 QuizTextGate.blockedKey(text) in blocked ||
                 fragment.isBlank() || !text.contains(fragment)) return
             if (scope.language != null && language != scope.language) return
@@ -63,7 +63,7 @@ class QuizSources(private val database: JerreaderDatabase) {
                     for (source in examples[origin.sentenceKey].orEmpty()) {
                         val point = grammar.getValue(source.itemKey)
                         if (point.language != row.sourceLanguage || point.meaning.isBlank()) continue
-                        add(id, "grammar", point.language, row.sourceText, source.fragment, point.meaning,
+                        add(id, "grammar", point.language, row.sourceText, source.fragment, row.translatedText,
                             row.bookId, row.updatedAtEpochMillis, origin.sentenceKey, level = point.level)
                         if (id in out) break
                     }
@@ -80,7 +80,7 @@ class QuizSources(private val database: JerreaderDatabase) {
                 for (place in places) {
                     val surface = place.surface ?: term
                     val sentence = place.sentence?.takeIf { it.contains(surface) } ?: surface
-                    add("word|" + word.lookupKey, "word", word.language, sentence, surface, meaning, place.bookId,
+                    add("word|" + word.lookupKey, "word", word.language, sentence, surface, place.translation?.takeIf { it.isNotBlank() } ?: meaning, place.bookId,
                         place.lastSeenAtEpochMillis, "encounter:" + place.id, word.reading?.takeIf { surface == (word.lemma ?: term) },
                         tags[word.lookupKey]?.level)
                 }

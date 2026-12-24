@@ -7,16 +7,20 @@ enum QuizAuthor {
 
     static func plan(_ seeds: [QuizSeed], count: Int, requested: String?) -> [QuizMaterial] {
         let limit = count + (count * 3 + 9) / 10
-        if let requested, legacy.contains(requested) { return QuizPlanner.plan(seeds, count: limit, requested: requested) }
+        if let requested, legacy.contains(requested) {
+            let input = seeds.filter { requested == QuizTypes.kanjiReading || $0.kind != "word" || $0.sentences.first?.text != $0.fragment }
+            return QuizPlanner.plan(input, count: limit, requested: requested)
+        }
         var seen = Set<String>(), result: [QuizMaterial] = []
         for seed in seeds {
             if result.count >= limit { break }
             guard let (key, source) = seed.sentences.first,
-                  QuizTextGate.admits(source, seed.meaning, seed.language),
+                  QuizTextGate.admits(source, seed.meaning, seed.language, hasFocus: seed.kind != "sentence"),
+                  seed.kind != "word" || source != seed.fragment || requested == nil || requested == QuizTypes.wordMeaning,
                   seen.insert(source).inserted else { continue }
             result.append(QuizMaterial(index: result.count, type: requested ?? "auto", itemKey: seed.itemKey,
                 sentenceKey: key, sentence: source, fragment: seed.kind == "sentence" ? "" : seed.fragment,
-                reading: seed.reading, meaning: seed.meaning))
+                reading: seed.reading, meaning: seed.meaning, language: seed.language))
         }
         return result
     }
@@ -62,6 +66,8 @@ struct AuthoredQuizValidator: JerreaderStructuredValidator, Sendable {
               let why = row["y"]?.stringValue, !LearningText.isBlank(why), why.utf16.count <= 500 else { return nil }
         guard let cleaned = QuizTextGate.choices(answer, distractors.compactMap(\.stringValue)) else { return nil }
         let options = Array(cleaned.dropFirst())
+        let alone = !source.fragment.isEmpty && source.fragment == source.sentence
+        guard !alone || code == "w" else { return nil }
         var material = source
         var shown = source.sentence
         let prompt: String
@@ -69,7 +75,7 @@ struct AuthoredQuizValidator: JerreaderStructuredValidator, Sendable {
         switch code {
         case "w":
             material.type = QuizTypes.wordMeaning
-            prompt = "「\(focus)」在这句里是什么意思？"
+            prompt = alone ? "「\(focus)」是什么意思？" : "「\(focus)」在这句里是什么意思？"
         case "g":
             material.type = QuizTypes.grammarChoice
             prompt = "这句里的「\(focus)」表示什么？"
@@ -88,11 +94,13 @@ struct AuthoredQuizValidator: JerreaderStructuredValidator, Sendable {
         guard let base = QuizValidator(materials: [material], random: random).choice(material, correct: cleaned[0],
               distractors: options, prompt: prompt, shown: shown, blank: code == "c" ? focus : nil),
               case .object(var fields) = JerreaderStrictJSON.parse(base.payloadJson) else { return nil }
+        if alone { fields.removeValue(forKey: "sentence") }
         fields["y"] = .string(why)
         fields["focus"] = .string(focus)
         fields["source"] = .string(source.sentence)
         fields["translation"] = .string(source.meaning)
         fields["kind"] = .string(code)
+        if let language = source.language { fields["language"] = .string(language) }
         return QuizDraft(material: material, payloadJson: JerreaderJSONValue.object(fields).serialized(), stem: base.stem)
     }
 }

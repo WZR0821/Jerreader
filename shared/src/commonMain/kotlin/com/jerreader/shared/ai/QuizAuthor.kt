@@ -8,15 +8,19 @@ object QuizAuthor {
 
     fun plan(seeds: List<QuizSeed>, count: Int, requested: String?): List<QuizMaterial> {
         val limit = count + (count * 3 + 9) / 10
-        if (requested in legacy) return QuizPlanner.plan(seeds, limit, requested)
+        if (requested in legacy) {
+            val input = seeds.filter { requested == QuizTypes.KANJI_READING || it.kind != "word" || it.sentences.firstOrNull()?.second != it.fragment }
+            return QuizPlanner.plan(input, limit, requested)
+        }
         val seen = mutableSetOf<String>()
         val result = mutableListOf<QuizMaterial>()
         for (seed in seeds) {
             if (result.size >= limit) break
             val (key, source) = seed.sentences.firstOrNull() ?: continue
-            if (!QuizTextGate.admits(source, seed.meaning, seed.language) || !seen.add(source)) continue
+            if (seed.kind == "word" && source == seed.fragment && requested != null && requested != QuizTypes.WORD_MEANING) continue
+            if (!QuizTextGate.admits(source, seed.meaning, seed.language, seed.kind != "sentence") || !seen.add(source)) continue
             result += QuizMaterial(result.size, requested ?: "auto", seed.itemKey, key, source,
-                fragment = if (seed.kind == "sentence") "" else seed.fragment, reading = seed.reading, meaning = seed.meaning)
+                fragment = if (seed.kind == "sentence") "" else seed.fragment, reading = seed.reading, meaning = seed.meaning, language = seed.language)
         }
         return result
     }
@@ -62,9 +66,11 @@ class AuthoredQuizValidator(private val rows: List<QuizMaterial>, private val ra
         val options = cleaned.drop(1)
         val why = row.string("y")?.takeIf { it.isNotBlank() && it.length <= 500 } ?: return null
         if (code != "m" && !QuizTextGate.contains(source.sentence, focus)) return null
+        val alone = source.fragment.isNotEmpty() && source.fragment == source.sentence
+        if (alone && code != "w") return null
         var shown = source.sentence
         val (type, prompt) = when (code) {
-            "w" -> QuizTypes.WORD_MEANING to "「$focus」在这句里是什么意思？"
+            "w" -> QuizTypes.WORD_MEANING to if (alone) "「$focus」是什么意思？" else "「$focus」在这句里是什么意思？"
             "g" -> QuizTypes.GRAMMAR_CHOICE to "这句里的「$focus」表示什么？"
             "c" -> {
                 if (answer != focus || cleaned[0] != focus || !shown.contains(focus)) return null
@@ -80,11 +86,13 @@ class AuthoredQuizValidator(private val rows: List<QuizMaterial>, private val ra
         val m = source.copy(type = type, fragment = if (code == "m") source.sentence else focus)
         val base = QuizValidator(listOf(m), random).choice(m, cleaned[0], options, prompt, shown, if (code == "c") focus else null) ?: return null
         val fields = (StrictJson.parse(base.payloadJson) as? JsonValue.Obj)?.fields?.toMutableMap() ?: return null
+        if (alone) fields.remove("sentence")
         fields["y"] = JsonValue.Str(why)
         fields["focus"] = JsonValue.Str(focus)
         fields["source"] = JsonValue.Str(source.sentence)
         fields["translation"] = JsonValue.Str(source.meaning)
         fields["kind"] = JsonValue.Str(code)
+        source.language?.let { fields["language"] = JsonValue.Str(it) }
         return base.copy(payloadJson = JsonValue.Obj(fields).toJson())
     }
 }

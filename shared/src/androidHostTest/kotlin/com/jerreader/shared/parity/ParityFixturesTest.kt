@@ -60,6 +60,18 @@ import org.json.JSONObject
  * does not make fails one of the two.
  */
 class ParityFixturesTest {
+    @Test fun wordWithoutSentence() {
+        val author = com.jerreader.shared.ai.QuizAuthor
+        val word = com.jerreader.shared.ai.QuizSeed("word|ja|約束", "word", "ja", "約束", "やくそく", "约定", listOf("word" to "約束"))
+        assertEquals(true, author.plan(listOf(word), 1, QuizTypes.CLOZE).isEmpty())
+        val validator = com.jerreader.shared.ai.AuthoredQuizValidator(author.plan(listOf(word), 1, null), kotlin.random.Random(3))
+        val raw = """{"x":[{"i":0,"t":"w","f":"約束","a":"约定","d":["法律","报酬","道歉"],"y":"双方说定的事。"}]}"""
+        val draft = (validator.validate(StrictJson.parse(raw) as JsonValue.Obj) as ValidationResult.Valid).items.single()
+        val item = JSONObject(draft.payloadJson)
+        assertEquals(false, item.has("sentence"))
+        assertEquals("「約束」是什么意思？", item.getString("prompt"))
+    }
+
     @Test fun replayAuthoredQuestions() {
         val replay = fixture("quiz_replay.json")
         val tests = replay.getJSONArray("choices")
@@ -178,7 +190,7 @@ class ParityFixturesTest {
             val payload = StrictJson.parse(c.getJSONObject("payload").toString()) as JsonValue.Obj
             val gate = com.jerreader.shared.ai.QuizTextGate
             assertEquals(c.getString("source"), gate.original(payload), c.getString("name"))
-            assertEquals(c.getBoolean("keep"), gate.keepUnstarted(payload), c.getString("name"))
+            assertEquals(c.getBoolean("keep"), gate.keepUnstarted(payload, c.optBoolean("hasFocus")), c.getString("name"))
         }
         val rows = fixture("quiz_quality.json")
         val gate = com.jerreader.shared.ai.QuizTextGate
@@ -187,7 +199,7 @@ class ParityFixturesTest {
         assertEquals(true, rows.getJSONArray("gate").length() >= 60)
         rows.getJSONArray("gate").objects().forEach { c ->
             assertEquals(c.getBoolean("allowed"), gate.admits(c.getString("source"), c.getString("translation"),
-                c.getString("language")), c.toString())
+                c.getString("language"), c.getBoolean("hasFocus")), c.toString())
         }
         val groups = rows.getJSONArray("equivalent")
         repeat(groups.length()) {

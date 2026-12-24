@@ -293,11 +293,12 @@ struct QuizMaterial: Equatable, Sendable {
     var reading: String?
     /// What it means in `sentence`; the correct answer of a meaning question.
     var meaning: String
+    var language: String?
 
     init(
         index: Int, type: String, itemKey: String, sentenceKey: String, sentence: String,
         secondSentenceKey: String? = nil, secondSentence: String? = nil, fragment: String,
-        reading: String? = nil, meaning: String = ""
+        reading: String? = nil, meaning: String = "", language: String? = nil
     ) {
         self.index = index
         self.type = type
@@ -309,6 +310,7 @@ struct QuizMaterial: Equatable, Sendable {
         self.fragment = fragment
         self.reading = reading
         self.meaning = meaning
+        self.language = language
     }
 }
 
@@ -440,6 +442,10 @@ struct QuizValidator: JerreaderStructuredValidator, Sendable {
             "type": .string(m.type), "prompt": .string(prompt), "sentence": .string(shown),
             "options": .array(options.map { .string($0) }), "answer": .int(options.firstIndex(of: correct) ?? 0),
         ]
+        if m.type == QuizTypes.kanjiReading, m.fragment == m.sentence {
+            fields["prompt"] = .string("「\(m.fragment)」怎么读？")
+            fields["source"] = fields.removeValue(forKey: "sentence")
+        }
         if let blank { fields["blank"] = .string(blank) }
         if m.type != QuizTypes.kanjiReading, let reading = m.reading, !LearningText.isBlank(reading) {
             fields["reading"] = .string(reading)

@@ -248,7 +248,9 @@ struct QuizAnswering {
         let blocked = try QuizSources.blocked(in: context)
         for question in questions {
             guard let payload = JerreaderStrictJSON.parse(question.payloadJson),
-                  QuizTextGate.keepUnstarted(payload), let source = QuizTextGate.original(payload),
+                  QuizTextGate.keepUnstarted(payload, hasFocus: question.itemKey?.hasPrefix("word|") == true ||
+                    question.itemKey?.hasPrefix("grammar|") == true || question.type == QuizTypes.grammarChoice ||
+                    question.type == QuizTypes.kanjiReading), let source = QuizTextGate.original(payload),
                   !blocked.contains(QuizTextGate.blockedKey(source)) else {
                 question.status = "removed"
                 continue
@@ -810,5 +812,175 @@ struct DemoLearningSeed {
             if links?.contains(where: { matches($0, sentence) != nil }) == true { return true }
         }
         return false
+    }
+}
+
+struct QuizReviewCandidate: Identifiable {
+    let question: QuizQuestionRecord
+    let correct: Bool
+    let hint: Bool
+    let kind: String
+    let focus: String
+    let source: String
+    let translation: String
+    let meaning: String
+    let language: LanguageCode
+    let origin: ReadSentenceRecord?
+    let originalFavorite: TranslationFavoriteRecord?
+    let originalWord: WordLookupRecord?
+
+    var id: UUID { question.id }
+    var label: String { kind == "w" || kind == "g" ? focus : source }
+    var isWord: Bool { LearningLoop.target(correct: correct, hint: hint, selected: true, kind: kind) == "word" }
+
+    @MainActor static func candidates(_ set: QuizSetRecord, in context: ModelContext) throws -> [Self] {
+        let group = set.id
+        let answers = try context.fetch(FetchDescriptor<QuizAnswerRecord>(predicate: #Predicate { $0.setId == group },
+            sortBy: [SortDescriptor(\.answeredAt)]))
+        let byID = Dictionary(answers.map { ($0.questionId, $0) }, uniquingKeysWith: { first, _ in first })
+        return try QuizAnswering(context: context).snapshot(set).questions.compactMap { q in
+            guard let answer = byID[q.id], !answer.correct || answer.usedHint,
+                  let payload = JerreaderStrictJSON.parse(q.payloadJson),
+                  let source = QuizTextGate.original(payload) else { return nil }
+            let key = q.sentenceKey ?? ""
+            let origin = try context.fetch(FetchDescriptor<ReadSentenceRecord>(predicate: #Predicate { $0.sentenceKey == key })).first
+            var favorite: TranslationFavoriteRecord?
+            var word: WordLookupRecord?
+            if let item = q.itemKey, item.hasPrefix("sentence|") {
+                let k = String(item.dropFirst(9))
+                favorite = try context.fetch(FetchDescriptor<TranslationFavoriteRecord>(predicate: #Predicate { $0.favoriteKey == k })).first
+            }
+            if let item = q.itemKey, item.hasPrefix("word|") {
+                word = WordLookupStore.find(key: String(item.dropFirst(5)), in: context)
+            }
+            let focus = payload["focus"]?.stringValue ?? word?.surfaceForm ?? ""
+            let kind = payload["kind"]?.stringValue ?? (q.type == QuizTypes.wordMeaning && !focus.isEmpty ? "w" : "m")
+            let language = payload["language"]?.stringValue.flatMap(LanguageCode.init(rawValue:)) ??
+                origin.flatMap { LanguageCode(rawValue: $0.sourceLanguage) } ?? favorite?.sourceLanguage ?? word?.language ??
+                (source.allSatisfy { !$0.isLetter || $0.isASCII } ? .english : .japanese)
+            let meaning: String
+            if case .int(let index) = payload["answer"] { meaning = payload["options"]?[index]?.stringValue ?? "" }
+            else { meaning = "" }
+            let translation = favorite?.translatedText ?? origin?.translatedText ?? payload["translation"]?.stringValue ??
+                (kind == "m" && q.type == QuizTypes.wordMeaning ? meaning : payload["y"]?.stringValue ?? "")
+            return Self(question: q, correct: answer.correct, hint: answer.usedHint, kind: kind, focus: focus,
+                        source: source, translation: translation, meaning: meaning, language: language, origin: origin,
+                        originalFavorite: favorite, originalWord: word)
+        }
+    }
+}
+
+@MainActor
+struct QuizReviewUndo {
+    let start: TimeInterval
+    let actions: [() -> Void]
+    func undo(in context: ModelContext) throws {
+        guard LearningLoop.undoable(milliseconds: Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) else { return }
+        for action in actions.reversed() { action() }
+        do { try context.save(); LearningChange.post() } catch { context.rollback(); throw error }
+    }
+}
+
+extension QuizAnswering {
+    /// Accelerating a card doesn't answer it. Save both representations of the due date, keeping its interval.
+    func addToReview(_ selected: [QuizReviewCandidate]) throws -> QuizReviewUndo {
+        let stamp = now()
+        var undo: [() -> Void] = []
+        var changed = Set<String>()
+        func advance(_ data: Data?, _ kind: String, _ key: String) throws -> Data {
+            var state = WordReviewState.decode(data)
+            if state.isNew { state.lastScheduledAt = stamp }
+            state.dueAt = min(stamp, state.dueAt == .distantPast ? stamp : state.dueAt)
+            state.mark = nil
+            state.paused = false
+            if let fsrs = FSRSRows.row(kind: kind, key: key, in: context), fsrs.dueAt > stamp {
+                let old = fsrs.dueAt
+                let revision = fsrs.updatedAt
+                fsrs.dueAt = stamp
+                undo.append { if fsrs.dueAt == stamp && fsrs.updatedAt == revision { fsrs.dueAt = old } }
+            }
+            return try JSONEncoder().encode(state)
+        }
+        do {
+            for candidate in selected {
+                let location = QuizSourceLink.request(candidate.question, in: context)
+                let book = candidate.origin?.bookID ?? candidate.originalFavorite?.bookID ?? location?.bookID ?? candidate.originalWord?.sourceBookID
+                let title = candidate.origin?.bookTitle ?? candidate.originalFavorite?.bookTitle ?? candidate.originalWord?.sourceBookTitle
+                if candidate.isWord {
+                    guard !candidate.focus.isEmpty else { continue }
+                    let explanation = WordExplanation(surfaceForm: candidate.focus, lemma: nil, reading: nil, language: candidate.language,
+                        partOfSpeech: nil, definitions: [candidate.meaning], usageNote: nil, sentenceContext: candidate.source)
+                    let key = candidate.originalWord?.lookupKey ?? WordLookupRecord.makeLookupKey(for: explanation)
+                    guard changed.insert("word|" + key).inserted else { continue }
+                    let existing = candidate.originalWord ?? WordLookupStore.find(key: key, in: context)
+                    let row = existing ?? WordLookupRecord(explanation: explanation, sourceBookID: book, sourceBookTitle: title,
+                        lookupCount: 0, createdAt: stamp, lastLookedUpAt: stamp, isFavorite: true, isInHistory: false)
+                    let old = row.reviewData, saved = row.isFavorite, last = row.lastLookedUpAt
+                    if existing == nil { context.insert(row) }
+                    var createdPlace: WordEncounterRecord?
+                    if existing == nil, let book {
+                        let page = candidate.origin?.pageIndex ?? candidate.originalFavorite?.pageIndex ?? location?.pageIndex
+                        let encounterKey = WordEncounterRules.key(lookupKey: key, bookID: book.uuidString,
+                            pageIndex: page, sentence: candidate.source)
+                        let place = WordEncounterRecord(encounterKey: encounterKey, lookupKey: key,
+                            bookID: book, bookTitle: title, sourceKind: page == nil ? .book : .comic,
+                            sentence: candidate.source, surface: candidate.focus, translation: candidate.translation,
+                            locatorJSON: candidate.origin?.locatorJSON ?? candidate.originalFavorite?.locatorJSON ?? location?.locatorJSON,
+                            pageIndex: page, regionJSON: candidate.origin?.regionJSON ?? candidate.originalFavorite?.regionJSON, at: stamp)
+                        context.insert(place)
+                        createdPlace = place
+                    }
+                    let updated = try advance(old, FSRSRows.word, key)
+                    row.isFavorite = true
+                    row.reviewData = updated
+                    undo.append {
+                        guard row.reviewData == updated && row.lastLookedUpAt == last && row.isFavorite else { return }
+                        if existing == nil {
+                            if let createdPlace {
+                                guard createdPlace.lastSeenAt == stamp else { return }
+                                context.delete(createdPlace)
+                            }
+                            context.delete(row)
+                        } else { row.reviewData = old; row.isFavorite = saved }
+                    }
+                } else {
+                    let text = candidate.source
+                    let lang = candidate.language.rawValue
+                    let page = candidate.origin?.pageIndex ?? candidate.originalFavorite?.pageIndex ?? location?.pageIndex
+                    let matches = try context.fetch(FetchDescriptor<TranslationFavoriteRecord>(
+                        predicate: #Predicate { $0.sourceText == text && $0.sourceLanguageRawValue == lang }))
+                    let existing = candidate.originalFavorite ?? matches.first {
+                        $0.bookID == book && (text.utf16.count > 8 || $0.pageIndex == page)
+                    }
+                    let key = existing?.favoriteKey ?? book.map { TranslationFavoriteStore.identity($0, text, candidate.language, page) }
+                        ?? "quiz-" + LearningText.sha256Hex(lang + "|" + text)
+                    guard changed.insert("sentence|" + key).inserted else { continue }
+                    let row = existing ?? TranslationFavoriteRecord(favoriteKey: key, sourceText: text,
+                        translatedText: candidate.translation, sourceLanguage: candidate.language, targetLanguage: .simplifiedChinese,
+                        providerIdentifier: "quiz", bookID: book, bookTitle: title,
+                        locatorJSON: candidate.origin?.locatorJSON ?? location?.locatorJSON, createdAt: stamp, updatedAt: stamp)
+                    if existing == nil {
+                        row.sourceKindRawValue = candidate.origin?.sourceKind ?? (page == nil ? "book" : "comic")
+                        row.pageIndex = page
+                        row.regionJSON = candidate.origin?.regionJSON
+                        context.insert(row)
+                    }
+                    let old = row.reviewData, revision = row.updatedAt
+                    let updated = try advance(old, FSRSRows.sentence, key)
+                    row.reviewData = updated
+                    undo.append {
+                        guard row.reviewData == updated && row.updatedAt == revision else { return }
+                        if existing == nil { context.delete(row) } else { row.reviewData = old }
+                    }
+                }
+            }
+            try context.save()
+            LearningChange.post()
+            return QuizReviewUndo(start: ProcessInfo.processInfo.systemUptime, actions: undo)
+        } catch {
+            for action in undo.reversed() { action() }
+            context.rollback()
+            throw error
+        }
     }
 }

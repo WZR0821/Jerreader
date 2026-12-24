@@ -218,6 +218,47 @@ class FreshAuditTest {
         assertTrue(dao.allQuizSets().isEmpty())
     }
 
+    @Test fun quizSelectionDueUndoAndRetryKeepTheOriginalSheet() = runBlocking<Unit> {
+        val repo = QuizRepository(dao, records, actions, database = db)
+        val review = QuizReview(db)
+        val stamp = System.currentTimeMillis()
+        val set = QuizSetEntity("original", stamp, "{}", "doing", 3, false, null, null, null)
+        val payloads = listOf(
+            """{"type":"word_meaning","kind":"w","focus":"帰る","source":"明日は帰る。","translation":"明天回去。","options":["回去","飞","跑","睡"],"answer":0,"y":"回到原处。"}""",
+            """{"type":"word_meaning","kind":"m","source":"雨が降った。","translation":"下雨了。","options":["下雨了。","晴天","台风","打雷"],"answer":0,"y":"过去式。"}""",
+            """{"type":"cloze","kind":"c","source":"本を読んだ。","translation":"读过书。","options":["本","海","天","雲"],"answer":0,"y":"读书。"}"""
+        )
+        val questions = payloads.mapIndexed { i, payload ->
+            QuizQuestionEntity("q$i", set.id, i, if (i == 2) "cloze" else "word_meaning", null, null, payload, "h$i", "pending", stamp)
+        }
+        dao.insertQuizSetsIgnoringExisting(listOf(set))
+        dao.insertQuizQuestionsIgnoringExisting(questions)
+        questions.forEach { q -> repo.answer(q, q.position == 2, q.position == 2, "choice", 40) }
+        val candidates = review.candidates(set.id)
+        assertEquals(3, candidates.size)
+        assertEquals(0, records.reviewCounts().due)
+        val undo = review.add(listOf(candidates.first()), stamp)
+        assertEquals(1, records.reviewCounts().dueWords)
+        assertEquals(0, records.reviewCounts().dueSentences)
+        undo.undo()
+        assertEquals(0, records.reviewCounts().due)
+        review.add(listOf(candidates[1]), stamp)
+        val key = db.learningDao().allTranslationFavorites().single().favoriteKey
+        val before = checkNotNull(records.gradeFavorite(key, com.jerreader.shared.learning.ReviewGrade.KNOWN, stamp))
+        val schedule = checkNotNull(dao.fsrsState("sentence|$key"))
+        val second = review.add(listOf(candidates[1]), stamp)
+        assertEquals(1, records.reviewCounts().dueSentences)
+        assertEquals(schedule.stability, dao.fsrsState("sentence|$key")?.stability)
+        second.undo()
+        assertEquals(before, WordReviewCodec.decode(db.learningDao().translationFavorite(key)?.reviewJson))
+        assertEquals(schedule, dao.fsrsState("sentence|$key"))
+        val retry = checkNotNull(repo.retryWrong(set.id))
+        assertEquals(2, dao.quizQuestionsOfSet(retry).size)
+        assertEquals(payloads, dao.quizQuestionsOfSet(set.id).map { it.payloadJson })
+        assertEquals(3, dao.quizAnswersOfSet(set.id).size)
+        assertEquals(set.id, db.sessionDao().value("quizRetry:$retry"))
+    }
+
     @Test fun unstartedScreeningAndExplicitReportSurviveBackup() = runBlocking<Unit> {
         val repo = QuizRepository(dao, records, actions, database = db)
         val set = QuizSetEntity("old", 100L, "{}", "doing", 2, false, null, null, null)

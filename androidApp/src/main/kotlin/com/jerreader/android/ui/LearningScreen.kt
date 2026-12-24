@@ -347,6 +347,7 @@ fun LearningScreen(
                         autoStartPrepared = quizAutoStart,
                         onOpenAISettings = onOpenAISettings,
                         onClose = { studyTool = null; historySet = null },
+                        onReview = { openReview(ReviewMode.MIXED, null, null, false) },
                         onPlayTitle = { quizPlayTitle = it }
                     )
                 }

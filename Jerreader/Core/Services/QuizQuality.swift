@@ -21,14 +21,15 @@ enum QuizTextGate {
         text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
 
-    static func admits(_ raw: String, _ translated: String, _ language: String) -> Bool {
+    static func admits(_ raw: String, _ translated: String, _ language: String, hasFocus: Bool = false) -> Bool {
         let source = line(raw), translation = line(translated)
-        return admitsSource(source, language) && clean(translation) && translation.contains(where: { $0.isLetter }) &&
+        return admitsSource(source, language, hasFocus: hasFocus) && clean(translation) && translation.contains(where: { $0.isLetter }) &&
             source.trimmingCharacters(in: .whitespaces) != translation.trimmingCharacters(in: .whitespaces)
     }
 
-    private static func admitsSource(_ source: String, _ language: String) -> Bool {
+    private static func admitsSource(_ source: String, _ language: String, hasFocus: Bool) -> Bool {
         guard source.utf16.count <= 500, clean(source) else { return false }
+        if hasFocus { return source.contains(where: { $0.isLetter }) }
         let text = source.precomposedStringWithCompatibilityMapping
         if language.lowercased().hasPrefix("en") {
             return words.matches(in: text, range: NSRange(text.startIndex..., in: text))
@@ -155,11 +156,11 @@ extension QuizTextGate {
         return nil
     }
 
-    static func keepUnstarted(_ payload: JerreaderJSONValue) -> Bool {
+    static func keepUnstarted(_ payload: JerreaderJSONValue, hasFocus: Bool = false) -> Bool {
         guard let source = original(payload) else { return false }
         if payload["y"]?.stringValue != nil { return true }
         let english = source.allSatisfy { !$0.isLetter || $0.isASCII }
-        guard admitsSource(line(source), english ? "en" : "ja") else { return false }
+        guard admitsSource(line(source), english ? "en" : "ja", hasFocus: hasFocus) else { return false }
         if payload["type"]?.stringValue == "sentence_order" { return true }
         guard let options = payload["options"]?.arrayValue, case .int(let n) = payload["answer"],
               options.indices.contains(n), let correct = options[n].stringValue else { return false }
@@ -168,6 +169,6 @@ extension QuizTextGate {
             return choices.count == 2 && Set(choices.map(key)).count == 2 && choices.allSatisfy(clean)
         }
         guard distinct(choices) else { return false }
-        return payload["type"]?.stringValue != "word_meaning" || admits(source, correct, english ? "en" : "ja")
+        return payload["type"]?.stringValue != "word_meaning" || admits(source, correct, english ? "en" : "ja", hasFocus: hasFocus)
     }
 }

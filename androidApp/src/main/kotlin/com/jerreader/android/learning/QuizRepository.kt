@@ -94,7 +94,9 @@ class QuizRepository(
             questions = questions.filter { question ->
                 val payload = StrictJson.parse(question.payloadJson) as? JsonValue.Obj
                 val source = payload?.let(QuizTextGate::original)
-                val keep = payload != null && source != null && QuizTextGate.keepUnstarted(payload) &&
+                val keep = payload != null && source != null && QuizTextGate.keepUnstarted(payload,
+                    question.itemKey?.startsWith("word|") == true || question.itemKey?.startsWith("grammar|") == true ||
+                        question.type == "grammar_choice" || question.type == "kanji_reading") &&
                     QuizTextGate.blockedKey(source) !in blocked
                 if (!keep) dao.updateQuizQuestionStatus(question.id, "removed")
                 keep

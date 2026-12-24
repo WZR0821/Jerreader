@@ -329,7 +329,8 @@ class LearningRecordRepository(
             if (bookId != null && !WordEncounterRules.belongs(bookId, word.sourceBookId, encounters.map { it.bookId })) return@mapNotNull null
             val state = WordReviewCodec.decode(word.reviewJson)
             val home = bookId ?: EncounterSummary.of(encounters).best?.bookId ?: word.sourceBookId
-            ReviewCandidate(word.lookupKey, ReviewItemKind.WORD, home, state.answers.size, state.dueAt,
+            ReviewCandidate(word.lookupKey, ReviewItemKind.WORD, home,
+                if (state.lastScheduledAt != null) maxOf(1, state.answers.size) else state.answers.size, state.dueAt,
                 word.createdAtEpochMillis, state.mark, state.paused)
         }
         val sentences = dao.allTranslationFavorites().filter { bookId == null || it.bookId == bookId }.map { favorite ->

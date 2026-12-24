@@ -856,7 +856,7 @@ private func checkLearningLoop() throws {
 
 private func checkQuizQuality() throws {
     struct Fixture: Decodable {
-        struct Gate: Decodable { let source, translation, language: String; let allowed: Bool }
+        struct Gate: Decodable { let source, translation, language: String; let hasFocus, allowed: Bool }
         struct Focus: Decodable { let source, part: String; let valid: Bool }
         struct Choices: Decodable { let options: [String]; let valid: Bool }
         struct Broken: Decodable { let text: String; let ids: [Int] }
@@ -865,18 +865,18 @@ private func checkQuizQuality() throws {
     }
     let url = URL(fileURLWithPath: "shared/parity/quiz_history.json")
     let history = JerreaderStrictJSON.parse(try String(contentsOf: url, encoding: .utf8))?["cases"]?.arrayValue ?? []
-    expect(history.count, 10, "old quiz coverage")
+    expect(history.count, 12, "old quiz coverage")
     for row in history {
         let payload = row["payload"] ?? .null
         expect(QuizTextGate.original(payload), row["source"]?.stringValue, "recover original")
-        expect(QuizTextGate.keepUnstarted(payload), row["keep"]?.isTrue == true, row["name"]?.stringValue ?? "")
+        expect(QuizTextGate.keepUnstarted(payload, hasFocus: row["hasFocus"]?.isTrue == true), row["keep"]?.isTrue == true, row["name"]?.stringValue ?? "")
     }
     let cases = try load("quiz_quality.json", as: Fixture.self)
     expect(QuizAuthorPrompt.system, cases.system, "quiz author prompt")
     expect(QuizAuthorPrompt.audit, cases.audit, "blind review prompt")
     expect(cases.gate.count >= 60, true, "gate coverage")
     for c in cases.gate {
-        expect(QuizTextGate.admits(c.source, c.translation, c.language), c.allowed, c.source + " / " + c.translation)
+        expect(QuizTextGate.admits(c.source, c.translation, c.language, hasFocus: c.hasFocus), c.allowed, c.source + " / " + c.translation)
     }
     for group in cases.equivalent { expect(Set(group.map(QuizTextGate.key)).count, 1, group.joined()) }
     for c in cases.focus { expect(QuizTextGate.contains(c.source, c.part), c.valid, c.part) }

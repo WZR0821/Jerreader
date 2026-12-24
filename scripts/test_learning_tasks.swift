@@ -173,6 +173,14 @@ struct LearningTasksHostTests {
     }
 
     static func author(_ root: URL) throws {
+        let solo = QuizSeed(itemKey: "word|ja|約束", kind: "word", language: "ja", fragment: "約束",
+            reading: "やくそく", meaning: "约定", sentences: [("word", "約束")])
+        expect(QuizAuthor.plan([solo], count: 1, requested: QuizTypes.cloze).isEmpty, "never blank a whole word")
+        let plannedWord = QuizAuthor.plan([solo], count: 1, requested: nil)
+        let soloValidator = AuthoredQuizValidator(rows: plannedWord, random: QuizRandom(seed: 3))
+        let wordAnswer = parse(#"{"x":[{"i":0,"t":"w","f":"約束","a":"约定","d":["法律","报酬","道歉"],"y":"双方说定的事。"}]}"#)
+        let single = items(soloValidator.validate(wordAnswer)).first.map { parse($0.payloadJson) }
+        expect(single?["sentence"] == nil && single?["prompt"]?.stringValue == "「約束」是什么意思？", "no redundant context")
         let replay = parse(try String(contentsOf: root.appendingPathComponent("shared/parity/quiz_replay.json"), encoding: .utf8))
         for example in replay["choices"]!.arrayValue! {
             let raw = example[0]!.arrayValue!.compactMap(\.stringValue)

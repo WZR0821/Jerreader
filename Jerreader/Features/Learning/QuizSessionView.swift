@@ -25,7 +25,6 @@ struct QuizSessionView: View {
     @State private var requestID = UUID()
     @State private var failure: String?
     @State private var retrySet: QuizSetRecord?
-    @State private var weakNames: [String] = []
 
     private var answering: QuizAnswering { QuizAnswering(context: modelContext) }
 
@@ -308,14 +307,6 @@ struct QuizSessionView: View {
     private func finishSet() {
         guard answering.finish(set: set), let state = try? answering.snapshot(set) else { failure = "成绩未保存，请重试。"; return }
         results = state.results
-        let wrong = results.filter { !$0.correct }.map(\.itemKey)
-        weakNames = QuizAnswerRules.weakest(wrongItemKeys: wrong, limit: 3).compactMap { key in
-            if let item = try? modelContext.fetch(FetchDescriptor<LearningItemRecord>(predicate: #Predicate { $0.itemKey == key })).first {
-                return item.canonical
-            }
-            guard let q = questions.first(where: { $0.itemKey == key }), let payload = QuizPayloadView(json: q.payloadJson) else { return nil }
-            return payload.sentence ?? payload.prompt
-        }
     }
 
     private var summary: some View {
@@ -325,20 +316,13 @@ struct QuizSessionView: View {
                 Text(results.isEmpty ? "本组已无有效题" : "答对 \(right) / \(results.count)").font(.title2.weight(.bold)).accessibilityIdentifier("quiz-score")
                 if !results.isEmpty && right == results.count {
                     Text("这组没有错题。").foregroundStyle(JerreaderTheme.secondaryText)
-                } else if !weakNames.isEmpty {
-                    Text("最薄弱的点").font(.subheadline.weight(.semibold))
-                    ForEach(weakNames, id: \.self) { Text("· \($0)") }
                 }
             }
-            if right < results.count {
-                Button("重练错的 \(results.count - right) 道") {
-                    do { retrySet = try answering.retryWrong(set) }
-                    catch { failure = "未能保存重练题组，请重试。" }
-                    if retrySet == nil && failure == nil { failure = "这组错题已不可用，请换个范围。" }
-                }
-                .buttonStyle(LearningActionStyle(kind: .filled))
-                .accessibilityIdentifier("quiz-retry")
-            }
+            QuizReviewResult(set: set, wrong: results.count - right, retry: {
+                do { retrySet = try answering.retryWrong(set) }
+                catch { failure = "未能保存重练题组，请重试。" }
+                if retrySet == nil && failure == nil { failure = "这组错题已不可用，请换个范围。" }
+            }, reader: $reader)
             HStack {
                 NavigationLink("查看答卷") { QuizAnswerSheet(set: set) }
                 NavigationLink(results.isEmpty ? "换个范围" : "再来一组") { QuizSetupView(previous: set.scopeJson) }
@@ -431,6 +415,164 @@ struct QuizAnswerSheet: View {
                 let snapshot = try QuizAnswering(context: context).snapshot(set)
                 rows = snapshot.questions.compactMap { q in byID[q.id].map { (q, $0) } }
             } catch { failure = true }
+        }
+    }
+}
+
+struct QuizReviewResult: View {
+    @Environment(\.modelContext) private var context
+    let set: QuizSetRecord
+    let wrong: Int
+    let retry: () -> Void
+    @Binding var reader: LearningReaderRequest?
+    @State private var rows: [QuizReviewCandidate] = []
+    @State private var selected = Set<UUID>()
+    @State private var added = false
+    @State private var undo: QuizReviewUndo?
+    @State private var failure: String?
+    @State private var due = 0
+    @State private var latest: BookRecord?
+    @State private var loaded = false
+
+    private var weakest: [QuizReviewCandidate] {
+        let mistakes = rows.filter { !$0.correct }
+        let keys = QuizAnswerRules.weakest(wrongItemKeys: mistakes.map(\.label), limit: 3)
+        return keys.compactMap { key in mistakes.first { $0.label == key } }
+    }
+
+    var body: some View {
+        if !rows.isEmpty {
+            LearningCard {
+                if wrong > 0 {
+                    Text("最薄弱的点").font(.headline)
+                    ForEach(weakest) { row in
+                        NavigationLink(row.label) { QuizReviewDetail(row: row) }
+                    }
+                }
+                Text("答错或用过提示").font(.headline)
+                ForEach(rows) { row in
+                    HStack {
+                        Button {
+                            if !selected.insert(row.id).inserted { selected.remove(row.id) }
+                        } label: {
+                            Image(systemName: selected.contains(row.id) ? "checkmark.square.fill" : "square")
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel((selected.contains(row.id) ? "取消选择" : "选择") + row.label)
+                        .disabled(added)
+                        NavigationLink {
+                            QuizReviewDetail(row: row)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(row.label).multilineTextAlignment(.leading)
+                                Text(row.correct ? "用过提示" : "答错了").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                    }
+                }
+                if added {
+                    HStack {
+                        Text("已加进今天的复习")
+                        if let undo {
+                            Spacer()
+                            Button("撤销") {
+                                do { try undo.undo(in: context); self.undo = nil; added = false; refresh() }
+                                catch { failure = "未能撤销，请重试。" }
+                            }
+                            .accessibilityIdentifier("quiz-review-undo")
+                        }
+                    }
+                } else {
+                    Button("把选中的 \(selected.count) 条加进今天的复习") {
+                        do {
+                            undo = try QuizAnswering(context: context).addToReview(rows.filter { selected.contains($0.id) })
+                            added = true
+                            refresh()
+                        } catch { failure = "未能保存复习，请重试。" }
+                    }
+                    .buttonStyle(LearningActionStyle(kind: .tinted)).disabled(selected.isEmpty)
+                    .accessibilityIdentifier("quiz-review-add")
+                }
+            }
+        }
+        if let failure { Text(failure).foregroundStyle(.red) }
+        VStack(alignment: .leading) {
+            let next = LearningLoop.next(wrong: wrong, due: due, book: latest != nil)
+            if !next.isEmpty { Text("接下来").font(.headline) }
+            switch next {
+            case "retry":
+                Button("重练错的 \(wrong) 道", action: retry)
+                    .buttonStyle(LearningActionStyle(kind: .filled)).accessibilityIdentifier("quiz-retry")
+            case "review":
+                NavigationLink("开始今天的复习（到期 \(due)）") { ReviewSessionView(mode: .mixed, showsIntro: false) }
+                    .buttonStyle(LearningActionStyle(kind: .filled))
+            case "read":
+                if let latest {
+                    Button("继续读《\(latest.title)》") { reader = LearningReaderRequest(bookID: latest.id) }
+                        .buttonStyle(LearningActionStyle(kind: .filled))
+                }
+            default: EmptyView()
+            }
+        }
+        .onAppear {
+            refresh()
+            guard !loaded else { return }
+            do {
+                rows = try QuizReviewCandidate.candidates(set, in: context)
+                selected = Set(rows.map(\.id))
+                loaded = true
+            } catch { failure = "未能读取答卷，请重新打开。" }
+        }
+        .task(id: undo?.start) {
+            guard undo != nil else { return }
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { undo = nil }
+        }
+    }
+
+    private func refresh() {
+        let counts = LearningStore.todayCounts(in: context)
+        due = counts.dueWords + counts.dueSentences
+        let books = (try? context.fetch(FetchDescriptor<BookRecord>())) ?? []
+        latest = books.filter { $0.lastOpenedAt != nil }.max { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) }
+    }
+}
+
+struct QuizReviewDetail: View {
+    let row: QuizReviewCandidate
+    @Environment(\.modelContext) private var context
+    @State private var reader: LearningReaderRequest?
+
+    var body: some View {
+        let page = LearningLoop.detail(row.kind)
+        if page == "word", let word = row.originalWord ?? WordLookupStore.find(key: row.language.rawValue + "|" + row.focus.lowercased(), in: context) {
+            WordRecordDetailView(record: word)
+        } else {
+            List {
+                if page != "question" {
+                    Section(row.focus) { Text(row.meaning) }
+                }
+                Section("原句") {
+                    Text(row.source)
+                    if !row.translation.isEmpty { Text(row.translation) }
+                    if let link = QuizSourceLink.request(row.question, in: context) {
+                        Button("回到原文") { reader = link }
+                    }
+                }
+                if let payload = QuizPayloadView(json: row.question.payloadJson) {
+                    Section(payload.prompt) {
+                        ForEach(Array(payload.options.enumerated()), id: \.offset) { i, option in
+                            if i == payload.answer { Label(option, systemImage: "checkmark") } else { Text(option) }
+                        }
+                        if let why = payload.explanation { Text(why) }
+                    }
+                }
+            }
+            .navigationTitle(page == "word" ? "词语详情" : page == "grammar" ? "语法详情" : "题目详情")
+            .learningReaderCover($reader)
         }
     }
 }

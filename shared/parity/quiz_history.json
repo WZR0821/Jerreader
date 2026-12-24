@@ -1,4 +1,6 @@
 {"cases":[
+ {"name":"legacy saved word","hasFocus":true,"payload":{"type":"word_meaning","sentence":"約束","options":["约定","猜测","争论","记录"],"answer":0},"keep":true,"source":"約束"},
+ {"name":"legacy saved junk","hasFocus":true,"payload":{"type":"word_meaning","sentence":"約繧縺束","options":["约定","猜测","争论","记录"],"answer":0},"keep":false,"source":"約繧縺束"},
  {"name":"cache","payload":{"type":"word_meaning","sentence":"オレも遅刻w","options":["我也迟到了呀w","我也迟到了w","他没迟到","我出发了"],"answer":0},"keep":false,"source":"オレも遅刻w"},
  {"name":"old complete","payload":{"type":"word_meaning","sentence":"明日は帰る。","options":["明天回去","后天回去","昨天回去","永不回去"],"answer":0},"keep":true,"source":"明日は帰る。"},
  {"name":"old junk","payload":{"type":"word_meaning","sentence":"書縺繧話。","options":["甲","乙","丙","丁"],"answer":2},"keep":false,"source":"書縺繧話。"},

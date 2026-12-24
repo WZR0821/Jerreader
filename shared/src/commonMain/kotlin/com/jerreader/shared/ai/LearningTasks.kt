@@ -161,7 +161,8 @@ data class QuizMaterial(
     val fragment: String,
     val reading: String? = null,
     /** What it means in [sentence]; the correct answer of a meaning question. */
-    val meaning: String = ""
+    val meaning: String = "",
+    val language: String? = null
 )
 
 /** One question ready to store: [payloadJson] is the stem, the options (shuffled) and the answer. */
@@ -255,6 +256,10 @@ class QuizValidator(private val materials: List<QuizMaterial>, private val rando
             "type" to JsonValue.Str(m.type), "prompt" to JsonValue.Str(prompt), "sentence" to JsonValue.Str(shown),
             "options" to JsonValue.Arr(options.map { JsonValue.Str(it) }), "answer" to JsonValue.Num(options.indexOf(correct).toString())
         )
+        if (m.type == QuizTypes.KANJI_READING && m.fragment == m.sentence) {
+            fields["prompt"] = JsonValue.Str("「${m.fragment}」怎么读？")
+            fields["source"] = fields.remove("sentence")!!
+        }
         blank?.let { fields["blank"] = JsonValue.Str(it) }
         m.reading?.takeIf { m.type != QuizTypes.KANJI_READING && it.isNotBlank() }?.let { fields["reading"] = JsonValue.Str(it) }
         return QuizDraft(m, JsonValue.Obj(fields).toJson(), "$prompt\u001F$shown")

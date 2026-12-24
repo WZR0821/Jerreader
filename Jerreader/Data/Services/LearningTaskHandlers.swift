@@ -500,7 +500,7 @@ enum QuizSources {
         func add(_ id: String, _ kind: String, _ language: String, _ raw: String, _ focus: String, _ translated: String,
                  _ origin: UUID?, _ at: Date, _ sentenceKey: String, reading: String? = nil, level: String? = nil) {
             let text = QuizTextGate.line(raw), fragment = QuizTextGate.line(focus), meaning = QuizTextGate.line(translated)
-            guard LearningSessionRules.admits(book, origin?.uuidString, false), QuizTextGate.admits(text, meaning, language),
+            guard LearningSessionRules.admits(book, origin?.uuidString, false), QuizTextGate.admits(text, meaning, language, hasFocus: kind != "sentence"),
                   !blocked.contains(QuizTextGate.blockedKey(text)), !fragment.isEmpty, text.contains(fragment),
                   scope.language == nil || scope.language == language else { return }
             if (scope.recent || scope.source == .recent7) && !(start...now).contains(at) { return }
@@ -536,7 +536,7 @@ enum QuizSources {
                     for source in examples[row.sentenceKey] ?? [] {
                         guard let point = grammar[source.itemKey], point.language == item.sourceLanguageRawValue,
                               !point.meaning.isEmpty else { continue }
-                        add(id, "grammar", point.language, item.sourceText, source.fragment, point.meaning,
+                        add(id, "grammar", point.language, item.sourceText, source.fragment, item.translatedText,
                             item.bookID, item.updatedAt, row.sentenceKey, level: point.level)
                         if seen[id] != nil { break }
                     }
@@ -556,7 +556,7 @@ enum QuizSources {
                 for place in locations {
                     let surface = place.surface ?? term
                     let sentence = place.sentence.flatMap { $0.contains(surface) ? $0 : nil } ?? surface
-                    add("word|" + word.lookupKey, "word", word.languageRawValue, sentence, surface, meaning,
+                    add("word|" + word.lookupKey, "word", word.languageRawValue, sentence, surface, place.translation.flatMap { LearningText.isBlank($0) ? nil : $0 } ?? meaning,
                         place.bookID, place.lastSeenAt, "encounter:" + place.id.uuidString,
                         reading: surface == (word.lemma ?? term) ? word.reading : nil, level: level)
                 }
