@@ -1,0 +1,695 @@
+import XCTest
+
+/// 3.0.0 U6, the learning and translate area (checklists L, N, Q and T). Android's twin is
+/// parity/U6LearnShotsTest.kt: the same ids, names and states.
+@MainActor
+final class U6LearnShotsUITests: U6ShotsCase {
+    private static let learning = ["--jerreader-learning-ui-open", "--jerreader-mock-learning-ai"]
+    private static let proxy = ["translation.provider": "backendProxy",
+                                "translation.backendEndpoint": "https://fixture.invalid/translate"]
+
+    // MARK: Entrances
+
+    /// The learning tab on the seed, then one of its four sections.
+    private func open(_ section: String = "今天", pins: [String: String] = [:], environment: [String: String] = [:]) {
+        launch(Self.learning, pins: pins, environment: environment)
+        wait(button("今天"), "learning tab", timeout: 30)
+        if section != "今天" { tap(button(section), section) }
+    }
+
+    /// The learning tab on an empty store with no AI set up, where 看演示 is offered. The seed is taken out of the
+    /// environment and the app started again, so that the pins stay the base's.
+    private func openEmpty() {
+        launch(Self.learning + ["--jerreader-learning-ui-empty"])
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "JERREADER_U6_SEED")
+        app.launch()
+        wait(button("今天"), "empty learning tab", timeout: 30)
+    }
+
+    // MARK: Helpers
+
+    /// The rest of a long page, one frame a screen (light only).
+    private func pages(_ id: String, _ name: String, most: Int = 4) {
+        if dark { return }
+        for page in 2...most {
+            if !scroll() { return }
+            shot(id, name, "scroll-\(page)")
+        }
+    }
+
+    private func labelled(_ part: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
+    }
+
+    private func segment(_ control: String, _ title: String) -> XCUIElement {
+        element(control).buttons[title].firstMatch
+    }
+
+    private func pause(_ seconds: TimeInterval = 0.8) { Thread.sleep(forTimeInterval: seconds) }
+
+    /// Opens a menu, takes it, closes it.
+    private func popup(_ control: XCUIElement, _ id: String, _ name: String, _ state: String) {
+        guard tap(control, "\(id) \(state)") else { return }
+        pause()
+        shot(id, name, state)
+        cancel()
+    }
+
+    // MARK: 今天 and 练习 (L)
+
+    func testTodayPage() {
+        eachAppearance {
+            open()
+            wait(element("today-start-review"), "today review card")
+            shot("L08", "today")
+            pages("L08", "today")
+            open("练习")
+            wait(element("practice-quiz"), "practice tools")
+            shot("L09", "practice")
+            pages("L09", "practice")
+        }
+    }
+
+    func testTodayDialogs() {
+        eachAppearance {
+            open(environment: ["JERREADER_U6_NO_KEY": "1"])
+            if tap(element("today-organize-button"), "AI 整理 without AI") {
+                pause()
+                shot("L04", "today-no-ai")
+            }
+            open()
+            if tap(element("today-organize-button"), "AI 整理") {
+                wait(button("确认发送"), "organize sheet")
+                shot("L05", "organize-confirm")
+            }
+        }
+    }
+
+    func testEmptyStates() {
+        eachAppearance {
+            openEmpty()
+            wait(element("today-learning-guide"), "empty today card")
+            shot("L01", "today-empty")
+            pages("L01", "today-empty")
+            tap(button("词句本"), "词句本")
+            shot("N00", "notebook", "words-empty", darkToo: true)
+            if !dark {
+                for (title, state) in [("句子与台词", "sentences-empty"), ("语法", "grammar-empty"),
+                                       ("笔记", "notes-empty")] {
+                    if tap(segment("notebook-segments", title), title) { pause(); shot("N00", "notebook", state) }
+                }
+                tap(button("练习"), "练习")
+                shot("L09", "practice", "empty")
+                if tap(element("practice-history"), "history") { pause(); shot("Q08", "quiz-history", "empty"); back() }
+                if tap(element("practice-cloze"), "cloze") { pause(); shot("L15", "sentence-practice", "empty"); back() }
+                if tap(element("practice-quiz"), "quiz setup") { pause(); shot("Q01", "quiz-setup", "empty"); back() }
+                if tap(element("practice-words"), "word review") { pause(); shot("Q10", "review-word", "empty"); back() }
+                if tap(element("practice-growth"), "growth") { pause(); shot("L16", "reading-growth", "empty") }
+            }
+        }
+    }
+
+    func testDemoSuggestions() {
+        eachAppearance {
+            openEmpty()
+            guard tap(element("today-demo"), "看演示") else { return }
+            wait(element("today-suggestions-open"), "demo suggestions")
+            shot("L08", "today", "demo", darkToo: true)
+            if !dark, reveal(button("清除演示"), "清除演示") {
+                button("清除演示").tap()
+                if wait(button("确认清除"), "clear demo alert") {
+                    shot("L02", "clear-demo-confirm")
+                    cancel()
+                }
+            }
+            openEmpty()
+            tap(element("today-demo"), "看演示")
+            guard tap(element("today-suggestions-open"), "查看") else { return }
+            wait(element("learning-suggestions"), "suggestions page")
+            shot("L06", "suggestions")
+            if !dark {
+                let row = element("suggestion-散歩")
+                if tap(row, "suggestion row") { pause(); shot("L06", "suggestions", "row-expanded"); row.tap(); pause() }
+                if reveal(row, "suggestion row") {
+                    row.swipeLeft()
+                    pause()
+                    shot("L06", "suggestions", "swipe-left")
+                    row.swipeRight()
+                    pause()
+                    row.swipeRight()
+                    pause()
+                    shot("L06", "suggestions", "swipe-right")
+                    row.swipeLeft()
+                    pause()
+                }
+            }
+            if tap(element("suggestions-accept-all"), "accept all") {
+                wait(element("suggestions-empty"), "no suggestions left")
+                if !dark { shot("L06", "suggestions", "empty") }
+            }
+            back()
+            tap(button("词句本"), "词句本")
+            if tap(segment("notebook-segments", "语法"), "语法") {
+                pause()
+                shot("N00", "notebook", "grammar-library", darkToo: true)
+                if tap(element("grammar-all-known"), "这些我都认识") {
+                    wait(button("都认识，移出语法点库"), "know all grammar")
+                    shot("L07", "grammar-all-known")
+                    cancel()
+                }
+            }
+        }
+    }
+
+    func testRecentPracticePanelAndGrowth() {
+        eachAppearance {
+            open("练习")
+            wait(element("practice-quiz"), "practice tools")
+            if !dark {
+                popup(button("按书练"), "L11", "practice-by-book", "menu")
+            }
+            if tap(button("已译句"), "已译句") {
+                wait(button("完成"), "sentence list")
+                shot("L11", "practice-by-book")
+                button("完成").tap()
+                pause()
+            }
+            if tap(element("practice-help"), "使用说明") {
+                pause()
+                shot("L10", "practice-help")
+                pages("L10", "practice-help", most: 3)
+                back()
+            }
+            if tap(element("practice-growth"), "阅读成长报告") {
+                pause()
+                shot("L16", "reading-growth")
+                pages("L16", "reading-growth")
+            }
+        }
+    }
+
+    func testPracticeSession() {
+        eachAppearance {
+            open("练习")
+            guard tap(element("practice-recent"), "练最近译句") else { return }
+            pause()
+            var seen = Set<String>()
+            var asked = false
+            for _ in 0..<6 {
+                let entry = element("practice-entry")
+                let kind = entry.exists ? "cloze" : button("撤回").exists ? "order" : "meaning"
+                if seen.insert(kind).inserted {
+                    shot("L12", "practice", seen.count == 1 ? "default" : kind, darkToo: false)
+                }
+                if !dark {
+                    if button("提示").exists && button("提示").isHittable && seen.insert("hint").inserted {
+                        button("提示").tap()
+                        pause()
+                        shot("L12", "practice", "hint")
+                    }
+                    if !asked && entry.exists && button("AI 换一道").exists {
+                        entry.tap()
+                        entry.typeText("読む")
+                        pause()
+                        shot("L12", "practice", "keyboard")
+                        if tap(button("AI 换一道"), "AI 换一道"), wait(button("确认换题"), "replace dialog") {
+                            shot("L13", "replace-question-confirm")
+                            cancel()
+                            asked = true
+                        }
+                    }
+                }
+                guard tap(element("practice-reveal"), "看答案") else { break }
+                pause()
+                if seen.insert("revealed").inserted { shot("L12", "practice", "revealed", darkToo: true) }
+                guard tap(button("认识"), "认识") else { break }
+                pause()
+                if reveal(button("下一题").exists ? button("下一题") : button("看结果"), "next or result") {
+                    if button("下一题").exists { button("下一题").tap(); pause(); continue }
+                    button("看结果").tap()
+                    wait(button("返回"), "result sheet")
+                    shot("L14", "practice-result")
+                }
+                break
+            }
+            if !dark && !asked { miss("L13", "no cloze question with AI 换一道") }
+        }
+    }
+
+    func testSentencePractice() {
+        eachAppearance {
+            open("练习")
+            guard tap(element("practice-cloze"), "原句挖空") else { return }
+            pause()
+            shot("L15", "sentence-practice")
+            if tap(labelled("开始练习"), "practice card") {
+                pause()
+                shot("L15", "sentence-practice", "test", darkToo: true)
+                if !dark {
+                    if tap(button("显示答案与译文"), "show answer") { pause(); shot("L15", "sentence-practice", "answer") }
+                    if tap(button("编辑练习卡"), "edit card") { pause(); shot("L15", "sentence-practice", "editor") }
+                }
+                back()
+            }
+            if !dark, tap(labelled("制作练习卡"), "new card") {
+                pause()
+                shot("L15", "sentence-practice", "new-card")
+            }
+        }
+    }
+
+    // MARK: 词句本 (N)
+
+    func testNotebookWords() {
+        eachAppearance {
+            open("词句本")
+            wait(element("notebook-filter-menu"), "notebook")
+            shot("N00", "notebook", "words")
+            pages("N00", "notebook", most: 2)
+            if dark {
+                if tap(element("notebook-filter-menu"), "filter menu"), tap(button("最近查过"), "最近查过") {
+                    pause()
+                    shot("N01", "notebook-filter", "filtered", darkToo: true)
+                }
+                return
+            }
+            open("词句本")
+            popup(element("notebook-filter-menu"), "N01", "notebook-filter", "default")
+            popup(button("导出生词与译文收藏"), "N03", "notebook-export", "default")
+            if tap(element("notebook-filter-menu"), "filter menu"), tap(element("notebook-know-all"), "know all") {
+                wait(button("标为已掌握"), "know all dialog")
+                shot("N04", "notebook-know-all")
+                cancel()
+            }
+            if tap(element("status-known"), "已掌握 drawer") {
+                pause()
+                shot("N00", "notebook", "status-filtered")
+                element("status-known").tap()
+                pause()
+            }
+            if reveal(text("食べる"), "食べる") {
+                text("食べる").swipeLeft()
+                pause()
+                shot("N02", "word-row-actions", "swipe-left")
+                cancel()
+                text("食べる").press(forDuration: 1.2)
+                pause()
+                shot("N02", "word-row-actions", "long-press")
+                cancel()
+            }
+            if tap(element("notebook-filter-menu"), "filter menu"), tap(button("最近查过"), "最近查过") {
+                pause()
+                shot("N01", "notebook-filter", "filtered", darkToo: true)
+                if reveal(text("食べる"), "食べる in history") {
+                    text("食べる").swipeRight()
+                    pause()
+                    shot("N02", "word-row-actions", "swipe-right")
+                    cancel()
+                }
+                if tap(element("notebook-filter-menu"), "filter menu"), tap(button("清空历史"), "清空历史") {
+                    pause()
+                    shot("N05", "notebook-clear-history")
+                    cancel()
+                }
+            }
+            open("词句本")
+            if tap(element("notebook-filter-menu"), "filter menu"), tap(button("已忽略"), "已忽略") {
+                pause()
+                shot("N01", "notebook-filter", "ignored")
+            }
+        }
+    }
+
+    func testWordDetailAndNotes() {
+        eachAppearance {
+            open("词句本")
+            guard tap(text("食べる"), "食べる") else { return }
+            wait(element("word-status-menu"), "word detail")
+            shot("N06", "word-detail")
+            pages("N06", "word-detail")
+            if !dark {
+                open("词句本")
+                tap(text("食べる"), "食べる")
+                popup(element("word-status-menu"), "N07", "word-status", "default")
+            }
+            guard tap(button("个人笔记与标签"), "个人笔记与标签") else { return }
+            wait(button("保存修改"), "note editor")
+            shot("N10", "personal-note")
+            let editor = app.textViews.firstMatch
+            if tap(editor, "note text") {
+                editor.typeText("早饭时想起来的词。#动词")
+                pause()
+                if !dark { shot("N10", "personal-note", "keyboard") }
+                tap(button("保存修改"), "保存修改")
+                pause(1.5)
+            }
+            if !button("保存修改").exists { tap(button("个人笔记与标签"), "note again") }
+            if !dark, tap(button("删除笔记"), "删除笔记") {
+                pause()
+                shot("N10", "personal-note", "delete-confirm")
+                cancel()
+            }
+            back()
+            back()
+            if tap(segment("notebook-segments", "笔记"), "笔记") {
+                pause()
+                shot("N11", "notes")
+            }
+        }
+    }
+
+    func testNotebookSentencesAndGrammar() {
+        eachAppearance {
+            open("词句本")
+            if tap(segment("notebook-segments", "句子与台词"), "句子与台词") {
+                pause()
+                shot("N00", "notebook", "sentences")
+                pages("N00", "notebook", most: 2)
+                if !dark {
+                    open("词句本")
+                    tap(segment("notebook-segments", "句子与台词"), "句子与台词")
+                    popup(element("notebook-source-menu"), "N01", "notebook-filter", "source-menu")
+                    let line = text("町には昔の面影が残っている。")
+                    if reveal(line, "sentence row") {
+                        line.swipeLeft()
+                        pause()
+                        shot("N02", "sentence-row-actions", "swipe-left")
+                        cancel()
+                        line.press(forDuration: 1.2)
+                        pause()
+                        shot("N02", "sentence-row-actions", "long-press")
+                        cancel()
+                    }
+                }
+            }
+            open("词句本")
+            if tap(segment("notebook-segments", "语法"), "语法") {
+                pause()
+                shot("N00", "notebook", "grammar")
+                pages("N00", "notebook", most: 2)
+                if !dark {
+                    if tap(button("删除"), "delete grammar"), wait(button("取消"), "delete alert") {
+                        shot("N09", "delete-grammar-confirm")
+                        cancel()
+                    }
+                    if tap(button("编辑"), "edit grammar") {
+                        wait(button("保存"), "grammar editor")
+                        shot("N08", "save-grammar", "edit")
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: 出题与答题 (Q)
+
+    func testQuizSetupHistoryAndAnswerSheet() {
+        eachAppearance {
+            open("练习")
+            if tap(element("practice-quiz"), "AI 出题") {
+                wait(element("quiz-source"), "quiz setup")
+                shot("Q01", "quiz-setup")
+                pages("Q01", "quiz-setup", most: 3)
+                if !dark {
+                    open("练习")
+                    tap(element("practice-quiz"), "AI 出题")
+                    popup(element("quiz-source"), "Q01", "quiz-setup", "source-menu")
+                    if tap(labelled("查看将发送的材料"), "material preview") {
+                        pause()
+                        shot("Q01", "quiz-setup", "preview")
+                    }
+                    open("练习", environment: ["JERREADER_U6_NO_KEY": "1"])
+                    if tap(element("practice-quiz"), "AI 出题 without AI") {
+                        pause()
+                        shot("Q01", "quiz-setup", "no-ai")
+                    }
+                }
+            }
+            open("练习")
+            guard tap(element("practice-history"), "练习记录") else { return }
+            pause()
+            shot("Q08", "quiz-history")
+            if tap(labelled("查看答卷"), "answer sheet row") {
+                pause()
+                shot("Q09", "answer-sheet")
+                pages("Q09", "answer-sheet")
+            }
+        }
+    }
+
+    /// The demo's three ready questions, from 开始已备题 to the result.
+    func testQuizWalk() {
+        eachAppearance {
+            openEmpty()
+            tap(element("today-demo"), "看演示")
+            guard tap(element("today-quiz-start"), "开始已备题") else { return }
+            wait(element("quiz-option-1"), "first question")
+            shot("Q02", "quiz")
+            // 1: a wrong choice, 讲一下, 存成笔记, 查看笔记.
+            tap(element("quiz-option-1"), "wrong option")
+            wait(element("quiz-explain"), "feedback")
+            if !dark { shot("Q02", "quiz", "wrong") }
+            if tap(element("quiz-explain"), "讲一下"), wait(element("quiz-explanation"), "explanation") {
+                reveal(element("quiz-save-note"), "存成笔记")
+                shot("Q05", "quiz-explain")
+                if tap(element("quiz-save-note"), "存成笔记") {
+                    pause()
+                    if !dark { shot("Q05", "quiz-explain", "saved") }
+                    if tap(button("查看笔记"), "查看笔记") {
+                        pause()
+                        shot("N12", "answer-note")
+                        pages("N12", "answer-note", most: 3)
+                        if !dark, tap(button("删除笔记"), "删除笔记") {
+                            pause()
+                            shot("N12", "answer-note", "delete-confirm")
+                            cancel()
+                        }
+                        back()
+                    }
+                }
+            }
+            tap(element("quiz-next"), "next")
+            // 2: the hint, then the right word.
+            wait(element("quiz-hint"), "second question")
+            if tap(element("quiz-hint"), "看提示") {
+                pause()
+                if !dark { shot("Q02", "quiz", "hint") }
+            }
+            let right = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'quiz-option-' AND label CONTAINS %@", "約束")).firstMatch
+            tap(right, "約束")
+            pause()
+            if !dark { shot("Q02", "quiz", "correct") }
+            tap(element("quiz-next"), "next")
+            // 3: the order question.
+            if wait(element("quiz-part-1"), "order question") {
+                shot("Q03", "quiz-order")
+                tap(element("quiz-part-1"), "part 1")
+                if !dark { shot("Q03", "quiz-order", "partial") }
+                tap(element("quiz-part-2"), "part 2")
+                tap(element("quiz-part-0"), "part 0")
+                if !dark { shot("Q03", "quiz-order", "filled") }
+                tap(element("quiz-order-confirm"), "确定")
+                wait(element("quiz-result"), "order result")
+                if !dark { shot("Q03", "quiz-order", "answered") }
+            }
+            if tap(element("quiz-report"), "题有问题"), wait(button("确认移除"), "remove alert") {
+                shot("Q04", "remove-question-confirm")
+                cancel()
+            }
+            tap(element("quiz-next"), "next")
+            guard wait(element("quiz-score"), "quiz result") else { return }
+            shot("Q06", "quiz-result")
+            pages("Q06", "quiz-result", most: 3)
+            if tap(element("quiz-review-add"), "add to review") {
+                pause(0.3)
+                if !dark { shot("Q06", "quiz-result", "added") }
+            }
+            if tap(labelled("答错了"), "weak point") {
+                pause()
+                shot("Q07", "weak-point-detail")
+            }
+        }
+    }
+
+    // MARK: 复习卡
+
+    /// Grades 认识 until the group is done, taking the first front and back of each card kind.
+    private func reviewGroup(_ kind: (() -> (String, String))) {
+        if element("review-begin").waitForExistence(timeout: 5) {
+            shot("Q10", "review-" + kind().1, "intro", darkToo: false)
+            tap(element("review-begin"), "开始复习")
+        }
+        var seen = Set<String>()
+        for _ in 0..<12 {
+            pause()
+            if element("review-result").exists { break }
+            guard element("review-reveal").waitForExistence(timeout: 5) else { break }
+            let (suffix, name) = kind()
+            let first = seen.insert(suffix).inserted
+            if first { shot("Q10", "review-" + name) }
+            element("review-reveal").tap()
+            pause()
+            if first { shot("Q10", "review-" + name, "revealed", darkToo: true) }
+            guard tap(button("认识"), "认识") else { break }
+        }
+        if wait(element("review-result"), "review finished") { shot("Q10", "review-finished", "default", darkToo: false) }
+    }
+
+    func testReviewWords() {
+        eachAppearance {
+            open("练习")
+            guard tap(element("practice-words"), "词语复习") else { return }
+            wait(element("review-begin"), "word review")
+            if !dark, tap(element("review-scope"), "范围") {
+                pause()
+                shot("Q10", "review-word", "scope-menu")
+                cancel()
+            }
+            reviewGroup { ("word", "word") }
+            open("练习")
+            tap(element("practice-words"), "词语复习")
+            if !dark, reveal(button("重置进度"), "重置进度") {
+                shot("Q11", "review-manage")
+                button("重置进度").tap()
+                if wait(button("确认重置"), "reset alert") {
+                    shot("Q11", "review-reset-confirm")
+                    cancel()
+                }
+            }
+        }
+    }
+
+    func testReviewSentencesAndComic() {
+        eachAppearance {
+            open("练习")
+            guard tap(element("practice-sentences"), "句子与台词复习") else { return }
+            wait(element("review-begin"), "sentence review")
+            reviewGroup {
+                self.element("review-crop").exists ? ("comic", "comic") : ("sentence", "sentence")
+            }
+        }
+    }
+
+    func testReviewPicker() {
+        eachAppearance {
+            open()
+            guard tap(element("today-manual-review"), "自己选") else { return }
+            wait(element("review-manual-start"), "picker")
+            shot("Q12", "review-picker")
+            if !dark {
+                if tap(labelled("食べる"), "pick a card") { pause(); shot("Q12", "review-picker", "checked") }
+                if tap(button("语法"), "语法 filter") { pause(); shot("Q12", "review-picker", "grammar") }
+            }
+        }
+    }
+
+    // MARK: 翻译 (T)
+
+    private func enter(_ words: String) {
+        let input = element("standalone-translation-input")
+        if tap(input, "translation input") { input.typeText(words) }
+        pause()
+    }
+
+    private func mode(_ title: String) {
+        tap(segment("standalone-translation-mode", title), title)
+        pause()
+    }
+
+    func testTranslateSentence() {
+        eachAppearance {
+            open("翻译", pins: Self.proxy, environment: ["JERREADER_U6_PROXY": "1"])
+            mode("句子")
+            shot("T02", "translate")
+            if !dark {
+                popup(element("standalone-translation-provider"), "T02", "translate", "service-menu")
+                popup(button(beginning: "原文语言"), "T02", "translate", "source-menu")
+                popup(button(beginning: "译文语言"), "T02", "translate", "target-menu")
+            }
+            enter("雨がやんだら、散歩に行こう。")
+            if !dark { shot("T02", "translate", "keyboard") }
+            tap(element("standalone-translate-button"), "翻译")
+            guard wait(element("standalone-translation-result"), "translation") else { return }
+            wait(element("standalone-translation-analyse"), "AI 结构分析")
+            shot("T02", "translate", "result", darkToo: true)
+            if tap(element("standalone-translation-analyse"), "AI 结构分析"),
+               wait(element("standalone-translation-analysis"), "analysis") {
+                reveal(element("standalone-translation-save-grammar"), "save grammar")
+                shot("T02", "translate", "analysis", darkToo: true)
+                if tap(element("standalone-translation-save-grammar"), "保存到语法知识库") {
+                    wait(button("保存"), "grammar editor")
+                    shot("N08", "save-grammar")
+                }
+            }
+        }
+    }
+
+    func testTranslateWordAndNoAI() {
+        eachAppearance {
+            open("翻译")
+            mode("词语")
+            shot("T02", "translate", "word", darkToo: true)
+            enter("serendipity")
+            tap(element("standalone-translate-button"), "翻译")
+            if wait(element("standalone-translation-result"), "word result") {
+                reveal(element("standalone-translation-add"), "加入生词本")
+                shot("T02", "translate", "word-result", darkToo: true)
+                pages("T02", "translate", most: 3)
+                if tap(element("standalone-translation-add"), "加入生词本") {
+                    pause()
+                    shot("T02", "translate", "word-added", darkToo: true)
+                }
+            }
+            open("翻译", pins: ["translation.provider": "directAPI"], environment: ["JERREADER_U6_NO_KEY": "1"])
+            mode("句子")
+            enter("雨がやんだら、散歩に行こう。")
+            tap(element("standalone-translate-button"), "翻译")
+            pause(2)
+            shot("T02", "translate", "no-ai", darkToo: true)
+        }
+    }
+
+    func testOfflineResources() {
+        eachAppearance {
+            launch(["--jerreader-store-settings"])
+            wait(element("themeSettingsLink"), "settings home", timeout: 30)
+            tap(element("translationSettingsLink"), "翻译与 AI")
+            guard tap(button("离线资源"), "离线资源") else { return }
+            pause(1.5)
+            shot("T05", "offline-resources")
+            pages("T05", "offline-resources")
+        }
+    }
+
+    /// 语境查词 is reached from the reader: the sample book, a tapped word, 详细.
+    func testContextualLookup() {
+        eachAppearance {
+            app?.terminate()
+            app = XCUIApplication()
+            app.launchArguments = [
+                "--jerreader-sample-book-ui-test", "--jerreader-sample-text-ui-test",
+                "--jerreader-mock-translation-ui-test",
+                "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
+                "-appearance.theme-color", "ocean", "-appearance.mode", dark ? "dark" : "light",
+                "-translation.quickSentenceEnabled", "NO", "-reader.layoutMode", "standard",
+                "-reader.window.outsideTap", "closeOnly",
+            ]
+            app.launch()
+            guard wait(app.webViews.firstMatch, "sample book", timeout: 60) else { return }
+            pause(3)
+            let window = element("word-window")
+            for (x, y) in [(0.50, 0.30), (0.46, 0.36), (0.54, 0.24), (0.42, 0.42), (0.58, 0.33), (0.38, 0.27)] {
+                app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+                if window.waitForExistence(timeout: 6) { break }
+            }
+            let detail = element("word-window-detail")
+            guard wait(detail, "word window", timeout: 10) else { return }
+            detail.tap()
+            guard wait(app.navigationBars["语境查词"], "lookup panel") else { return }
+            pause(1.5)
+            shot("T01", "contextual-lookup")
+            pages("T01", "contextual-lookup", most: 3)
+        }
+    }
+}
