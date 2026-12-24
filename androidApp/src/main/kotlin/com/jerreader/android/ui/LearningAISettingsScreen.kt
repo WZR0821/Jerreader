@@ -7,6 +7,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,13 +30,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.jerreader.android.AppGraph
+import com.jerreader.android.translation.AIProviderEntry
 import com.jerreader.shared.ai.LearningAISettings
 import com.jerreader.shared.ai.LearningProactivity
 import com.jerreader.shared.ui.FormRowMinHeight
+import com.jerreader.shared.ui.JerreaderGlyph
+import com.jerreader.shared.ui.JerreaderIcon
+import com.jerreader.shared.ui.JerreaderRowSeparator
 import com.jerreader.shared.ui.SettingsActionRow
 import com.jerreader.shared.ui.SettingsGroup
 import com.jerreader.shared.ui.SettingsMenuRow
@@ -49,9 +71,6 @@ internal fun learningProactivityDescription(value: LearningProactivity): String 
     LearningProactivity.Normal -> "适中：每天第一次打开学习页，整理今天之前读过的句子。自动出题需另行开启。结果等你确认后才进词句本。点词后会补一行本句里的意思。"
     LearningProactivity.Active -> "积极：同适中，整理出的词和语法点直接加入词句本，你可以随时划掉。"
 }
-
-/** The 学习用的模型 menu's value for one provider and model, as iOS joins them. */
-private const val MODEL_KEY_SEPARATOR = "\u0000"
 
 /**
  * 学习与 AI, in the groups of iOS `LearningAISettingsView`: 主动度, 每日用量, 学习用的模型, 后台任务
@@ -168,28 +187,15 @@ internal fun LearningAISettingsPage(
             footer = if (configured) "整理、出题、讲题和分级用这个模型；不选就用翻译所用的。"
             else "还没有可用的 AI。配置后才能整理、出题和讲题；词表分级、原句挖空和翻面自评照常可用。"
         ) {
-            val followKey = ""
-            fun keyOf(providerId: String, model: String) = providerId + MODEL_KEY_SEPARATOR + model
             val ownEntry = providers.entry(settings.modelProviderId)
             val chosenModel = settings.model.ifBlank { ownEntry?.model.orEmpty() }
-            val selectedKey = if (ownEntry == null) followKey else keyOf(ownEntry.id, chosenModel)
-            val modelOptions = buildList {
-                add(followKey to "跟随翻译")
-                keyedEntries.forEach { entry ->
-                    entry.models.forEach { model -> add(keyOf(entry.id, model.id) to "${entry.displayName} · ${model.id}") }
-                }
-                if (ownEntry != null && none { it.first == selectedKey }) add(selectedKey to "${ownEntry.displayName} · $chosenModel")
-            }
-            SettingsMenuRow(
-                title = "学习用的模型",
-                options = modelOptions,
-                selected = selectedKey,
-                onSelect = { key ->
-                    val parts = key.split(MODEL_KEY_SEPARATOR, limit = 2)
-                    setSettings { it.copy(modelProviderId = parts[0], model = parts.getOrElse(1) { "" }) }
-                },
-                modifier = Modifier.testTag("learningAI-model"),
-                menuLabel = true
+            LearningModelRow(
+                value = if (ownEntry == null) "跟随翻译" else "${ownEntry.displayName} · $chosenModel",
+                entries = keyedEntries,
+                providerId = ownEntry?.id.orEmpty(),
+                model = if (ownEntry == null) "" else chosenModel,
+                onSelect = { providerId, model -> setSettings { it.copy(modelProviderId = providerId, model = model) } },
+                modifier = Modifier.testTag("learningAI-model")
             )
             SettingsLinkRow("AI 大模型", "", { showModels = true }, showDivider = false, minHeight = FormRowMinHeight)
         }
@@ -440,5 +446,68 @@ internal fun TranslationCacheStorageGroup(graph: AppGraph) {
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } }
         )
+    }
+}
+
+/**
+ * 学习用的模型 as iOS's `Menu`: 跟随翻译所用的, then one section per provider with its models. The row reads like
+ * [SettingsMenuRow] with `menuLabel`: the title in the accent colour, the choice grey.
+ */
+@Composable
+private fun LearningModelRow(
+    value: String,
+    entries: List<AIProviderEntry>,
+    providerId: String,
+    model: String,
+    onSelect: (providerId: String, model: String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    @Composable
+    fun choice(label: String, checked: Boolean, pick: () -> Unit) {
+        DropdownMenuItem(
+            text = { Text(label, style = MaterialTheme.typography.bodyLarge) },
+            onClick = { expanded = false; pick() },
+            leadingIcon = {
+                Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                    if (checked) JerreaderGlyph(JerreaderIcon.CHECK, MaterialTheme.colorScheme.onSurface, Modifier.size(14.dp))
+                }
+            },
+            modifier = Modifier.semantics { selected = checked }
+        )
+    }
+    Column(modifier.fillMaxWidth()) {
+        Box {
+            Row(
+                Modifier.fillMaxWidth().clickable { expanded = true }.heightIn(min = FormRowMinHeight)
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "学习用的模型", Modifier.padding(end = 12.dp),
+                    style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    value, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                choice("跟随翻译所用的", providerId.isEmpty()) { onSelect("", "") }
+                entries.forEach { entry ->
+                    HorizontalDivider()
+                    Text(
+                        entry.displayName,
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp).semantics { heading() },
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    entry.models.forEach { option ->
+                        choice(option.id, providerId == entry.id && model == option.id) { onSelect(entry.id, option.id) }
+                    }
+                }
+            }
+        }
+        JerreaderRowSeparator(start = 20.dp)
     }
 }
