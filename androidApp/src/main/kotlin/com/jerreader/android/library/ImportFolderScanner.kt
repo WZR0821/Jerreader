@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.jerreader.shared.domain.BookFormat
+import com.jerreader.shared.library.LibraryNaturalOrder
 import com.jerreader.shared.library.LibraryImportRequest
 import com.jerreader.shared.library.LibraryShelfPolicy
 
@@ -15,7 +16,8 @@ data class FolderEntry(
     /** Bytes, or -1 when the provider does not say. */
     val size: Long,
     /** Epoch milliseconds, or 0 when the provider does not say. */
-    val modified: Long
+    val modified: Long,
+    val mimeType: String = ""
 )
 
 /** A file 从文件夹里找 offers: [documentId] is the provider's own id inside the chosen tree. */
@@ -134,6 +136,13 @@ object ImportFolderScanner {
         checkCancelled = checkCancelled
     )
 
+    /** 选择整个文件夹 (截图成册): the pictures directly in [treeUri], by name; hidden files and subfolders are left alone. */
+    fun pictures(resolver: ContentResolver, treeUri: Uri): List<Uri> =
+        listChildren(resolver, treeUri, DocumentsContract.getTreeDocumentId(treeUri))
+            .filter { !it.isDirectory && !it.name.startsWith(".") && it.mimeType.startsWith("image/") }
+            .sortedWith(compareBy(LibraryNaturalOrder) { it.name })
+            .map { DocumentsContract.buildDocumentUriUsingTree(treeUri, it.documentId) }
+
     /** The URI the importer reads [file] from. */
     fun fileUri(treeUri: Uri, file: FolderFile): Uri =
         DocumentsContract.buildDocumentUriUsingTree(treeUri, file.documentId)
@@ -158,7 +167,8 @@ object ImportFolderScanner {
                         name = name,
                         isDirectory = cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR,
                         size = if (cursor.isNull(4)) -1L else cursor.getLong(4),
-                        modified = if (cursor.isNull(3)) 0L else cursor.getLong(3)
+                        modified = if (cursor.isNull(3)) 0L else cursor.getLong(3),
+                        mimeType = cursor.getString(2).orEmpty()
                     )
                 }
             } ?: throw SecurityException("无法读取此目录")

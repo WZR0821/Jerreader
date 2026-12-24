@@ -229,6 +229,8 @@ fun JerreaderLibraryApp(
     onImportPhotos: ((LibraryImportRequest) -> Unit)? = null,
     /** 从文件夹里找 (2.10.0 §2.5); null hides the card. */
     onImportFromFolder: ((LibraryImportRequest) -> Unit)? = null,
+    /** 截图／图片: the system folder picker, every picture of one folder. Null hides the card. */
+    onImportScreenshotFolder: (() -> Unit)? = null,
     /** 拍照扫描 (2.10.0 R5): the button beside 截图／图片 on 漫画, with the camera and the album; null hides it. */
     photoScan: PhotoScanImportActions? = null,
     /** The format on the import page was changed: the reason for the last pick no longer applies. */
@@ -885,6 +887,12 @@ fun JerreaderLibraryApp(
                 { request: LibraryImportRequest ->
                     isShowingImportOptions = false
                     choose(request)
+                }
+            },
+            onChooseScreenshotFolder = onImportScreenshotFolder?.let { choose ->
+                {
+                    isShowingImportOptions = false
+                    choose()
                 }
             },
             photoScan = photoScan?.let { actions ->

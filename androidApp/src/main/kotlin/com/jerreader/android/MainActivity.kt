@@ -167,6 +167,12 @@ class MainActivity : ComponentActivity() {
             screenshotImport.begin(uris)
         }
 
+    /** 选择整个文件夹: read once, the permission is not kept. */
+    private val chooseScreenshotFolder =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) screenshotImport.beginFolder(uri)
+        }
+
     /**
      * 拍照扫描 (2.10.0 R5): the photos, 校对照片 and 调整边框, from the camera or the album to the hand-over to
      * 截图成册 (above) that writes the comic. The session lives in this view model and only until the batch is
@@ -517,6 +523,7 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onImportFromFolder = { request -> beginImportFromFolder(request) },
+                        onImportScreenshotFolder = { runCatching { chooseScreenshotFolder.launch(null) } },
                         photoScan = PhotoScanImportActions(
                             canTakePhoto = PhotoScanCapture.hasCamera(this@MainActivity),
                             onTakePhoto = ::startPhotoScanCapture,

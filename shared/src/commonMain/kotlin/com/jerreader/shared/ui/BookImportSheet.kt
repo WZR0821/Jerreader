@@ -182,6 +182,8 @@ fun BookImportOptionsSheet(
      * the chosen format, so only those can be picked. Null hides the card.
      */
     onChooseFolder: ((LibraryImportRequest) -> Unit)? = null,
+    /** 截图／图片: every picture of one folder. Null hides the card. */
+    onChooseScreenshotFolder: (() -> Unit)? = null,
     /** 拍照扫描 (2.10.0 R5), on 漫画 only; null hides the button. */
     photoScan: PhotoScanImportActions? = null,
     /**
@@ -348,6 +350,16 @@ fun BookImportOptionsSheet(
                         enabled = !isImporting,
                         onClick = { onChooseFile(selected.mimeTypes(shelf), LibraryImportRequest(shelf, selected)) }
                     )
+                    if (onChooseScreenshotFolder != null) {
+                        TransferMethodCard(
+                            title = "选择整个文件夹",
+                            description = "收下文件夹里的全部图片，按文件名排好。只读取，不会改动文件夹里的文件。",
+                            icon = JerreaderIcon.FOLDER,
+                            showsDisclosure = true,
+                            enabled = !isImporting,
+                            onClick = onChooseScreenshotFolder
+                        )
+                    }
                 } else {
                     TransferMethodCard(
                         title = "选择${selected.filePickerTitle(shelf)}",

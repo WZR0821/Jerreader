@@ -37,9 +37,9 @@ import kotlinx.coroutines.withContext
 /** Why pictures could not become a screenshot comic (2.6.0). */
 sealed class ScreenshotComicException(message: String) : Exception(message) {
     class Unreadable(val name: String) : ScreenshotComicException("“$name”无法读取，可能不是图片，或已被移走。")
-    data object TooMany : ScreenshotComicException(
-        "一次最多选 ${ScreenshotComicPlanning.MAX_PICTURES} 张。可以分几次添加，之后用“加到已有的截图漫画”接上。"
-    )
+    data object TooMany : ScreenshotComicException(ScreenshotComicPlanning.TOO_MANY_NOTICE)
+    data object FolderUnreadable : ScreenshotComicException("无法读取这个文件夹。请确认它还在，再重新选择。")
+    data object NoPictures : ScreenshotComicException("这里没有图片。")
     data object NothingIncluded : ScreenshotComicException("没有要收入的图片。")
     data object BookMissing : ScreenshotComicException("书架中找不到这本截图漫画。")
     /** The comic's copy is not the one the pictures were compared with. */
@@ -172,6 +172,15 @@ class ScreenshotComicService(
                 rotation = rotation
             )
         }
+    }
+
+    /** 选择整个文件夹: every picture in the folder, by name. The folder is only read. */
+    suspend fun folderPictures(tree: Uri): List<Uri> = withContext(Dispatchers.IO) {
+        val found = runCatching { ImportFolderScanner.pictures(context.contentResolver, tree) }
+            .getOrElse { throw ScreenshotComicException.FolderUnreadable }
+        currentCoroutineContext().ensureActive()
+        if (found.isEmpty()) throw ScreenshotComicException.NoPictures
+        found
     }
 
     /**

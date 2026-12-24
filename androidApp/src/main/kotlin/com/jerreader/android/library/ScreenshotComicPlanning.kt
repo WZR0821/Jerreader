@@ -33,6 +33,8 @@ data class ScreenshotComicLanguage(val code: String, val title: String)
 object ScreenshotComicPlanning {
     /** Most pictures one batch takes: each keeps about 1 MB of summary until the comic is written. */
     const val MAX_PICTURES = 100
+    /** Said when more were picked; iOS `tooManyNotice`. */
+    const val TOO_MANY_NOTICE = "一次最多选 $MAX_PICTURES 张。可以分几次添加，之后用“加到已有的截图漫画”接上。"
 
     /** The ComicInfo.xml `<Notes>` of a screenshot comic, before an ID of its own. */
     const val NOTES_PREFIX = "Jerreader 截图漫画 "

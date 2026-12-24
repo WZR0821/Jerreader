@@ -149,6 +149,10 @@ class ScreenshotComicImportViewModel(
     // 加到已有的截图漫画
     var position by mutableStateOf(ScreenshotAppendPosition.END)
 
+    /** Pictures past [ScreenshotComicPlanning.MAX_PICTURES], left out of this batch. */
+    var leftOut by mutableStateOf(0)
+        private set
+
     private var picks: List<ScreenshotPick> = emptyList()
     /** 拍照导入: what the review page wants done when the flow is left before anything is written. */
     private var onPhotoCancelled: (() -> Unit)? = null
@@ -165,7 +169,22 @@ class ScreenshotComicImportViewModel(
     /** Pictures came back from the photo picker or Files. */
     fun begin(uris: List<Uri>) {
         if (uris.isEmpty() || stage != Stage.Idle) return
-        start(ScreenshotComicSource.SCREENSHOT, uris.size, null) { service.readPicks(uris) }
+        val kept = uris.take(ScreenshotComicPlanning.MAX_PICTURES)
+        start(ScreenshotComicSource.SCREENSHOT, kept.size, null) {
+            leftOut = uris.size - kept.size
+            service.readPicks(kept)
+        }
+    }
+
+    /** 选择整个文件夹: the folder's pictures, by name, the first hundred. */
+    fun beginFolder(tree: Uri) {
+        if (stage != Stage.Idle) return
+        start(ScreenshotComicSource.SCREENSHOT, 0, null) {
+            val found = service.folderPictures(tree)
+            val kept = found.take(ScreenshotComicPlanning.MAX_PICTURES)
+            leftOut = found.size - kept.size
+            service.readPicks(kept)
+        }
     }
 
     /**
@@ -189,6 +208,7 @@ class ScreenshotComicImportViewModel(
     ) {
         source = kind
         onPhotoCancelled = onCancelled
+        leftOut = 0
         val current = ++run
         stage = Stage.Reading(0, total)
         job = viewModelScope.launch {
@@ -740,6 +760,16 @@ private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel) {
                             color = if (index == 0) MaterialTheme.colorScheme.onSurface else colors.secondaryText
                         )
                     }
+                }
+            }
+            if (model.leftOut > 0) item(key = "too-many", span = { GridItemSpan(maxLineSpan) }) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.paper)
+                        .border(0.75.dp, colors.line, RoundedCornerShape(16.dp)).padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    JerreaderGlyph(JerreaderIcon.INFO, colors.secondaryText, Modifier.padding(top = 1.dp).size(14.dp))
+                    Text(ScreenshotComicPlanning.TOO_MANY_NOTICE, style = MaterialTheme.typography.bodySmall, color = colors.secondaryText)
                 }
             }
             items(model.items, key = { it.picture }) { item ->
