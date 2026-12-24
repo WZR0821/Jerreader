@@ -223,7 +223,7 @@ fun SettingsGroup(
             Text(title, style = settingsHeaderStyle, color = MaterialTheme.colorScheme.onSurface)
             if (headerDetail != null) {
                 Spacer(Modifier.weight(1f))
-                Text(headerDetail, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text(headerDetail, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else if (title.isNotEmpty()) Row(
             // iOS sets an accented title 8 points above its card, a plain one 9.

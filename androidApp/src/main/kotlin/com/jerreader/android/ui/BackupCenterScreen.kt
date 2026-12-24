@@ -345,7 +345,7 @@ fun BackupCenterScreen(
                 policy.retentionDays, { days -> graph.backupPolicy.update { it.copy(retentionDays = days) } }, enabled = policy.automaticEnabled)
             SettingsMenuRow("最多保留", LibraryBackupPolicy.COUNT_CHOICES.map { it to "$it 份" },
                 policy.maximumBackupCount, { count -> graph.backupPolicy.update { it.copy(maximumBackupCount = count) } }, enabled = policy.automaticEnabled)
-            SettingsMenuRow("总容量上限", LibraryBackupPolicy.SIZE_CHOICES.map { it to if (it == 0L) "不限容量" else formatBytes(it) },
+            SettingsMenuRow("总容量上限", LibraryBackupPolicy.SIZE_CHOICES.map { it to if (it == 0L) "不限容量" else capacityTitle(it) },
                 policy.maximumTotalBytes, { bytes -> graph.backupPolicy.update { it.copy(maximumTotalBytes = bytes) } },
                 enabled = policy.automaticEnabled, showDivider = false)
         }
@@ -562,6 +562,12 @@ private suspend fun restoreArchive(
     onBusy(false)
 }
 
+/** iOS `capacityTitle`: the choices are multiples of 1024 and read as whole numbers. */
+private fun capacityTitle(bytes: Long): String {
+    val megabytes = bytes / 1_048_576
+    return if (megabytes < 1_024) "$megabytes MB" else "${megabytes / 1_024} GB"
+}
+
 /** iOS `ByteCountFormatter` `.file`: units of 1000, whole KB, MB to one place, GB to two, no trailing zeros. */
 private fun formatBytes(bytes: Long): String {
     val value = bytes.coerceAtLeast(0L)
@@ -684,7 +690,7 @@ private fun BackupArchiveRow(
                 if (info.scopes.isNotEmpty()) Text(
                     info.scopes.sortedBy { it.name }.joinToString("、") { it.title },
                     style = MaterialTheme.typography.labelSmall,
-                    color = aiTertiary(),
+                    color = secondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
