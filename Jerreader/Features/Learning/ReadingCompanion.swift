@@ -109,7 +109,7 @@ struct ReadingConfusionMap: Equatable, Sendable {
     var items: [ReadingConfusionItem]
     var topKind: ReadingConfusionKind?
     var summary: String
-
+}
 
 /// Maps only friction the reader actually met. A word looked up outside a
 /// book (in the lookup tool) is not a reading difficulty.
