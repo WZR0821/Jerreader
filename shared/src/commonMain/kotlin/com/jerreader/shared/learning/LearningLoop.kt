@@ -7,6 +7,7 @@ object LearningLoop {
     const val LOCAL = "本机练习，不花钱"
     const val AI = "AI 出题，会用你的密钥"
 
+    fun showWeakest(distinctMistakes: Int) = distinctMistakes >= 4
     fun batchSize(count: Int) = minOf(count, 50)
 
     fun horizontal(x: Float, y: Float) = kotlin.math.abs(x) > 12 && kotlin.math.abs(x) >= kotlin.math.abs(y) * 1.5f

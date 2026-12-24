@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct AppGuideView: View {
+    @Environment(\.phoneDockInset) private var dockInset
     var learning = false
 
     var body: some View {
@@ -17,6 +18,7 @@ struct AppGuideView: View {
                 backupSection
                 formatLimitsSection
             }
+            .contentMargins(.bottom, dockInset > 0 ? 25 : nil, for: .scrollContent)
             .task {
                 if learning {
                     await Task.yield()

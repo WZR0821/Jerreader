@@ -853,7 +853,7 @@ struct ReviewPickerView: View {
         let options = visible
         let selected = chosen.isEmpty ? options : rows.filter { chosen.contains($0.id) }
         return List {
-            Section {
+            VStack(alignment: .leading, spacing: 10) {
                 Picker("按书", selection: $book) {
                     Text("全部书籍").tag("")
                     ForEach(shelf) { Text($0.title).tag($0.id.uuidString) }
@@ -869,7 +869,11 @@ struct ReviewPickerView: View {
                     Text("学习中").tag("learning")
                     Text("全部").tag("all")
                 }.pickerStyle(.segmented)
+                Text("可跨筛选勾选。不勾时复习当前筛选的全部卡片。")
+                    .font(.footnote).foregroundStyle(JerreaderTheme.secondaryText)
             }
+            .padding(12).background(StorePanel()).padding(.vertical, 12)
+            .listRowSeparator(.hidden).listRowBackground(Color.clear)
             Section {
                 if failed { Text("未能载入复习内容。").foregroundStyle(.red) }
                 else if options.isEmpty { Text("这个范围内还没有卡片。") }
@@ -879,24 +883,32 @@ struct ReviewPickerView: View {
                     } label: {
                         HStack {
                             Image(systemName: chosen.contains(row.id) ? "checkmark.circle.fill" : "circle")
-                            Text(row.name).lineLimit(3)
+                            Text(row.name).foregroundStyle(JerreaderTheme.text).lineLimit(3)
                             Spacer()
                             if row.due { Text("到期").font(.caption) }
                         }
                     }.buttonStyle(.plain)
                 }
-            } header: { Text("可跨筛选勾选。不勾时复习当前筛选的全部卡片。") }
+            }
+            .listRowBackground(JerreaderTheme.paper.padding(.horizontal, 10))
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(JerreaderCanvasBackground())
         .navigationTitle("自己选")
         .safeAreaInset(edge: .bottom) {
             HStack {
                 if !chosen.isEmpty { Button("清空勾选") { chosen.removeAll() } }
                 NavigationLink {
                     ReviewSessionView(mode: .mixed, bookID: UUID(uuidString: book), showsIntro: false, selection: selected.prefix(LearningLoop.batchSize(selected.count)).map(\.entry))
-                } label: { Text(selected.count > LearningLoop.batchSize(selected.count) ? "先复习前 50 张" : "开始复习 · \(selected.count) 张") }
+                } label: {
+                    Text(selected.count > LearningLoop.batchSize(selected.count) ? "先复习前 50 张" : "开始复习 · \(selected.count) 张")
+                        .frame(maxWidth: .infinity)
+                }
                     .buttonStyle(LearningActionStyle(kind: .filled)).disabled(selected.isEmpty)
                     .accessibilityIdentifier("review-manual-start")
-            }.padding().frame(maxWidth: .infinity).background(.regularMaterial)
+            }.padding(.horizontal, 16).padding(.vertical, 12)
+                .frame(maxWidth: .infinity).background(.regularMaterial)
         }
         .onAppear { load() }
     }

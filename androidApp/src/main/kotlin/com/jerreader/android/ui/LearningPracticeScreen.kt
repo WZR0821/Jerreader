@@ -83,16 +83,16 @@ fun LearningPracticeScreen(
     onOpen: (String) -> Unit
 ) {
     val palette = jerreaderPalette
-    LearningPage(modifier, underDock = true) {
+    LearningPage(modifier) {
         item(key = "local") {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(LearningLoop.LOCAL, style = JerreaderLearningType.headline)
                 RecentPracticePanel(graph, onGuide)
             }
         }
         item(key = "tools") {
             val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 370 ||
-                androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
+                com.jerreader.shared.ui.largeInterfaceLayout
             val cards: List<@Composable () -> Unit> = listOf(
                 { PracticeToolRow(
                     "AI 出题", "会用你的密钥，联网可能产生费用", JerreaderIcon.SPARKLES, palette.accent,

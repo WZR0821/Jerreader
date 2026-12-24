@@ -48,6 +48,8 @@ import com.jerreader.shared.ui.ExactSystemLineHeight
 import com.jerreader.shared.ui.FormCardRadius
 import com.jerreader.shared.ui.withSystemLineHeights
 import androidx.compose.runtime.Composable
+import com.jerreader.shared.ui.LocalDockClearance
+import com.jerreader.shared.ui.storePanel
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -379,8 +381,7 @@ internal fun AISection(
             )
         }
         if (rows.isNotEmpty()) {
-            // The system inset-grouped card of iOS 26, the same corner as SettingsGroup (FormCardRadius), not the old 10.
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(FormCardRadius)).background(aiGroupedColor())) {
+            Column(Modifier.fillMaxWidth().storePanel()) {
                 rows.forEachIndexed { index, slot ->
                     key(slot.key ?: index) {
                         slot.content()
@@ -1056,7 +1057,7 @@ internal fun AIListContent(
                         .widthIn(max = 720.dp)
                         .fillMaxWidth()
                         .padding(horizontal = margin)
-                        .padding(top = AIListMetrics.topMargin, bottom = 28.dp),
+                        .padding(top = AIListMetrics.topMargin, bottom = if (sheet) 28.dp else maxOf(28.dp, LocalDockClearance.current)),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                     content = content
                 )
@@ -1159,7 +1160,9 @@ internal fun AIPageFrame(
             contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = { JerreaderNavigationBar(title, backTitle, onBack, trailing) },
             bottomBar = bottomBar,
-            content = content
+            content = { insets ->
+                content(if (LocalDockClearance.current > 0.dp) PaddingValues(top = insets.calculateTopPadding()) else insets)
+            }
         )
         AISheetHost(sheet, onDismissSheet, sheetContent)
     }

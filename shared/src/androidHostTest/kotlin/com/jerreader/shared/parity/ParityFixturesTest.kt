@@ -145,6 +145,11 @@ class ParityFixturesTest {
     @Test fun learningLoop() {
         val loop = com.jerreader.shared.learning.LearningLoop
         val root = fixture("learning_loop.json")
+        val weak = root.getJSONArray("weakSection")
+        for (i in 0 until weak.length()) {
+            val pair = weak.getJSONArray(i)
+            assertEquals(pair.getInt(1) == 1, loop.showWeakest(pair.getInt(0)))
+        }
         val batches = root.getJSONArray("batch")
         for (i in 0 until batches.length()) {
             val pair = batches.getJSONArray(i)

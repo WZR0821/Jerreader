@@ -80,7 +80,6 @@ fun SettingsPage(
     bottomBar: @Composable () -> Unit = {},
     /** The page [onBack] returns to, named beside the back chevron as iOS does. */
     backTitle: String = "设置",
-    underDock: Boolean = false,
     content: @Composable () -> Unit
 ) {
     // A pushed page is a plain iOS `Form`, spaced as measured there.
@@ -100,14 +99,15 @@ fun SettingsPage(
         },
         bottomBar = bottomBar
     ) { padding ->
-        val insets = if (underDock) Modifier.padding(top = padding.calculateTopPadding()) else Modifier.padding(padding)
+        val clearance = LocalDockClearance.current
+        val insets = if (clearance > 0.dp) Modifier.padding(top = padding.calculateTopPadding()) else Modifier.padding(padding)
         Box(Modifier.fillMaxSize().then(insets), contentAlignment = Alignment.TopCenter) {
         Column(
             modifier = Modifier
                 .widthIn(max = 800.dp).fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(top = if (form) 16.dp else 20.dp, bottom = if (underDock) 108.dp else 24.dp),
+                .padding(top = if (form) 16.dp else 20.dp, bottom = maxOf(24.dp, clearance)),
             verticalArrangement = Arrangement.spacedBy(if (form) PlainFormGroupSpacing else 22.dp)
         ) {
             CompositionLocalProvider(LocalSettingsHeader provides true) {

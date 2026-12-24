@@ -815,6 +815,9 @@ private func checkLearningLoop() throws {
         if case .int(let n) = value { return n }
         return -1
     }
+    for c in rows("weakSection") {
+        expect(LearningLoop.showWeakest(number(c[0])), number(c[1]) == 1, "distinct incorrect topics")
+    }
     for c in rows("batch") {
         expect(LearningLoop.batchSize(number(c[0])), number(c[1]), "manual session size")
     }

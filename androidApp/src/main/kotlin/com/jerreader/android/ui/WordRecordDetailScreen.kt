@@ -100,7 +100,7 @@ fun WordRecordDetailScreen(
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Column(
                 Modifier.widthIn(max = 760.dp).fillMaxSize().verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp).padding(top = 16.dp, bottom = 32.dp),
+                    .padding(horizontal = 20.dp).padding(top = 16.dp, bottom = maxOf(32.dp, com.jerreader.shared.ui.LocalDockClearance.current)),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 WordEntryCard(

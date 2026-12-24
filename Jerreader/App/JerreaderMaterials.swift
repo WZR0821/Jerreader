@@ -354,7 +354,10 @@ struct StoreDock<Content: View>: View {
             }
             .jerreaderGlass(in: shape, interactive: true) { view in
                 if appearance.solid { view.background(appearance.palette.homePaper.storeColor, in: shape) }
-                else { view.background(.regularMaterial, in: shape) }
+                else {
+                    view.background(appearance.palette.homePaper.storeColor.opacity(0.97), in: shape)
+                        .background(.regularMaterial, in: shape)
+                }
             }
             .animation(reduce ? nil : .interpolatingSpring(stiffness: StoreMotion.dockStiffness,
                                                          damping: StoreMotion.dockDamping), value: collapsed)

@@ -218,6 +218,7 @@ struct QuizSessionView: View {
             }
             if let question = currentQuestion, let source = QuizSourceLink.request(question, in: modelContext) {
                 Button("回到原文") { reader = source }
+                    .buttonStyle(LearningActionStyle(kind: .plain))
             }
             if let reason = payload.explanation {
                 Text(readerAnswerDisplay(reason)).font(.subheadline).accessibilityIdentifier("quiz-reason")
@@ -436,6 +437,7 @@ struct QuizReviewResult: View {
 
     private var weakest: [QuizReviewCandidate] {
         let mistakes = rows.filter { !$0.correct }
+        guard LearningLoop.showWeakest(Set(mistakes.map(\.label)).count) else { return [] }
         let keys = QuizAnswerRules.weakest(wrongItemKeys: mistakes.map(\.label), limit: 3)
         return keys.compactMap { key in mistakes.first { $0.label == key } }
     }
@@ -443,10 +445,12 @@ struct QuizReviewResult: View {
     var body: some View {
         if !rows.isEmpty {
             LearningCard {
-                if wrong > 0 {
+                let focus = weakest
+                if !focus.isEmpty {
                     Text("最薄弱的点").font(.headline)
-                    ForEach(weakest) { row in
+                    ForEach(focus) { row in
                         NavigationLink(row.label) { QuizReviewDetail(row: row) }
+                            .buttonStyle(.plain).foregroundStyle(JerreaderTheme.text)
                     }
                 }
                 Text("答错或用过提示").font(.headline)
@@ -465,13 +469,15 @@ struct QuizReviewResult: View {
                             QuizReviewDetail(row: row)
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(row.label).multilineTextAlignment(.leading)
-                                Text(row.preview).font(.subheadline).multilineTextAlignment(.leading)
-                                Text(row.correct ? "用过提示" : "答错了").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
+                                Text(row.label).foregroundStyle(JerreaderTheme.text)
+                                Text(row.preview).font(.subheadline)
+                                Text(row.correct ? "用过提示" : "答错了").font(.caption)
                             }
-                            Spacer()
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: "chevron.right").font(.caption)
                         }
+                        .buttonStyle(.plain).foregroundStyle(JerreaderTheme.secondaryText)
                     }
                 }
                 if added {

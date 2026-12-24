@@ -20,6 +20,7 @@ struct AppSettingsView: View {
     }
 
     @State private var sample = ReaderAppearanceDefaults.current()
+    @Environment(\.phoneDockInset) private var dockInset
 
     var body: some View {
         NavigationStack(path: $settingsPath) {
@@ -56,22 +57,25 @@ struct AppSettingsView: View {
             }
             .storePage(.settings)
             .navigationDestination(for: String.self) { route in
-                switch route {
-                case "themeSettingsLink": AppThemeColorSettingsView()
-                case "readerDefaultsLink": GlobalReaderDefaultsView()
-                case "translationSettingsLink": TranslationSettingsDetailView(
-                                settings: translationSettings,
-                                quickSentenceEnabled: quickSentenceBinding,
-                                disablesTapPageTurnsDuringQuickTranslation:
-                                    disablesTapPageTurnsDuringQuickTranslationBinding,
-                                showsQuickSentenceToggle: true
-                            )
-                case "aiModelsSettingsLink": AIModelsView(store: translationSettings)
-                case "backupSettingsLink": LibraryBackupSettingsView(translationSettings: translationSettings)
-                case "privacySettingsLink": DataPrivacySettingsView()
-                case "guideSettingsLink": AppGuideView()
-                default: EmptyView()
+                Group {
+                    switch route {
+                    case "themeSettingsLink": AppThemeColorSettingsView()
+                    case "readerDefaultsLink": GlobalReaderDefaultsView()
+                    case "translationSettingsLink": TranslationSettingsDetailView(
+                                    settings: translationSettings,
+                                    quickSentenceEnabled: quickSentenceBinding,
+                                    disablesTapPageTurnsDuringQuickTranslation:
+                                        disablesTapPageTurnsDuringQuickTranslationBinding,
+                                    showsQuickSentenceToggle: true
+                                )
+                    case "aiModelsSettingsLink": AIModelsView(store: translationSettings)
+                    case "backupSettingsLink": LibraryBackupSettingsView(translationSettings: translationSettings)
+                    case "privacySettingsLink": DataPrivacySettingsView()
+                    case "guideSettingsLink": AppGuideView()
+                    default: EmptyView()
+                    }
                 }
+                .contentMargins(.bottom, dockInset > 0 ? 25 : nil, for: .scrollContent)
             }
         }
         .onChange(of: resetCount) { _, _ in
@@ -253,7 +257,6 @@ private struct ReaderStoreSample: View {
 
 /// Each storefront pairs its scene with the current reader paper.
 private struct AppThemeColorSettingsView: View {
-    @Environment(\.phoneDockInset) private var dockInset
     @AppStorage(JerreaderThemePreferences.storageKey)
     private var selectedRawValue = JerreaderThemeColorChoice.ocean.rawValue
     @AppStorage(JerreaderThemePreferences.appearanceModeKey)
@@ -341,9 +344,6 @@ private struct AppThemeColorSettingsView: View {
             }
 
             Section {
-                NavigationLink("招牌字体开源许可") {
-                    StoreFontLicenses()
-                }
                 Toggle("背景质感", isOn: $backdropGlow)
                     .accessibilityIdentifier("themeBackdropGlow")
             } header: {
@@ -366,10 +366,13 @@ private struct AppThemeColorSettingsView: View {
             } footer: {
                 Text("阅读页的纸张、字体和间距不随界面主题变化，在“默认阅读排版”里单独设置。")
             }
+
+            Section {
+                NavigationLink("招牌字体开源许可") { StoreFontLicenses() }
+            }
         }
         .scrollContentBackground(.hidden)
         .background(JerreaderCanvasBackground())
-        .contentMargins(.bottom, dockInset > 0 ? 25 : nil, for: .scrollContent)
         .navigationTitle("界面主题")
         .navigationBarTitleDisplayMode(.inline)
         .tint(JerreaderTheme.accent(for: selected))

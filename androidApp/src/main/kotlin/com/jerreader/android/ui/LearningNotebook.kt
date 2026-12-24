@@ -621,7 +621,7 @@ private fun NotebookWordCard(
 ) {
     var menuOpen by remember(item.lookupKey) { mutableStateOf(false) }
     val secondary = MaterialTheme.colorScheme.plainSecondary
-    val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.25f
+    val large = com.jerreader.shared.ui.largeInterfaceLayout
     Box(Modifier.notebookPaper(last).testTag("notebook-word-"+item.lookupKey)) {
         Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true })
             .heightIn(min = 68.dp).padding(horizontal = 10.dp, vertical = 7.dp),
@@ -922,7 +922,7 @@ private fun LazyListScope.notebookShelfItems(
                 }
             }
             Column(Modifier.padding(horizontal = 20.dp).fillMaxWidth().storePanel(StorePanelKind.HERO)) {
-                if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.25f) {
+                if (com.jerreader.shared.ui.largeInterfaceLayout) {
                     books(Modifier.fillMaxWidth().padding(horizontal = 10.dp))
                     if (counts != null) NotebookStatusBar(counts, selectedStatus, onStatus)
                 } else Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1218,7 +1218,7 @@ internal fun AnswerOrigin(graph: AppGraph, row: LearningAnswer) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var missing by remember(id) { mutableStateOf(false) }
-    if (missing) Text("这本书已不在书架上。") else TextButton(onClick = {
+    if (missing) Text("这本书已不在书架上。") else LearningButton(onClick = {
         scope.launch { missing = !openLearningSource(context, graph, id, row.locator, row.region, row.page) }
     }) { Text("回到原文") }
 }
@@ -1285,7 +1285,8 @@ internal fun QuizHistory(graph: AppGraph, initialSet: String? = null, resume: (S
     }
     androidx.activity.compose.BackHandler(enabled = group != null) { group = null }
     val rows = all.filter { it.answer.setId == group && it.status != "removed" }.distinctBy { it.answer.questionId }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(bottom = com.jerreader.shared.ui.LocalDockClearance.current)) {
         if (group != null) {
             item { TextButton(onClick = { group = null }) { Text("返回练习记录") } }
             if (rows.isEmpty()) item { Text("没有有效答题记录。") }
@@ -1340,7 +1341,8 @@ internal fun QuizNoteEditor(graph: AppGraph, row: LearningAnswer, back: String =
             catch (_: Exception) { failed = true }
         }
     }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(bottom = com.jerreader.shared.ui.LocalDockClearance.current)) {
         item { TextButton(onClick = close) { Text(back) } }
         if (view != null) item {
             Text(view.prompt, style = JerreaderLearningType.headline)

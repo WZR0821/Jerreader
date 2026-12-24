@@ -80,8 +80,8 @@ fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title:
         val veil = Modifier.drawBehind {
             if (!small && selected != tabs.firstOrNull()) {
                 val top = size.height - 108.dp.toPx()
-                drawRect(Brush.verticalGradient(listOf(Color.Transparent, p.canvas.copy(alpha = .68f)),
-                    top, size.height), Offset(0f, top), androidx.compose.ui.geometry.Size(size.width, size.height - top))
+                drawRect(Brush.verticalGradient(listOf(Color.Transparent, p.canvas.copy(alpha = .95f)),
+                    top, (size.height - bottom.toPx()).coerceAtLeast(top + 1f)), Offset(0f, top), androidx.compose.ui.geometry.Size(size.width, size.height - top))
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth().then(veil).padding(bottom = bottom), contentAlignment = Alignment.BottomCenter) {
@@ -169,7 +169,7 @@ fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title:
             }
             val room = if (reduced) { if (small) 0.dp else 74.dp } else track
             if (room > 0.dp) Box(Modifier.width(room).height(62.dp), contentAlignment = Alignment.CenterEnd) {
-            Box(Modifier.size(minOf(62.dp, room)).graphicsLayer { alpha = (room.value / 74f).coerceIn(0f, 1f) }.glassSurface(searchShape, GlassRole.Pill, p.homePaper)
+            Box(Modifier.size(minOf(62.dp, room)).graphicsLayer { alpha = (room.value / 74f).coerceIn(0f, 1f) }.glassSurface(searchShape, GlassRole.Pill, p.homePaper, minimumFlatAlpha = .97f)
                 .then(if (p.sign == StoreSign.INLAY) Modifier.background(
                     p.homePaper.copy(alpha = if (jerreaderPalette.isDark) .46f else .66f), searchShape) else Modifier)
                 .clip(searchShape).semantics { contentDescription = "搜索书籍" }

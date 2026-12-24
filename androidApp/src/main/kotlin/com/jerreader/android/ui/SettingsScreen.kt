@@ -72,7 +72,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -263,14 +262,8 @@ fun SettingsScreen(
     // 2.10.0 (A5): pages push in from the right like iOS, the old one drifting left a third of
     // the way and dimming. The tab bar stays where it is: it is drawn once, outside the
     // pages, and the pages reserve its height.
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    var barHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    val barReserve: @Composable () -> Unit = {
-        androidx.compose.foundation.layout.Spacer(Modifier.height(with(density) { barHeightPx.toDp() }))
-    }
-    val outerBottomBar = bottomBar
     StoreReveal(appPreferences.backdropGlow, onThemeChanged) {
-    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+    com.jerreader.shared.ui.DockPage(bottomBar) { barReserve ->
     pushTransition.AnimatedContent(
         transitionSpec = {
             val forward = settingsRouteDepth(targetState) >= settingsRouteDepth(initialState)
@@ -305,7 +298,7 @@ fun SettingsScreen(
         // the reader's paper. The paper is a link rather than a control so
         // that 默认阅读排版's 同步应用到现有书籍 rule stays the only way a
         // paper reaches the books.
-        SettingsRoute.THEME -> SettingsPage(title = "界面主题", underDock = true, onBack = back, bottomBar = bottomBar) {
+        SettingsRoute.THEME -> SettingsPage(title = "界面主题", onBack = back, bottomBar = bottomBar) {
             SettingsGroup(
                 title = "外观模式",
                 icon = JerreaderIcon.PALETTE,
@@ -331,7 +324,6 @@ fun SettingsScreen(
                 icon = JerreaderIcon.PALETTE,
                 footer = "显示当前主题的场景和桌面。关闭后使用纯色背景。"
             ) {
-                StoreFontLicenses()
                 SettingsToggleRow(
                     "背景质感",
                     appPreferences.backdropGlow,
@@ -352,6 +344,7 @@ fun SettingsScreen(
                     showDivider = false
                 )
             }
+            SettingsGroup(title = "") { StoreFontLicenses() }
         }
 
         SettingsRoute.READER_DEFAULTS, SettingsRoute.THEME_READER_DEFAULTS -> SettingsPage(
@@ -485,7 +478,7 @@ fun SettingsScreen(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = { com.jerreader.shared.ui.JerreaderNavigationBar("离线资源", "翻译与 AI", { onRouteChanged(SettingsRoute.TRANSLATION) }) },
             bottomBar = bottomBar
-        ) { padding -> OfflineDictionaryScreen(graph.offlineDictionary, graph.localTranslationService, Modifier.padding(padding)) }
+        ) { padding -> OfflineDictionaryScreen(graph.offlineDictionary, graph.localTranslationService, Modifier.padding(top = padding.calculateTopPadding())) }
 
         SettingsRoute.BACKUP -> BackupCenterScreen(graph = graph, onBack = back, bottomBar = bottomBar)
 
@@ -544,9 +537,6 @@ fun SettingsScreen(
         }
     }
     }
-    androidx.compose.foundation.layout.Box(
-        Modifier.align(Alignment.BottomCenter).onSizeChanged { barHeightPx = it.height }
-    ) { outerBottomBar() }
     }
     }
 }
@@ -1000,7 +990,7 @@ private fun SettingsHome(
     val appearance = appPreferences.defaultReaderAppearance
     val readerSummary = "${readerThemeTitle(appearance.theme)} · ${if (appearance.scroll) "滚动" else "逐页"}"
     val margin = aiPageMargin()
-    val large = LocalDensity.current.fontScale >= 1.25f
+    val large = com.jerreader.shared.ui.largeInterfaceLayout
     Scaffold(
         // The 2.0 canvas with its faint accent wash, as iOS draws behind the page.
         modifier = Modifier.jerreaderCanvasBackground(),
@@ -1879,7 +1869,7 @@ private fun SettingsNote(text: String) {
 @Composable
 private fun StoreFontLicenses() {
     var show by remember { mutableStateOf(false) }
-    SettingsLinkRow("招牌字体开源许可", "", { show = true })
+    SettingsLinkRow("招牌字体开源许可", "", { show = true }, showDivider = false)
     if (show) {
         val assets = LocalContext.current.assets
         val text = remember(assets) {

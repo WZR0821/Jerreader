@@ -69,10 +69,10 @@ fun AppGuideScreen(
             state = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = if (learning) 1 else 0),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .padding(top = padding.calculateTopPadding())
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(PlainFormGroupSpacing),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp)
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 16.dp, bottom = maxOf(16.dp + padding.calculateBottomPadding(), LocalDockClearance.current))
         ) {
             item { QuickStartSection() }
             item(key = "guide-learning") { LearningGuideSection() }

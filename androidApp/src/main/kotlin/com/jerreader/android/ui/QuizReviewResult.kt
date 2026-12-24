@@ -63,11 +63,12 @@ internal fun QuizReviewResult(
     LaunchedEffect(undo) { if (undo != null) { delay(5000L); undo = null } }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (rows.isNotEmpty()) LearningCard {
-            if (wrong > 0) {
+            val mistakes = rows.filterNot { it.correct }.groupBy { it.label }
+            if (LearningLoop.showWeakest(mistakes.size)) {
                 Text("最薄弱的点", style = MaterialTheme.typography.titleMedium)
-                val weakest = rows.filterNot { it.correct }.groupBy { it.label }.values.sortedByDescending { it.size }.take(3)
+                val weakest = mistakes.values.sortedByDescending { it.size }.take(3)
                 for (group in weakest) {
-                    TextButton({ detail = group.first() }) { Text(group.first().label) }
+                    LearningButton({ detail = group.first() }, tint = MaterialTheme.colorScheme.onSurface) { Text(group.first().label) }
                 }
             }
             Text("答错或用过提示", style = MaterialTheme.typography.titleMedium)
@@ -76,12 +77,14 @@ internal fun QuizReviewResult(
                     Checkbox(checked = row.id !in unchecked, onCheckedChange = { checked ->
                         unchecked = if (checked) unchecked - row.id else unchecked + row.id
                     }, enabled = !added && !busy, modifier = Modifier.testTag("quiz-select-" + row.question.position))
-                    TextButton(onClick = { detail = row }, modifier = Modifier.weight(1f)) {
+                    TextButton(onClick = { detail = row }, modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text(row.label)
-                            Text(row.preview, style = MaterialTheme.typography.bodyMedium)
+                            Text(row.preview, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text(if (row.correct) "用过提示" else "答错了", style = MaterialTheme.typography.labelMedium)
+                        Text(if (row.correct) "用过提示" else "答错了", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

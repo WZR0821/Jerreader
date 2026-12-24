@@ -120,8 +120,11 @@ struct ContentView: View {
             .stableTabBar()
             .overlay(alignment: .bottom) {
                 if showsDock && selectedTab != .library && !dock.collapsed {
-                    LinearGradient(colors: [.clear, storefront.palette.canvas.storeColor.opacity(0.68)],
-                                   startPoint: .top, endPoint: .bottom)
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: storefront.palette.canvas.storeColor.opacity(0.95), location: 0.76),
+                        .init(color: storefront.palette.canvas.storeColor.opacity(0.95), location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
                         .frame(height: 108).offset(y: proxy.safeAreaInsets.bottom)
                         .allowsHitTesting(false).accessibilityHidden(true)
                         .transition(.opacity)

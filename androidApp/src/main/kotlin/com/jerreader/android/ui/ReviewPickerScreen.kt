@@ -1,6 +1,10 @@
 package com.jerreader.android.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.jerreader.shared.ui.storePanel
+import com.jerreader.shared.ui.jerreaderPalette
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -73,22 +77,34 @@ internal fun ReviewPickerScreen(graph: AppGraph, start: (String?, List<ReviewCan
         rows.filter { LearningLoop.matches(book, it.books, it.candidate.kind.name.lowercase(), kind, filter, it.due, it.learning) }
     }
     val selected = if (chosen.isEmpty()) visible else rows.filter { it.key in chosen }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Box {
-            TextButton({ expanded = true }) { Text(shelf.firstOrNull { it.first == book }?.second ?: "全部书籍") }
-            DropdownMenu(expanded, { expanded = false }) {
-                for ((id, title) in listOf("" to "全部书籍") + shelf)
-                    DropdownMenuItem({ Text(title) }, { book = id; expanded = false })
+    val palette = jerreaderPalette.store
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            item(key = "filters") {
+                Column(Modifier.fillMaxWidth().storePanel().padding(12.dp)) {
+                    Box {
+                        TextButton({ expanded = true }) { Text(shelf.firstOrNull { it.first == book }?.second ?: "全部书籍") }
+                        DropdownMenu(expanded, { expanded = false }) {
+                            for ((id, title) in listOf("" to "全部书籍") + shelf)
+                                DropdownMenuItem({ Text(title) }, { book = id; expanded = false })
+                        }
+                    }
+                    ReviewFilters(listOf("" to "全部", "word" to "词", "sentence" to "句子", "grammar" to "语法"), kind) { kind = it }
+                    ReviewFilters(listOf("due" to "到期", "learning" to "学习中", "all" to "全部"), filter) { filter = it }
+                    Text("可跨筛选勾选。不勾时复习当前筛选的全部卡片。", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(12.dp))
             }
-        }
-        ReviewFilters(listOf("" to "全部", "word" to "词", "sentence" to "句子", "grammar" to "语法"), kind) { kind = it }
-        ReviewFilters(listOf("due" to "到期", "learning" to "学习中", "all" to "全部"), filter) { filter = it }
-        Text("可跨筛选勾选。不勾时复习当前筛选的全部卡片。", style = MaterialTheme.typography.bodySmall)
-        LazyColumn(Modifier.weight(1f)) {
             if (loading) item { CircularProgressIndicator() }
-            else if (visible.isEmpty()) item { Text("这个范围内还没有卡片。") }
+            else if (visible.isEmpty()) item { Text("这个范围内还没有卡片。", Modifier.fillMaxWidth().storePanel().padding(16.dp)) }
             items(visible, key = { it.key }) { row ->
-                TextButton(onClick = { chosen = if (row.key in chosen) chosen - row.key else chosen + row.key }) {
+                val radius = palette.radii.panel.dp
+                val top = if (row.key == visible.first().key) radius else 0.dp
+                val foot = if (row.key == visible.last().key) radius else 0.dp
+                TextButton(modifier = Modifier.fillMaxWidth().background(palette.homePaper, RoundedCornerShape(top, top, foot, foot)),
+                    colors = ButtonDefaults.textButtonColors(contentColor = palette.paperText),
+                    onClick = { chosen = if (row.key in chosen) chosen - row.key else chosen + row.key }) {
                     Checkbox(checked = row.key in chosen, onCheckedChange = null)
                     Text(row.title, maxLines = 3, modifier = Modifier.weight(1f).padding(12.dp))
                     if (row.due) Text("到期")
@@ -98,7 +114,7 @@ internal fun ReviewPickerScreen(graph: AppGraph, start: (String?, List<ReviewCan
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (chosen.isNotEmpty()) TextButton({ chosen = emptyList() }) { Text("清空勾选") }
             LearningButton(onClick = { start(book.ifBlank { null }, selected.take(LearningLoop.batchSize(selected.size)).map { it.candidate }) }, enabled = selected.isNotEmpty(),
-                kind = LearningButtonKind.FILLED, modifier = Modifier.testTag("review-manual-start")) {
+                kind = LearningButtonKind.FILLED, fullWidth = true, modifier = Modifier.weight(1f).testTag("review-manual-start")) {
                 Text(if (selected.size > LearningLoop.batchSize(selected.size)) "先复习前 50 张" else "开始复习 · ${selected.size} 张")
             }
         }
@@ -107,7 +123,7 @@ internal fun ReviewPickerScreen(graph: AppGraph, start: (String?, List<ReviewCan
 
 @Composable
 private fun ReviewFilters(options: List<Pair<String, String>>, selected: String, choose: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((value, title) in options) FilterChip(selected == value, { choose(value) }, { Text(title) })
     }
 }

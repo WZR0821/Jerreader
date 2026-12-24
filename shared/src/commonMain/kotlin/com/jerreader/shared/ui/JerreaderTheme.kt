@@ -79,6 +79,10 @@ enum class JerreaderAppearanceMode(val title: String, val storageValue: String) 
 // Window-local registration for a visible dark wooden header.
 val LocalWalnutHeaders = staticCompositionLocalOf { androidx.compose.runtime.mutableIntStateOf(0) }
 internal val LocalHomeWindowDensity = staticCompositionLocalOf<Density?> { null }
+
+/** Use the uncapped system preference to reflow controls. The 19/17 type cap stays in force. */
+val largeInterfaceLayout: Boolean
+    @Composable get() = (LocalHomeWindowDensity.current ?: LocalDensity.current).fontScale >= 1.25f
 val LocalJerreaderBackdropGlow = staticCompositionLocalOf { true }
 
 /** Tokens that Material's `ColorScheme` has no slot for. */
@@ -161,7 +165,8 @@ fun jerreaderColorScheme(accent: JerreaderAccent, dark: Boolean, solid: Boolean 
         surface = colors.paper,
         onSurface = onSurface,
         surfaceVariant = colors.mutedSurface,
-        onSurfaceVariant = colors.secondaryText,
+        // Secondary labels also sit on translucent groups above the storefront.
+        onSurfaceVariant = androidx.compose.ui.graphics.lerp(colors.secondaryText, onSurface, .42f),
         surfaceTint = colors.accent,
         inverseSurface = onSurface,
         inverseOnSurface = colors.paper,

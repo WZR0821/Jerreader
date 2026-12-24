@@ -20,6 +20,16 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.fillMaxSize
 import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.backdrops.LayerBackdrop
@@ -126,6 +136,29 @@ fun JerreaderGlassScope(content: @Composable () -> Unit) {
 fun Modifier.glassSource(): Modifier = composed {
     val backdrop = LocalGlassBackdrop.current
     if (backdrop == null) Modifier else Modifier.layerBackdrop(backdrop)
+}
+
+/** Zero for sheets and the reader. Scrolling pages put this space inside the scroll range. */
+val LocalDockClearance = compositionLocalOf { 0.dp }
+
+@Composable
+fun DockPage(bar: @Composable () -> Unit, content: @Composable (@Composable () -> Unit) -> Unit) {
+    val density = LocalDensity.current
+    var barPixels by remember { mutableIntStateOf(0) }
+    val inset = with(density) { barPixels.toDp() }
+    JerreaderGlassScope {
+        Box(Modifier.fillMaxSize()) {
+            ShelfGlassSource { _, record ->
+                Box(Modifier.fillMaxSize().then(record)) {
+                    CompositionLocalProvider(LocalDockClearance provides
+                        if (barPixels > 0) maxOf(108.dp, inset + 25.dp) else 0.dp) {
+                        content { Spacer(Modifier.height(inset)) }
+                    }
+                }
+            }
+            Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { barPixels = it.height }) { bar() }
+        }
+    }
 }
 
 /**
@@ -238,7 +271,8 @@ fun Modifier.glassSurface(
     edge: GlassEdge = GlassEdge.None,
     paperAlpha: Float? = null,
     blurLevel: Int = 2,
-    sampleBackdrop: Boolean = true
+    sampleBackdrop: Boolean = true,
+    minimumFlatAlpha: Float = 0f
 ): Modifier = composed {
     val level = currentGlassLevel()
     val backdrop = if (sampleBackdrop) LocalGlassBackdrop.current else null
@@ -256,7 +290,7 @@ fun Modifier.glassSurface(
         level == GlassLevel.Opaque ->
             Modifier.background(tint.copy(alpha = 1f), shape).then(line)
         level < GlassLevel.Blur || backdrop == null || strength == 0 ->
-            Modifier.background(tint.copy(alpha = tint.alpha * flatAlpha), shape).then(line)
+            Modifier.background(tint.copy(alpha = maxOf(minimumFlatAlpha, tint.alpha * flatAlpha)), shape).then(line)
         else -> {
             val refracts = level == GlassLevel.Refract && style.lensAmount > 0.dp && shape is CornerBasedShape
             val tintColor = tint.copy(alpha = tint.alpha * tintShare)

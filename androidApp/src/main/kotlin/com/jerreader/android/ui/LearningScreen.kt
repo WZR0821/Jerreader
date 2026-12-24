@@ -204,6 +204,16 @@ fun LearningScreen(
     onOpenAISettings: () -> Unit = {},
     bottomBar: @Composable () -> Unit
 ) {
+    com.jerreader.shared.ui.DockPage(bottomBar) { reserve ->
+        LearningContent(graph, initialSection, initialWordKey, openReview, onGoLibrary, onOpenAISettings, reserve)
+    }
+}
+
+@Composable
+private fun LearningContent(
+    graph: AppGraph, initialSection: String, initialWordKey: String?, openReview: Boolean,
+    onGoLibrary: () -> Unit, onOpenAISettings: () -> Unit, bottomBar: @Composable () -> Unit
+) {
     val sectionStates = rememberSaveableStateHolder()
     var studyTool by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedSentence by rememberSaveable { mutableStateOf<String?>(null) }
@@ -322,7 +332,7 @@ fun LearningScreen(
         bottomBar = bottomBar
     ) { padding ->
         if (shownWordKey != null) {
-            Box(Modifier.fillMaxSize().padding(padding)) {
+            Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
                 val selected = words.firstOrNull { it.lookupKey == shownWordKey }
                 if (selected != null) WordRecordDetailScreen(
                     record = selected,
@@ -350,7 +360,8 @@ fun LearningScreen(
                 }
             }
         } else if (studyTool != null) {
-            Box(Modifier.fillMaxSize().padding(padding)) {
+            Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding(),
+                bottom = if (studyTool == "pick") padding.calculateBottomPadding() else 0.dp)) {
                 when (studyTool) {
                     "pick" -> ReviewPickerScreen(graph) { book, entries ->
                         openReview(ReviewMode.MIXED, book, null, false)

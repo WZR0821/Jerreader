@@ -708,6 +708,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         }
         XCTAssertTrue(element("quiz-score").waitForExistence(timeout: 8))
         XCTAssertEqual(element("quiz-score").label, "答对 6 / 8")
+        XCTAssertFalse(app.staticTexts["最薄弱的点"].exists)
         try press(app.buttons["取消选择無茶"].firstMatch, "只收任せる")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "收这个词：任せる")).firstMatch.exists)
         attach("u4-replay-result")

@@ -733,13 +733,51 @@ class LearningUiParityTest {
         }
     }
 
-    @Test fun studyOfflineQuizToSingleBookReview() {
+    @Test fun studyGlassDockAndSettingsPages() {
+        val context = instrumentation.targetContext
+        val settings = (context.applicationContext as com.jerreader.android.JerreaderApplication).graph.appSettings
+        val original = settings.preferences.value
+        try {
+            settings.updateTheme(JerreaderAccent.OCEAN)
+            settings.updateAppearanceMode(JerreaderAppearanceMode.LIGHT)
+            settings.updateBackdropGlow(true)
+            launch().use {
+                waitFor("开始复习 · 5")
+                waitFor("学习", last = true)
+                capture("u4-glass-light-today")
+                tap("练习")
+                waitFor("练最近译句")
+                capture("u4-glass-light-practice")
+                tap("使用说明")
+                waitFor("学习怎么用")
+                scrollForward()
+                waitFor("学习", last = true)
+                capture("u4-glass-light-guide")
+            }
+            ActivityScenario.launch<com.jerreader.android.MainActivity>(
+                Intent(context, com.jerreader.android.MainActivity::class.java)).use {
+                tap("设置", last = true)
+                tap("AI 大模型")
+                waitFor("添加供应商")
+                capture("u4-settings-models")
+            }
+        } finally {
+            settings.updateTheme(original.theme)
+            settings.updateAppearanceMode(original.appearanceMode)
+            settings.updateBackdropGlow(original.backdropGlow)
+        }
+    }
+
+    @Test fun studyResultAndPickerPaper() = replayFromCache(paperOnly = true)
+    @Test fun studyOfflineQuizToSingleBookReview() = replayFromCache(paperOnly = false)
+
+    private fun replayFromCache(paperOnly: Boolean) {
         val replay = instrumentation.context.assets.open("quiz_replay.json").bufferedReader().use {
             org.json.JSONObject(it.readText()).getJSONArray("cases").getJSONObject(1)
         }
         check(replay.getString("only") == "w")
         val store = java.util.UUID.randomUUID().toString()
-        val movie = com.jerreader.android.test.U0Movie("u4-replay", 100)
+        val movie = if (paperOnly) null else com.jerreader.android.test.U0Movie("u4-replay", 100)
         fun reveal(text: String): AccessibilityNodeInfo {
             repeat(7) {
                 find(text)?.let { return it }
@@ -756,16 +794,17 @@ class LearningUiParityTest {
                 val choices = listOf("准备", "无聊", "教给我", "并不是", "感觉", "不用着急", "握", "清楚地")
                 for ((i, choice) in choices.withIndex()) {
                     val option = reveal(choice)
-                    capture("u4-replay-question-" + (i + 1))
+                    if (!paperOnly) capture("u4-replay-question-" + (i + 1))
                     tapNode(option)
                     val next = if (i < choices.lastIndex) "下一题" else "看结果"
                     reveal(next)
-                    if (i == 2) capture("u4-replay-explanation")
+                    if (i == 2 && !paperOnly) capture("u4-replay-explanation")
                     tap(next)
                 }
                 waitFor("对了 6 / 8 道")
                 waitFor("答错或用过提示")
                 reveal("收这个词：任せる")
+                assertNull("only two distinct mistakes", find("最薄弱的点"))
                 capture("u4-replay-result")
                 fun checked(node: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> {
                     if (node == null) return emptyList()
@@ -777,16 +816,17 @@ class LearningUiParityTest {
                 tapNode(boxes.first())
                 tapNode(reveal("把选中的 1 条加进今天的复习"))
                 waitFor("已加进今天的复习")
-                capture("u4-replay-added")
+                if (!paperOnly) capture("u4-replay-added")
                 tapNode(reveal("完成"))
                 waitFor("开始复习 · 1")
                 waitFor("到期 1 · 新 0")
-                capture("u4-replay-due")
+                if (!paperOnly) capture("u4-replay-due")
                 tap("自己选")
                 tap("全部书籍")
                 tap("中日阅读练习")
                 waitFor("任せる")
                 capture("u4-replay-picker")
+                if (paperOnly) return
                 tap("开始复习 · 1 张")
                 waitFor("本组已完成 0 / 1")
                 tap("显示释义")
@@ -804,7 +844,7 @@ class LearningUiParityTest {
                 waitFor("到期 1 · 新 0")
                 capture("u4-replay-reopened")
             }
-        } finally { movie.finish() }
+        } finally { movie?.finish() }
     }
 
     @Test fun studyGlassLight() = studyPages(JerreaderAccent.OCEAN, false)

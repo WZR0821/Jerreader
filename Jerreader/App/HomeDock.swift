@@ -146,7 +146,10 @@ struct HomeDock: View {
                 }
                 .jerreaderGlass(in: searchShape, interactive: true) { view in
                     if appearance.solid { view.background(appearance.palette.homePaper.storeColor, in: searchShape) }
-                    else { view.background(.regularMaterial, in: searchShape) }
+                    else {
+                        view.background(appearance.palette.homePaper.storeColor.opacity(0.97), in: searchShape)
+                            .background(.regularMaterial, in: searchShape)
+                    }
                 }
         }
         .frame(width: 346, height: 62, alignment: .bottomLeading)

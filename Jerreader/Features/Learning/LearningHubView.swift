@@ -197,8 +197,10 @@ private struct LearningPracticeView: View {
         // viewport the top panel can otherwise repeatedly leave and re-enter
         // the lazy stack as its task refreshes during the first drag.
         LearningPage(embedded: true, lazyRows: false) {
-            Text(LearningLoop.local).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-            RecentPracticePanel()
+            VStack(alignment: .leading, spacing: 8) {
+                Text(LearningLoop.local).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                RecentPracticePanel()
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 158, maximum: 330), spacing: 10)], spacing: 10) {
                 NavigationLink { QuizSetupView() } label: {
                     tool("AI 出题", detail: "会用你的密钥，联网可能产生费用", icon: "questionmark.bubble", tint: JerreaderTheme.accent)

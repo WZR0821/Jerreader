@@ -156,7 +156,10 @@ class DesignTokensTest {
                 for ((key, value) in values) {
                     assertEquals(hexOf(source.getJSONObject(key)), value.toArgb().toLong() and 0xFFFFFF, "$theme $key")
                 }
+                val accent = JerreaderAccent.valueOf(palette.storedAs.uppercase())
+                val notes = com.jerreader.shared.ui.jerreaderColorScheme(accent, dark).onSurfaceVariant
                 for (surface in listOf(palette.homePaper, palette.canvas)) {
+                    assertTrue(SpineArt.contrast(notes.toArgb(), surface.toArgb()) >= 4.5, "settings notes $theme")
                     assertTrue(SpineArt.contrast(palette.placeholder.toArgb(), surface.toArgb()) >= 3.0, theme.name)
                 }
                 val stops = source.getJSONObject("primaryButton").getJSONArray("stops")
