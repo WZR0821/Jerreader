@@ -135,8 +135,8 @@ fun GrammarNotebookScreen(graph: AppGraph) {
             item(key = "empty") {
                 LearningCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        JerreaderIconTile(if (notes.isEmpty() && points.isEmpty()) JerreaderIcon.NOTE else JerreaderIcon.SEARCH)
-                        Text(if (notes.isEmpty() && points.isEmpty()) "还没有语法点或收藏。" else "没有找到匹配的语法。", color = secondary)
+                        JerreaderIconTile(if (notes.isEmpty()) JerreaderIcon.NOTE else JerreaderIcon.SEARCH)
+                        Text(if (search.isEmpty()) "还没有语法点或收藏。" else "没有找到匹配的语法。", color = secondary)
                     }
                 }
             }

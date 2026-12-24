@@ -57,10 +57,10 @@ fun GrammarPointLibrarySection(graph: AppGraph, points: List<com.jerreader.andro
     LearningCard(Modifier.testTag("grammar-library")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("语法点库", Modifier.weight(1f), style = JerreaderLearningType.headline)
+            // iOS: a plain footnote-sized text button.
             LearningButton(
-                onClick = { confirmKnown = true }, kind = LearningButtonKind.TINTED, compact = true,
-                modifier = Modifier.testTag("grammar-all-known")
-            ) { Text("这些我都认识") }
+                onClick = { confirmKnown = true }, modifier = Modifier.testTag("grammar-all-known")
+            ) { Text("这些我都认识", style = JerreaderLearningType.footnote) }
         }
         if (failure) Text("未能保存收藏，请重试。")
         suggestions.forEach { suggestion ->
