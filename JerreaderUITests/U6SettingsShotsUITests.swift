@@ -104,11 +104,7 @@ final class U6SettingsShotsUITests: U6ShotsCase {
     }
 
     private func learningAI(pins: [String: String] = [:]) {
-        var values = ["learning.proactivity": "quiet", "learning.sentencesConsent": "NO",
-                      "learning.dailyTokenCap": "100000", "review.reminder.hour": "20", "review.reminder.minute": "0"]
-        values.merge(pins) { _, new in new }
-        // The keys the consent boxes would write are left free: each box is cancelled.
-        open("translationSettingsLink", pins: values)
+        open("translationSettingsLink", pins: pins)
         tap(element("learningAISettingsLink"), "learningAISettingsLink")
         wait(element("learning-proactivity"), "learning and AI")
     }

@@ -65,6 +65,8 @@ class U6ShotsCase: XCTestCase {
             "reader.defaults.appliesToExistingBooks": "NO",
             "reader.defaults.customBackgroundHex": "", "reader.defaults.customSelectionColorHex": "",
             "translation.provider": "apple",
+            "learning.proactivity": "normal", "learning.dailyTokenCap": "200000", "learning.sentencesConsent": "NO",
+            "review.reminder.enabled": "NO", "review.reminder.hour": "20", "review.reminder.minute": "0",
             "backup.automatic.enabled": "NO", "backup.automatic.intervalDays": "7", "backup.retention.days": "30",
             "backup.retention.maximumCount": "5", "cache.translation.maxEntries": "5000",
         ]
@@ -178,6 +180,9 @@ class U6ShotsCase: XCTestCase {
     /// `darkToo` says the colours of this state differ.
     func shot(_ id: String, _ name: String, _ state: String = "default", darkToo: Bool = false) {
         if dark && state != "default" && !darkToo { return }
+        // The tab bar shrinks a few seconds after the last touch; open it so that timing does not show.
+        let bead = element("home-bead")
+        if bead.exists && bead.isHittable { bead.tap() }
         Thread.sleep(forTimeInterval: 0.7)
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = "\(id)-\(name)__\(state)\(dark ? "-dark" : "")__ios"

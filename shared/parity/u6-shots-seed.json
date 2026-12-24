@@ -3,21 +3,6 @@
  "timeZone": "Asia/Tokyo",
  "theme": "ocean",
  "note": "U6 两端逐页截图的共用样例。全部编造，不含真书原文。绝对时间写死；只有按“今天”分桶的数据（readingDays、usageDays、usageEvents）写相对值。",
- "readerDefaults": {
-  "theme": "light",
-  "scroll": false,
-  "font": "serif",
-  "fontSize": 17,
-  "lineHeight": 1.4,
-  "paragraphSpacing": 0,
-  "pageMargins": 1,
-  "verticalMargins": 1,
-  "showsProgress": true
- },
- "customColors": {
-  "background": "#EEF3F8",
-  "selection": "#317DC2"
- },
  "books": [
   {
    "id": "00000000-0000-4000-8000-000000000001",
@@ -1020,7 +1005,6 @@
    }
   }
  ],
- "lastAutomaticBackupAt": "2026-12-22T09:30:00+09:00",
  "backupDone": {
   "title": "手动备份完成",
   "body": "已保存 手动备份-20261222-093000-U60000.jerreader-backup，文件大小 1.5 MB。"
