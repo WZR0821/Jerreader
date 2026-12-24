@@ -78,6 +78,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.material3.Text
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.ComposeView
@@ -99,6 +100,7 @@ import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.jerreader.android.JerreaderApplication
 import com.jerreader.android.MainActivity
+import com.github.barteksc.pdfviewer.PDFView
 import com.jerreader.android.R
 import com.jerreader.android.data.ReadingAnnotationEntity
 import com.jerreader.android.data.ReadingBookmarkEntity
@@ -575,6 +577,12 @@ class ReaderActivity : AppCompatActivity() {
     private var retryCooldownSource by mutableStateOf<String?>(null)
     private var retryCooldownJob: Job? = null
     private var isExpandingCrossPage by mutableStateOf(false)
+    /** iOS `readerActivityMessage` while a tapped PDF page is being recognized. */
+    private var isRecognizingPdfPage by mutableStateOf(false)
+    /** 翻译, offered where a PDF page was long-pressed; null with no menu. */
+    private var pdfTranslateMenu by mutableStateOf<PdfTranslateMenu?>(null)
+    /** [point] in the navigator view, as a tap is; [inWindow] where the menu points. */
+    private class PdfTranslateMenu(val point: PointF, val inWindow: IntOffset)
     private var anchorTopPx by mutableIntStateOf(0)
     private var anchorBottomPx by mutableIntStateOf(0)
     /** What opened the window on screen (2.10.0): decides its action row and whether handles keep a dragged place. */
@@ -1724,7 +1732,8 @@ class ReaderActivity : AppCompatActivity() {
             !isChromeVisible &&
             currentTranslationState == null &&
             currentWordLookupState == null &&
-            !isExpandingCrossPage
+            !isExpandingCrossPage &&
+            !isRecognizingPdfPage
         if (!shows) return
         LaunchedEffect(Unit) {
             delay(QUICK_TRANSLATION_INDICATOR_AUTO_EXIT_MILLIS)
@@ -2292,7 +2301,9 @@ class ReaderActivity : AppCompatActivity() {
             tapGate = pdfTapGate,
             readingOrigin = ::currentReadingOrigin,
             tapWords = graph.tapWords,
-            onWordTap = { word, sentence, language -> pdfWordController.lookupResolved(word, sentence, language) != null }
+            onWordTap = { word, sentence, language -> pdfWordController.lookupResolved(word, sentence, language) != null },
+            onRecognizing = { isRecognizingPdfPage = it },
+            onReaderError = { readerAlertMessage = it }
         )
         pdfTranslationController = controller
         controller.attach(fragment)
@@ -3521,9 +3532,67 @@ class ReaderActivity : AppCompatActivity() {
                 .padding(top = top),
             contentAlignment = Alignment.TopCenter
         ) {
-            if (isExpandingCrossPage) ReaderActivityPill("正在读取跨页句段…") else ReaderToastHost(cardToast)
+            if (isRecognizingPdfPage) ReaderActivityPill("正在识别本页文字…")
+            else if (isExpandingCrossPage) ReaderActivityPill("正在读取跨页句段…")
+            else ReaderToastHost(cardToast)
         }
         readerAlertMessage?.let { message -> ReaderAlert(message) { readerAlertMessage = null } }
+        pdfTranslateMenu?.let { menu -> PdfTranslateMenuPopup(menu) }
+    }
+
+    /** iOS's edit menu on a scanned page: one item, 翻译, above the finger, below it when there is no room. */
+    @androidx.compose.runtime.Composable
+    private fun PdfTranslateMenuPopup(menu: PdfTranslateMenu) {
+        val gap = with(LocalDensity.current) { 12.dp.roundToPx() }
+        val position = androidx.compose.runtime.remember(menu, gap) {
+            object : androidx.compose.ui.window.PopupPositionProvider {
+                override fun calculatePosition(
+                    anchorBounds: androidx.compose.ui.unit.IntRect,
+                    windowSize: androidx.compose.ui.unit.IntSize,
+                    layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                    popupContentSize: androidx.compose.ui.unit.IntSize
+                ): IntOffset {
+                    val x = (menu.inWindow.x - popupContentSize.width / 2)
+                        .coerceIn(0, maxOf(0, windowSize.width - popupContentSize.width))
+                    val above = menu.inWindow.y - popupContentSize.height - gap
+                    return IntOffset(x, if (above >= systemBarTopPx) above else menu.inWindow.y + gap)
+                }
+            }
+        }
+        androidx.compose.ui.window.Popup(
+            popupPositionProvider = position,
+            onDismissRequest = { pdfTranslateMenu = null },
+            properties = androidx.compose.ui.window.PopupProperties(focusable = true)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(percent = 50),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 6.dp
+            ) {
+                Text(
+                    text = "翻译",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier
+                        .clickable {
+                            pdfTranslateMenu = null
+                            closeReaderWindow()
+                            pdfTranslationController?.translateFromMenu(menu.point)
+                        }
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                )
+            }
+        }
+    }
+
+    /** A long press on a PDF page ([x], [y] in the PDF view): the menu, where iOS shows it. */
+    private fun showPdfTranslateMenu(x: Float, y: Float) {
+        val point = pdfTranslationController?.longPressPoint(x, y) ?: return
+        val view = pdfNavigator?.publicationView ?: return
+        val origin = IntArray(2)
+        view.getLocationInWindow(origin)
+        pdfTranslateMenu = PdfTranslateMenu(
+            point, IntOffset(origin[0] + point.x.roundToInt(), origin[1] + point.y.roundToInt())
+        )
     }
 
     /**
@@ -4366,6 +4435,7 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun resetTransientReaderState() {
         if (isReaderWindowOpen()) beginWindowClosing(intoCharacter = false)
+        pdfTranslateMenu = null
         selectionRects = emptyList()
         hasSelectionAnchor = false
         tapTranslationController?.clearSelection()
@@ -6077,7 +6147,13 @@ class ReaderActivity : AppCompatActivity() {
      */
     private fun pdfiumEngineProvider() = PdfiumEngineProvider(
         // 12 between the pages, as iOS's PDFPreferences.pageSpacing (Pdfium counts it in dp).
-        defaults = PdfiumDefaults(pageSpacing = 12.0, scroll = true)
+        defaults = PdfiumDefaults(pageSpacing = 12.0, scroll = true),
+        listener = object : PdfiumEngineProvider.Listener {
+            // Pdfium's own long press: a second finger or a drag cancels it, and no tap follows it.
+            override fun onConfigurePdfView(configurator: PDFView.Configurator) {
+                configurator.onLongPress { event -> showPdfTranslateMenu(event.x, event.y) }
+            }
+        }
     )
 
     private fun currentBookLanguage(): LanguageCode? {

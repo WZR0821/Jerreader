@@ -37,6 +37,7 @@ import com.jerreader.shared.translation.ReaderTextNormalizer
 import com.jerreader.shared.translation.ReaderTranslationContext
 import com.jerreader.shared.translation.TranslationInputPolicy
 import com.jerreader.shared.translation.ReadingOrigin
+import com.jerreader.shared.translation.TranslationFailure
 import com.jerreader.shared.translation.TranslationRequest
 import com.jerreader.shared.translation.TranslationService
 import com.jerreader.shared.ui.TranslationCardState
@@ -101,7 +102,11 @@ class PdfTapTranslationController(
     private val tapWords: TapWordService? = null,
     private val onWordTap: (suspend (word: String, sentence: String?, language: LanguageCode?) -> Boolean)? = null,
     /** 3.0.0 SPEC 9.4: a tap marked a sentence: the tap, its line boxes, its page and its length (view px). */
-    private val onSentenceTapped: ((PointF, List<RectF>, RectF, Int) -> Unit)? = null
+    private val onSentenceTapped: ((PointF, List<RectF>, RectF, Int) -> Unit)? = null,
+    /** A page a tap asked for is being recognized, or no longer is: 正在识别本页文字… */
+    private val onRecognizing: ((Boolean) -> Unit)? = null,
+    /** A tap's page could not be read: the words for 阅读器提示 ([PdfOcrFailure]). */
+    private val onReaderError: ((String) -> Unit)? = null
 ) : Closeable {
     private val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     private val renderer = PdfRenderer(descriptor)
@@ -129,6 +134,12 @@ class PdfTapTranslationController(
     private var lastSelectionAtPageEdge: Boolean? = null
     private val lastRetryAtMillis = mutableMapOf<String, Long>()
     private val ocrCache = linkedMapOf<OcrCacheKey, PageOcr>()
+    /** PdfRenderer opens one page at a time; a render no longer wanted still runs to its end. */
+    private val renderLock = Any()
+    /** The request whose page is being recognized; null with none. */
+    private var recognizingToken: Long? = null
+    /** The last request that ended in a message of its own, so it is not also a tap on nothing. */
+    private var reportedToken: Long? = null
 
     private data class OcrCacheKey(
         val pageIndex: Int,
@@ -171,7 +182,9 @@ class PdfTapTranslationController(
         /** [lines] in the page's normalized coordinate space (0..1). */
         val normalizedLines: List<RectF> = emptyList(),
         /** The text takes in the page's first or last line (2.5.0): it may run on from or onto the next page. */
-        val atPageEdge: Boolean = false
+        val atPageEdge: Boolean = false,
+        /** Longer than one translation takes: the card says so and nothing is sent. */
+        val tooLong: Boolean = false
     )
 
     private val inputListener = object : InputListener {
@@ -204,7 +217,7 @@ class PdfTapTranslationController(
                     job?.cancel()
                     job = scope.launch {
                         if (turnOnBlank(event.point)) return@launch
-                        if (!lookupWordAt(event.point)) onBlankTap?.invoke()
+                        if (!lookupWordAt(event.point) && reportedToken != requestToken) onBlankTap?.invoke()
                     }
                     return true
                 }
@@ -212,17 +225,45 @@ class PdfTapTranslationController(
                 onBlankTap?.invoke()
                 return onBlankTap != null
             }
-            invalidateForNewTap()
-            lastTapPoint = PointF(event.point.x, event.point.y)
-            requestToken++
-            job?.cancel()
-            job = scope.launch {
-                if (turnOnBlank(event.point)) return@launch
-                if (translateAt(event.point) == null) onBlankTap?.invoke()
-            }
+            translateTapped(PointF(event.point.x, event.point.y), turnsBlank = true)
             return true
         }
     }
+
+    /** A new request for the sentence at [point]; [turnsBlank] as a tap, which may turn the page on blank paper. */
+    private fun translateTapped(point: PointF, turnsBlank: Boolean) {
+        invalidateForNewTap()
+        lastTapPoint = PointF(point.x, point.y)
+        requestToken++
+        job?.cancel()
+        job = scope.launch {
+            if (turnsBlank && turnOnBlank(point)) return@launch
+            if (translateAt(point) == null && reportedToken != requestToken) onBlankTap?.invoke()
+        }
+    }
+
+    /**
+     * iOS `handleOCRLongPress`: a long press at [x], [y] of the PDF view, as a point of the navigator
+     * view (where taps are told), or null when it is on no page. Main thread.
+     */
+    fun longPressPoint(x: Float, y: Float): PointF? {
+        val root = navigator?.publicationView ?: return null
+        val pdfView = actualPdfView() ?: return null
+        val rootLocation = IntArray(2)
+        val pdfLocation = IntArray(2)
+        root.getLocationInWindow(rootLocation)
+        pdfView.getLocationInWindow(pdfLocation)
+        val point = PointF(x + pdfLocation[0] - rootLocation[0], y + pdfLocation[1] - rootLocation[1])
+        val current = currentPageIndex()
+        return point.takeIf {
+            (current - 1..current + 1).any { index ->
+                pageRectFor(index, root.width, root.height)?.contains(point.x, point.y) == true
+            }
+        }
+    }
+
+    /** 翻译 of the long-press menu: the sentence or paragraph there, 轻点翻译 on or off (iOS `translateSentence`). */
+    fun translateFromMenu(point: PointF) = translateTapped(point, turnsBlank = false)
 
     fun attach(navigator: PdfNavigatorFragment<*, *>) {
         detach()
@@ -236,6 +277,7 @@ class PdfTapTranslationController(
         job?.cancel()
         job = null
         requestToken++
+        setRecognizing(null)
         lastRequest = null
         lastTapPoint = null
         lastSelectionGeometry = null
@@ -282,14 +324,18 @@ class PdfTapTranslationController(
         val viewWidth = navigator.publicationView.width
         val viewHeight = navigator.publicationView.height
         val (pageIndex, pageRect) = pageUnder(point, viewWidth, viewHeight) ?: return null
+        val ocr = recognizeForTap(pageIndex, viewWidth, viewHeight, token) ?: return null
         val extracted = extractText(
-            pageIndex = pageIndex,
+            ocr = ocr,
             point = point,
-            viewWidth = viewWidth,
-            viewHeight = viewHeight,
             pageRect = pageRect,
             unit = settings.preferences.value.quickTranslationUnit
         ) ?: return null
+        if (token != requestToken) return null
+        if (extracted.bounds.isEmpty) {
+            report(PdfOcrFailure.TEXT_NOT_LOCATED, token)
+            return null
+        }
         lastSelectionGeometry = RectF(extracted.normalizedBounds)
         lastSelectionLines = extracted.normalizedLines.ifEmpty { listOf(extracted.normalizedBounds) }
             .map(::RectF)
@@ -306,7 +352,48 @@ class PdfTapTranslationController(
             targetLanguage = preferences.targetLanguage,
             context = extracted.context
         )
+        if (extracted.tooLong) {
+            // iOS `requestTranslation`: said on the card, nothing is sent.
+            lastRequest = request
+            val state = TranslationCardState.Failure(
+                sourceText = request.text,
+                message = TranslationCardStreaming.cardMessage(TranslationFailure.TextTooLong).orEmpty(),
+                canRetry = false
+            )
+            publish(state)
+            return state
+        }
         return translate(request, token)
+    }
+
+    /**
+     * The page a tap asks for (iOS `translateOCRSentence`): 正在识别本页文字… while a page not yet
+     * read is recognized, and the reason when it cannot be. Null then.
+     */
+    private suspend fun recognizeForTap(pageIndex: Int, viewWidth: Int, viewHeight: Int, token: Long): PageOcr? {
+        val key = OcrCacheKey(pageIndex, viewWidth, viewHeight, ocrLanguageHint())
+        if (synchronized(ocrCache) { key !in ocrCache }) setRecognizing(token)
+        var failure: PdfOcrFailure? = null
+        val page = try {
+            ocrPage(pageIndex, viewWidth, viewHeight) { failure = it }
+        } finally {
+            if (recognizingToken == token) setRecognizing(null)
+        }
+        failure?.let { report(it, token) }
+        return page
+    }
+
+    private fun setRecognizing(token: Long?) {
+        if (recognizingToken == token) return
+        recognizingToken = token
+        onRecognizing?.invoke(token != null)
+    }
+
+    /** Says why, unless the request is no longer the one on screen. */
+    private fun report(failure: PdfOcrFailure, token: Long) {
+        if (token != requestToken) return
+        reportedToken = token
+        onReaderError?.invoke(failure.message)
     }
 
     /**
@@ -361,9 +448,8 @@ class PdfTapTranslationController(
         val viewWidth = navigator.publicationView.width
         val viewHeight = navigator.publicationView.height
         val (pageIndex, pageRect) = pageUnder(point, viewWidth, viewHeight) ?: return false
+        val ocr = recognizeForTap(pageIndex, viewWidth, viewHeight, token) ?: return false
         val hit = withContext(Dispatchers.Default) {
-            if (viewWidth <= 0 || viewHeight <= 0 || renderer.pageCount <= 0) return@withContext null
-            val ocr = ocrPage(pageIndex, viewWidth, viewHeight) ?: return@withContext null
             val pdfLines = ocr.selectionLines
             if (pdfLines.isEmpty()) return@withContext null
             val pageHasKana = ocr.fullText.any { char -> char in 'ぁ'..'ゖ' || char in 'ァ'..'ヺ' }
@@ -478,7 +564,7 @@ class PdfTapTranslationController(
         } ?: run {
             val dimensions = withContext(Dispatchers.IO) {
                 runCatching {
-                    renderer.openPage(pageIndex).use { page -> page.width to page.height }
+                    synchronized(renderLock) { renderer.openPage(pageIndex).use { page -> page.width to page.height } }
                 }.getOrNull()
             } ?: return null
             fittedPageRect(
@@ -500,6 +586,7 @@ class PdfTapTranslationController(
         job?.cancel()
         job = null
         requestToken++
+        setRecognizing(null)
         lastRequest = null
         lastTapPoint = null
         lastSelectionGeometry = null
@@ -515,6 +602,7 @@ class PdfTapTranslationController(
         job?.cancel()
         job = null
         requestToken++
+        setRecognizing(null)
         lastRequest = null
         lastTapPoint = null
         lastSelectionGeometry = null
@@ -558,7 +646,9 @@ class PdfTapTranslationController(
     /** A scanned page's text, misread marks put back (2.5.0 §2), with what was recognised. */
     private suspend fun recognizePage(pageIndex: Int): Pair<String, PageOcr>? {
         val page = withContext(Dispatchers.IO) {
-            runCatching { renderer.openPage(pageIndex).use { it.width to it.height } }.getOrNull()
+            runCatching {
+                synchronized(renderLock) { renderer.openPage(pageIndex).use { it.width to it.height } }
+            }.getOrNull()
         } ?: return null
         val ocr = ocrPage(pageIndex, page.first, page.second) ?: return null
         val text = ReaderTextNormalizer.normalized(repairedOcrText(ocr.fullText, ocr))
@@ -592,42 +682,51 @@ class PdfTapTranslationController(
     private suspend fun ocrPage(
         pageIndex: Int,
         viewWidth: Int,
-        viewHeight: Int
+        viewHeight: Int,
+        onFailure: (PdfOcrFailure) -> Unit = {}
     ): PageOcr? = withContext(Dispatchers.Default) {
         if (viewWidth <= 0 || viewHeight <= 0 || renderer.pageCount <= 0) {
             return@withContext null
         }
         val key = OcrCacheKey(pageIndex, viewWidth, viewHeight, ocrLanguageHint())
         synchronized(ocrCache) { ocrCache[key] }?.let { return@withContext it }
+        var failure = PdfOcrFailure.PAGE_UNREADABLE
         val rendered = withContext(Dispatchers.IO) {
             runCatching {
-                renderer.openPage(pageIndex).use { page ->
-                    val pageWidth = page.width.coerceAtLeast(1)
-                    val pageHeight = page.height.coerceAtLeast(1)
-                    val viewportScale = min(
-                        viewWidth.toFloat() / pageWidth,
-                        viewHeight.toFloat() / pageHeight
-                    )
-                    // Guarantee >= 2200px on the long edge (matching iOS OCR fidelity for
-                    // two-column papers and small print), capped at 3200px to stay memory-safe.
-                    val longEdge = maxOf(pageWidth, pageHeight).toFloat()
-                    val minQualityScale = 2200f / longEdge
-                    val maxSafeScale = (3200f / longEdge).coerceAtLeast(0.01f)
-                    val minBound = minOf(0.25f, maxSafeScale)
-                    val scale = maxOf(viewportScale, minQualityScale).coerceIn(minBound, maxSafeScale)
-                    val width = (pageWidth * scale).toInt().coerceAtLeast(1)
-                    val height = (pageHeight * scale).toInt().coerceAtLeast(1)
-                    createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap ->
-                        // A new bitmap is transparent and PdfRenderer does not
-                        // paint a page background. Pages without their own fill
-                        // (most exported documents) would reach the recognizer
-                        // as black text on transparent black.
-                        bitmap.eraseColor(Color.WHITE)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                synchronized(renderLock) {
+                    renderer.openPage(pageIndex).use { page ->
+                        failure = PdfOcrFailure.IMAGE_FAILED
+                        val pageWidth = page.width.coerceAtLeast(1)
+                        val pageHeight = page.height.coerceAtLeast(1)
+                        val viewportScale = min(
+                            viewWidth.toFloat() / pageWidth,
+                            viewHeight.toFloat() / pageHeight
+                        )
+                        // Guarantee >= 2200px on the long edge (matching iOS OCR fidelity for
+                        // two-column papers and small print), capped at 3200px to stay memory-safe.
+                        val longEdge = maxOf(pageWidth, pageHeight).toFloat()
+                        val minQualityScale = 2200f / longEdge
+                        val maxSafeScale = (3200f / longEdge).coerceAtLeast(0.01f)
+                        val minBound = minOf(0.25f, maxSafeScale)
+                        val scale = maxOf(viewportScale, minQualityScale).coerceIn(minBound, maxSafeScale)
+                        val width = (pageWidth * scale).toInt().coerceAtLeast(1)
+                        val height = (pageHeight * scale).toInt().coerceAtLeast(1)
+                        createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap ->
+                            // A new bitmap is transparent and PdfRenderer does not
+                            // paint a page background. Pages without their own fill
+                            // (most exported documents) would reach the recognizer
+                            // as black text on transparent black.
+                            bitmap.eraseColor(Color.WHITE)
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        }
                     }
                 }
             }.getOrNull()
-        } ?: return@withContext null
+        }
+        if (rendered == null) {
+            onFailure(failure)
+            return@withContext null
+        }
         val result = try {
             val preferred = ocrLanguageHint()
             val candidates = when (preferred) {
@@ -657,6 +756,8 @@ class PdfTapTranslationController(
         } finally {
             rendered.recycle()
         }
+        // Every recognizer failed; a page with no text on it is a result with no lines.
+        if (result == null) onFailure(PdfOcrFailure.RECOGNITION_FAILED)
         if (result != null) {
             synchronized(ocrCache) {
                 ocrCache[key] = result
@@ -720,15 +821,11 @@ class PdfTapTranslationController(
     }
 
     private suspend fun extractText(
-        pageIndex: Int,
+        ocr: PageOcr,
         point: PointF,
-        viewWidth: Int,
-        viewHeight: Int,
         pageRect: RectF,
         unit: QuickTranslationUnit
     ): ExtractedText? = withContext(Dispatchers.Default) {
-        if (viewWidth <= 0 || viewHeight <= 0 || renderer.pageCount <= 0) return@withContext null
-        val ocr = ocrPage(pageIndex, viewWidth, viewHeight) ?: return@withContext null
         if (!pageRect.contains(point.x, point.y)) return@withContext null
         val bitmapPoint = PointF(
             (point.x - pageRect.left) / pageRect.width() * ocr.width,
@@ -761,7 +858,8 @@ class PdfTapTranslationController(
             normalizedBounds = normalized(selected.bounds),
             lines = selected.lines.map(::inView),
             normalizedLines = selected.lines.map(::normalized),
-            atPageEdge = selected.atPageEdge
+            atPageEdge = selected.atPageEdge,
+            tooLong = selected.tooLong
         )
     }
 
@@ -795,8 +893,14 @@ class PdfTapTranslationController(
                 PdfOcrTextSelector.sentence(tapX, tapY, pdfLines, language, paperMode)
             }
             ) ?: return null
-        val validated = runCatching { TranslationInputPolicy.validate(selection.text) }.getOrNull()
-            ?: return null
+        var tooLong = false
+        val validated = try {
+            TranslationInputPolicy.validate(selection.text)
+        } catch (error: TranslationFailure) {
+            if (error != TranslationFailure.TextTooLong) return null
+            tooLong = true
+            selection.text.trim()
+        }
         // One box per OCR line (2.5.0): the highlight is their outline, which
         // steps in at a short first or last line, not one box round them all.
         fun inBitmap(box: PdfOcrBox) = RectF(
@@ -807,7 +911,8 @@ class PdfTapTranslationController(
         )
         val lineBoxes = selection.boxes.map(::inBitmap)
         val bounds = RectF().also { result -> lineBoxes.forEach { result.union(it) } }
-        if (bounds.isEmpty) return null
+        // No box to put it on: the caller says so.
+        if (bounds.isEmpty) return ExtractedText(text = validated, bounds = bounds, normalizedBounds = RectF())
         val context = selection.translationContext(validated)
         // The page's first and last line (of the column read, in 论文双栏模式):
         // a passage on either may be half a sentence cut by the page.
@@ -842,7 +947,8 @@ class PdfTapTranslationController(
                 (bounds.right / pageWidth).coerceIn(0f, 1f),
                 (bounds.bottom / pageHeight).coerceIn(0f, 1f)
             ),
-            lines = lineBoxes.filterNot { it.isEmpty }
+            lines = lineBoxes.filterNot { it.isEmpty },
+            tooLong = tooLong
         )
     }
 
@@ -873,7 +979,7 @@ class PdfTapTranslationController(
             service = translationService,
             isCurrent = { token == requestToken },
             publish = ::publish,
-            unavailableMessage = "未能识别或翻译这一页，请稍后重试。"
+            unavailableMessage = "翻译失败，请重试。"
         )
     }
 
