@@ -39,6 +39,18 @@ object ReaderWindowPlacement {
 
     data class Point(val x: Double, val y: Double)
 
+    data class Size(val width: Double, val height: Double)
+
+    /** The window's two bottom corners, the ones the reader can drag to resize it (3.0.0 SPEC 9.8). */
+    enum class Corner(val raw: String) {
+        BOTTOM_LEFT("bottomLeft"),
+        BOTTOM_RIGHT("bottomRight");
+
+        companion object {
+            fun fromRaw(raw: String): Corner? = entries.firstOrNull { it.raw == raw }
+        }
+    }
+
     enum class Kind(val raw: String) {
         WORD("word"),
         TRANSLATION("translation");
@@ -87,6 +99,10 @@ object ReaderWindowPlacement {
      * no such row, and for the translation window, whose own 划线/拷贝 row counts within its cap.
      * Only [shared/parity/reader_window_placement.json]'s `footerCases` use it so far; the Swift twin has
      * not taken it up yet.
+     * [userSize] (3.0.0 SPEC 9.8) is the size the reader dragged the window to; null (and a
+     * non-finite size) sizes it automatically. With it the window is that size, held between
+     * 200 x 108 and the safe area, its top left at [userOrigin] (null: where the automatic window
+     * starts), and it is not moved off the selection.
      */
     data class Input(
         val screenWidth: Double,
@@ -105,7 +121,8 @@ object ReaderWindowPlacement {
         val userOrigin: Point? = null,
         val prefersBelow: Boolean? = null,
         val paragraph: Boolean = false,
-        val footerHeight: Double = 0.0
+        val footerHeight: Double = 0.0,
+        val userSize: Size? = null
     )
 
     /**
@@ -122,6 +139,9 @@ object ReaderWindowPlacement {
     )
 
     const val MINIMUM_HEIGHT = 108.0
+
+    /** The narrowest a window the reader resizes may get (SPEC 9.8). */
+    const val USER_MINIMUM_WIDTH = 200.0
     const val TRANSLATION_MAXIMUM_WIDTH = 320.0
     const val TRANSLATION_SCREEN_MARGIN = 32.0
     const val WORD_MINIMUM_WIDTH = 200.0
@@ -357,12 +377,67 @@ object ReaderWindowPlacement {
                 ?: initial
         } else initial
 
+        // A size of the reader's own: exactly that, within the safe area. The
+        // edge and anchor stay the automatic ones.
+        val size = input.userSize
+        if (size != null && size.width.isFinite() && size.height.isFinite()) {
+            val origin = input.userOrigin ?: Point(placed.frame.x, placed.frame.y)
+            val frame = userFrame(size, origin, safe)
+            return placed.copy(
+                frame = frame,
+                bodyVisibleHeight = max(frame.height - header, 0.0),
+                needsScroll = content > frame.height + EPSILON
+            )
+        }
+
         val origin = input.userOrigin ?: return placed
         val moved = placed.frame.copy(
             x = clampX(origin.x, placed.frame.width),
             y = clampY(origin.y, placed.frame.height)
         )
         return placed.copy(frame = settledFrame(moved, safe, left, right, input.selection, input.focus))
+    }
+
+    /**
+     * The rectangle of a window whose size the reader chose (SPEC 9.8): not below 200 x 108, not
+     * past [safe] (which wins when it is smaller than that), moved only as far as needed to be
+     * inside [safe].
+     */
+    fun userFrame(size: Size, origin: Point, safe: Rect): Rect {
+        val width = min(max(size.width, USER_MINIMUM_WIDTH), max(safe.width, 1.0))
+        val height = min(max(size.height, MINIMUM_HEIGHT), max(safe.height, 1.0))
+        return Rect(
+            x = min(max(origin.x, safe.minX), max(safe.minX, safe.maxX - width)),
+            y = min(max(origin.y, safe.minY), max(safe.minY, safe.maxY - height)),
+            width = width,
+            height = height
+        )
+    }
+
+    /**
+     * Where a corner drag puts the window: [start] is its frame when the drag began and [dx] / [dy]
+     * the finger's whole movement since then (not the last step). The opposite top corner stays put;
+     * only a window that has to grow to the minimum (a narrow side window at the screen's edge) is
+     * pushed back inside [safe]. The result goes back in as `userOrigin` and `userSize`.
+     */
+    fun resized(start: Rect, corner: Corner, dx: Double, dy: Double, safe: Rect): Rect {
+        if (!start.isUsable || !safe.isUsable) return start
+        val moveX = if (dx.isFinite()) dx else 0.0
+        val moveY = if (dy.isFinite()) dy else 0.0
+        val dragsRight = corner == Corner.BOTTOM_RIGHT
+        val minimumWidth = min(USER_MINIMUM_WIDTH, safe.width)
+        val widest = if (dragsRight) safe.maxX - start.minX else start.maxX - safe.minX
+        val width = min(
+            max(start.width + if (dragsRight) moveX else -moveX, minimumWidth),
+            max(widest, minimumWidth)
+        )
+        val minimum = min(MINIMUM_HEIGHT, safe.height)
+        val height = min(max(start.height + moveY, minimum), max(safe.maxY - start.minY, minimum))
+        return userFrame(
+            Size(width, height),
+            Point(if (dragsRight) start.minX else start.maxX - width, start.minY),
+            safe
+        )
     }
 
     // Dragging keeps the measured size. On release, one axis is enough to

@@ -37,12 +37,33 @@ class ReaderWindowParityTest {
         checkPlacementCases(fixture.getJSONObject("defaults"), cases)
     }
 
+    /** 3.0.0 SPEC 9.8: dragging a bottom corner. */
+    @Test
+    fun cornerResizeMatchesTheFixture() {
+        val cases = fixture("reader_window_placement.json").getJSONObject("resizeCases").getJSONArray("cases").objects()
+        assertTrue(cases.size >= 8, "at least 8 resize cases")
+        cases.forEach { case ->
+            val name = case.getString("name")
+            val corner = assertNotNull(ReaderWindowPlacement.Corner.fromRaw(case.getString("corner")), "$name: corner")
+            val delta = doubles(case.getJSONArray("delta"))
+            val output = ReaderWindowPlacement.resized(
+                rect(case.getJSONArray("start")), corner, delta[0], delta[1], rect(case.getJSONArray("safe"))
+            )
+            val frame = doubles(case.getJSONObject("expected").getJSONArray("frame"))
+            val actual = listOf(output.x, output.y, output.width, output.height)
+            listOf("x", "y", "width", "height").forEachIndexed { index, label ->
+                assertEquals(frame[index], actual[index], tolerance, "$name: resized $label")
+            }
+        }
+    }
+
     private fun checkPlacementCases(defaults: JSONObject, cases: List<JSONObject>) {
         cases.forEach { case ->
             val name = case.getString("name")
             val input = merged(defaults, case.getJSONObject("input"))
             val screen = doubles(input.getJSONArray("screen"))
             val rawOrigin = input.optJSONArray("userOrigin")
+            val rawSize = input.optJSONArray("userSize")
             val placement = ReaderWindowPlacement.Input(
                 screenWidth = screen[0],
                 screenHeight = screen[1],
@@ -64,7 +85,8 @@ class ReaderWindowParityTest {
                 userOrigin = rawOrigin?.let { ReaderWindowPlacement.Point(it.getDouble(0), it.getDouble(1)) },
                 prefersBelow = if (input.isNull("prefersBelow")) null else input.getBoolean("prefersBelow"),
                 paragraph = input.optBoolean("paragraph", false),
-                footerHeight = input.optDouble("footerHeight", 0.0)
+                footerHeight = input.optDouble("footerHeight", 0.0),
+                userSize = rawSize?.let { ReaderWindowPlacement.Size(it.getDouble(0), it.getDouble(1)) }
             )
             val output = ReaderWindowPlacement.place(placement)
             val expected = case.getJSONObject("expected")

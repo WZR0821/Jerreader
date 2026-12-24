@@ -44,6 +44,10 @@ struct ReaderWindowTests {
         let footerCases = (window["footerCases"] as? [String: Any])?["cases"] as? [[String: Any]] ?? []
         expect(footerCases.count >= 3, "at least 3 footer cases")
         footerCases.forEach { checkPlacement($0, defaults: windowDefaults) }
+        // 3.0.0 SPEC 9.8: dragging a bottom corner.
+        let resizeCases = (window["resizeCases"] as? [String: Any])?["cases"] as? [[String: Any]] ?? []
+        expect(resizeCases.count >= 8, "at least 8 resize cases")
+        resizeCases.forEach(checkResize)
 
         let tap = load("reader_tap_arbitration.json")
         let tapCases = tap["cases"] as? [[String: Any]] ?? []
@@ -123,6 +127,9 @@ struct ReaderWindowTests {
         input.prefersBelow = bool(merged["prefersBelow"])
         input.paragraph = bool(merged["paragraph"]) ?? false
         input.footerHeight = number(merged["footerHeight"]) ?? 0
+        if let size = numbers(merged["userSize"]), size.count == 2 {
+            input.userSize = .init(width: size[0], height: size[1])
+        }
 
         let output = ReaderWindowPlacement.place(input)
         let actual = [output.frame.x, output.frame.y, output.frame.width, output.frame.height]
@@ -138,6 +145,26 @@ struct ReaderWindowTests {
                "\(name): body \(output.bodyVisibleHeight) expected \(String(describing: number(expected["bodyVisibleHeight"])))")
         expect(output.needsScroll == bool(expected["needsScroll"]),
                "\(name): needsScroll \(output.needsScroll)")
+    }
+
+    static func checkResize(_ item: [String: Any]) {
+        let name = item["name"] as? String ?? "?"
+        guard let start = rect(item["start"]),
+              let corner = string(item["corner"]).flatMap(ReaderWindowPlacement.Corner.init(rawValue:)),
+              let delta = numbers(item["delta"]), delta.count == 2,
+              let safe = rect(item["safe"]),
+              let expected = rect((item["expected"] as? [String: Any])?["frame"])
+        else {
+            fail("\(name): the case is malformed")
+            return
+        }
+        let output = ReaderWindowPlacement.resized(start, corner: corner, dx: delta[0], dy: delta[1], safe: safe)
+        let actual = [output.x, output.y, output.width, output.height]
+        let wanted = [expected.x, expected.y, expected.width, expected.height]
+        for (index, label) in ["x", "y", "width", "height"].enumerated() {
+            expect(abs(actual[index] - wanted[index]) <= tolerance,
+                   "\(name): resized \(label) \(actual[index]) expected \(wanted[index])")
+        }
     }
 
     // MARK: Tap

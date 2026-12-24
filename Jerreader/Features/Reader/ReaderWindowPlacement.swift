@@ -45,6 +45,17 @@ enum ReaderWindowPlacement {
         var y: Double
     }
 
+    struct Size: Equatable, Sendable {
+        var width: Double
+        var height: Double
+    }
+
+    /// The window's two bottom corners, the ones the reader can drag to resize it (3.0.0 SPEC 9.8).
+    enum Corner: String, Sendable {
+        case bottomLeft
+        case bottomRight
+    }
+
     enum Kind: String, Sendable {
         case word
         case translation
@@ -99,6 +110,12 @@ enum ReaderWindowPlacement {
         /// scrolling body leaves the body as tall as it was. Zero for a
         /// window without such a row and for the translation window.
         var footerHeight: Double
+        /// 3.0.0 SPEC 9.8: the size the reader dragged the window to; nil (and
+        /// a non-finite size) sizes it automatically. With it the window is
+        /// that size, held between 200 x 108 and the safe area, its top left at
+        /// `userOrigin` (nil: where the automatic window starts), and it is not
+        /// moved off the selection.
+        var userSize: Size?
 
         init(
             screenWidth: Double,
@@ -117,7 +134,8 @@ enum ReaderWindowPlacement {
             userOrigin: Point? = nil,
             prefersBelow: Bool? = nil,
             paragraph: Bool = false,
-            footerHeight: Double = 0
+            footerHeight: Double = 0,
+            userSize: Size? = nil
         ) {
             self.screenWidth = screenWidth
             self.screenHeight = screenHeight
@@ -136,6 +154,7 @@ enum ReaderWindowPlacement {
             self.prefersBelow = prefersBelow
             self.paragraph = paragraph
             self.footerHeight = footerHeight
+            self.userSize = userSize
         }
     }
 
@@ -153,6 +172,8 @@ enum ReaderWindowPlacement {
     // MARK: Constants (see the notes for where each comes from)
 
     static let minimumHeight = 108.0
+    /// The narrowest a window the reader resizes may get (SPEC 9.8).
+    static let userMinimumWidth = 200.0
     static let translationMaximumWidth = 320.0
     static let translationScreenMargin = 32.0
     static let wordWidthRange = 200.0...280.0
@@ -430,6 +451,16 @@ enum ReaderWindowPlacement {
             }
         }
 
+        // A size of the reader's own: exactly that, within the safe area. The
+        // edge and anchor stay the automatic ones.
+        if let size = input.userSize, size.width.isFinite, size.height.isFinite {
+            let origin = input.userOrigin ?? Point(x: result.frame.x, y: result.frame.y)
+            result.frame = userFrame(size: size, origin: origin, safe: safe)
+            result.bodyVisibleHeight = max(result.frame.height - header, 0)
+            result.needsScroll = content > result.frame.height + epsilon
+            return result
+        }
+
         if let origin = input.userOrigin {
             result.frame.x = clampX(origin.x, result.frame.width)
             result.frame.y = clampY(origin.y, result.frame.height)
@@ -437,6 +468,47 @@ enum ReaderWindowPlacement {
                                         selection: input.selection, focus: input.focus)
         }
         return result
+    }
+
+    // MARK: Resizing (SPEC 9.8)
+
+    /// The rectangle of a window whose size the reader chose: not below
+    /// 200 x 108, not past `safe` (which wins when it is smaller than that),
+    /// moved only as far as needed to be inside `safe`.
+    static func userFrame(size: Size, origin: Point, safe: Rect) -> Rect {
+        let width = min(max(size.width, userMinimumWidth), max(safe.width, 1))
+        let height = min(max(size.height, minimumHeight), max(safe.height, 1))
+        return Rect(
+            x: min(max(origin.x, safe.minX), max(safe.minX, safe.maxX - width)),
+            y: min(max(origin.y, safe.minY), max(safe.minY, safe.maxY - height)),
+            width: width,
+            height: height
+        )
+    }
+
+    /// Where a corner drag puts the window: `start` is its frame when the drag
+    /// began and `dx` / `dy` the finger's whole movement since then (not the
+    /// last step). The opposite top corner stays put; only a window that has to
+    /// grow to the minimum (a narrow side window at the screen's edge) is pushed
+    /// back inside `safe`. The result goes back in as `userOrigin` and `userSize`.
+    static func resized(_ start: Rect, corner: Corner, dx: Double, dy: Double, safe: Rect) -> Rect {
+        guard start.isUsable, safe.isUsable else { return start }
+        let moveX = dx.isFinite ? dx : 0
+        let moveY = dy.isFinite ? dy : 0
+        let dragsRight = corner == .bottomRight
+        let minimumWidth = min(userMinimumWidth, safe.width)
+        let widest = dragsRight ? safe.maxX - start.minX : start.maxX - safe.minX
+        let width = min(
+            max(start.width + (dragsRight ? moveX : -moveX), minimumWidth),
+            max(widest, minimumWidth)
+        )
+        let minimum = min(minimumHeight, safe.height)
+        let height = min(max(start.height + moveY, minimum), max(safe.maxY - start.minY, minimum))
+        return userFrame(
+            size: Size(width: width, height: height),
+            origin: Point(x: dragsRight ? start.minX : start.maxX - width, y: start.minY),
+            safe: safe
+        )
     }
 
     // Mirror Kotlin. Keep the measured size and use only one axis to
