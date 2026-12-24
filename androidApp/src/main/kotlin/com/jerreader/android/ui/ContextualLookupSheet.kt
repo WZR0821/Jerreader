@@ -237,7 +237,7 @@ fun ContextualLookupSheet(
                 val favorite = !snapshot.isFavorite
                 check(onFavorite(snapshot, favorite)) { "词条已删除，请重新查询。" }
                 ensureActive()
-                if (revision == token) record = snapshot.copy(isFavorite = favorite)
+                if (revision == token) { record = snapshot.copy(isFavorite = favorite) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { if (revision == token) alert = "无法更新收藏" to (error.message ?: "请稍后重试。") }
         }

@@ -3002,10 +3002,14 @@ class ReaderActivity : AppCompatActivity() {
                     dialog.dismiss()
                 },
                 onSelectBookmark = { id ->
-                    bookmarks.firstOrNull { it.id == id }?.let { record ->
+                    val record = bookmarks.firstOrNull { it.id == id }
+                    if (record != null) {
                         val locator = parseLocator(record.locatorJson)
-                        if (locator != null) navigateToLocator(locator)
-                        else readerAlertMessage = "这个书签的位置已经无法读取。"
+                        if (locator != null) {
+                            navigateToLocator(locator)
+                        } else {
+                            readerAlertMessage = "这个书签的位置已经无法读取。"
+                        }
                     }
                     dialog.dismiss()
                 },
@@ -3016,10 +3020,14 @@ class ReaderActivity : AppCompatActivity() {
                     }
                 },
                 onSelectAnnotation = { id ->
-                    annotations.firstOrNull { it.id == id }?.let { record ->
+                    val record = annotations.firstOrNull { it.id == id }
+                    if (record != null) {
                         val locator = parseLocator(record.locatorJson)
-                        if (locator != null) navigateToLocator(locator)
-                        else readerAlertMessage = "这个批注的位置已经无法读取。"
+                        if (locator != null) {
+                            navigateToLocator(locator)
+                        } else {
+                            readerAlertMessage = "这个批注的位置已经无法读取。"
+                        }
                     }
                     dialog.dismiss()
                 },

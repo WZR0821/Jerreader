@@ -2077,7 +2077,7 @@ class ComicReaderSession(
         if (this.card?.id != card.id) return null
         if (fresh == null) {
             // iOS `按X没有读出字`; 自动 is what iOS calls its own choice.
-            val choice = card.sourceChoice?.let(TranslationCardLanguagePolicy::name) ?: "自动"
+            val choice = card.sourceChoice?.let { TranslationCardLanguagePolicy.name(it) } ?: "自动"
             showNotice("按${choice}没有读出字，仍用原来的读法")
             return card
         }
