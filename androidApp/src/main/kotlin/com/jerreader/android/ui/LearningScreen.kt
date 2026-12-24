@@ -870,14 +870,6 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                 }
 
             }
-            if (inputCharacterCount > mode.maximumCharacterCount) {
-                Text(
-                    "当前模式一次最多翻译 ${mode.maximumCharacterCount} 个字符，请缩短原文或切换模式。",
-                    color = palette.vermilion,
-                    style = JerreaderLearningType.footnote,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
-                )
-            }
         }
 
         InputFooter(Modifier.fillMaxWidth().drawWithContent {
