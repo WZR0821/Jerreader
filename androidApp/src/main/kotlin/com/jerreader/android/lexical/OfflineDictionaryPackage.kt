@@ -192,7 +192,7 @@ class OfflineDictionaryPackageStore(
             }
             ensureActive()
             check(staging.renameTo(index)) { "词典安装失败，已有词典保留。" }
-            mutableStatus.value = OfflinePackageStatus(true, message = "已安装，可以离线查词。")
+            mutableStatus.value = OfflinePackageStatus(true)
         } catch (e: CancellationException) {
             mutableStatus.value = OfflinePackageStatus(index.isFile, message = "已取消，原有词典保留。")
             throw e
@@ -205,7 +205,7 @@ class OfflineDictionaryPackageStore(
         if (!installing.compareAndSet(false, true)) return@withContext
         try {
             val success = !index.exists() || index.delete()
-            mutableStatus.value = OfflinePackageStatus(index.isFile, message = if (success) "词典包已删除。" else "删除失败，请重试。")
+            mutableStatus.value = OfflinePackageStatus(index.isFile, message = if (success) null else "删除失败，请重试。")
         } finally { installing.set(false) }
     }
 
