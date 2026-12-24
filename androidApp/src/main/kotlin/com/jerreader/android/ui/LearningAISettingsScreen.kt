@@ -132,7 +132,7 @@ internal fun LearningAISettingsPage(
             notice = "通知没有开启。请到 系统设置 › 通知 › Jerreader 允许后再打开。"
         } else when (action) {
             "reminder" -> { setSettings { it.copy(reminderEnabled = true) }; notice = null }
-            "test" -> { notice = if (reminder.sendTestNotification()) null else "通知被系统关闭了，没有发出测试通知。" }
+            "test" -> { notice = if (reminder.sendTestNotification()) null else "通知没有开启，请在系统设置里允许。" }
         }
     }
 
@@ -281,7 +281,7 @@ internal fun LearningAISettingsPage(
                             pendingAction = "test"
                             permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                         } else {
-                            notice = if (reminder.sendTestNotification()) "已发送，稍等一秒。" else "通知被系统关闭了，没有发出测试通知。"
+                            notice = if (reminder.sendTestNotification()) "已发送，稍等一秒。" else "通知没有开启，请在系统设置里允许。"
                         }
                     },
                     modifier = Modifier.testTag("learningAI-testNotification"),
