@@ -390,6 +390,11 @@ struct ProviderDetailView: View {
             Section {
                 Button("删除这个供应商", role: .destructive) { confirmDelete = true }
                     .disabled(isActive).accessibilityIdentifier("deleteProviderButton")
+                    .confirmationDialog("删除 \(entry.displayName)？", isPresented: $confirmDelete, titleVisibility: .visible) {
+                        Button("删除", role: .destructive) { remove() }
+                    } message: {
+                        Text("它的 API Key、地址和模型设置都会从本机移除，无法恢复。")
+                    }
             } footer: {
                 if isActive { Text("正在用的供应商不能删除。先用“换模型”换到别的供应商。") }
             }
@@ -408,11 +413,6 @@ struct ProviderDetailView: View {
         }
         .sheet(isPresented: $showAddModel) {
             AddModelView(store: store, entryID: entryID) { notice = $0; error = nil }
-        }
-        .confirmationDialog("删除 \(entry.displayName)？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("删除", role: .destructive) { remove() }
-        } message: {
-            Text("它的 API Key、地址和模型设置都会从本机移除，无法恢复。")
         }
     }
 
@@ -728,6 +728,11 @@ struct ModelDetailView: View {
             Section {
                 Button("删除这个模型", role: .destructive) { confirmDelete = true }
                     .disabled(inUse).accessibilityIdentifier("deleteModelButton")
+                    .confirmationDialog("删除 \(title)？", isPresented: $confirmDelete, titleVisibility: .visible) {
+                        Button("删除", role: .destructive) { remove() }
+                    } message: {
+                        Text("只是从这个供应商的列表里移除，以后可以再添加。")
+                    }
             } footer: {
                 if inUse { Text("正在用的模型不能删除，先换到别的模型。") }
             }
@@ -735,11 +740,6 @@ struct ModelDetailView: View {
         .settingsList()
         .navigationTitle("模型").navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .top, spacing: 0) { SettingsFeedback(error: error, notice: nil) }
-        .confirmationDialog("删除 \(title)？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("删除", role: .destructive) { remove() }
-        } message: {
-            Text("只是从这个供应商的列表里移除，以后可以再添加。")
-        }
         .onDisappear { job?.cancel() }
     }
 

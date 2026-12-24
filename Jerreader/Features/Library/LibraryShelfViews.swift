@@ -567,6 +567,7 @@ struct LibraryBookTile: View {
     let onManage: () -> Void
     let onChooseCover: () -> Void
     let onDelete: () -> Void
+    let deletionDialog: BookDeletionDialog
     /// 从原 EPUB 重新生成 (2.2.2), for a comic made from an EPUB; nil hides it.
     var onRegenerateComic: (() -> Void)? = nil
     @State private var verifiedCopy: String?
@@ -706,6 +707,8 @@ struct LibraryBookTile: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("\(book.title)的更多操作")
+        // 删除 is chosen in this menu or the tile's long-press menu; both are gone by then.
+        .modifier(deletionDialog)
     }
 
     @ViewBuilder

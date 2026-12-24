@@ -337,6 +337,17 @@ struct AIUsagePageView: View {
             Section {
                 Button("清空用量记录", role: .destructive) { confirmClear = true }
                     .accessibilityIdentifier("clearUsageButton")
+                    .confirmationDialog("清空用量记录？", isPresented: $confirmClear, titleVisibility: .visible) {
+                        Button("清空", role: .destructive) {
+                            Task {
+                                await AIUsageRecorder.shared.clear()
+                                loader.reload(from: modelContext)
+                            }
+                        }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("本机记下的所有用量和明细都会删除，无法恢复。")
+                    }
             }
         }
         .settingsList()
@@ -344,17 +355,6 @@ struct AIUsagePageView: View {
         .task { loader.reload(from: modelContext) }
         .onReceive(NotificationCenter.default.publisher(for: .aiUsageDidChange).receive(on: DispatchQueue.main)) { _ in
             loader.reload(from: modelContext)
-        }
-        .confirmationDialog("清空用量记录？", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("清空", role: .destructive) {
-                Task {
-                    await AIUsageRecorder.shared.clear()
-                    loader.reload(from: modelContext)
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("本机记下的所有用量和明细都会删除，无法恢复。")
         }
     }
 

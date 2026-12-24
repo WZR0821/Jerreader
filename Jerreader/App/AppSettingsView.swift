@@ -525,6 +525,18 @@ private struct GlobalReaderDefaultsView: View {
                     } label: {
                         JerreaderLabel(title: "立即应用到书架中的现有书籍", icon: "books.vertical", size: 20)
                     }
+                    .confirmationDialog(
+                        "将当前默认排版应用到所有现有书籍？",
+                        isPresented: $isConfirmingApply,
+                        titleVisibility: .visible
+                    ) {
+                        Button("应用到 \(books.count) 本书") {
+                            applyToExistingBooks()
+                        }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("会覆盖现有书籍各自保存的排版，但不会修改阅读位置、书签、划线、批注或笔记。")
+                    }
                 }
 
                 Text("只覆盖阅读排版，不会修改阅读位置、书签、划线、批注或笔记。")
@@ -666,18 +678,6 @@ private struct GlobalReaderDefaultsView: View {
         .background(JerreaderCanvasBackground())
         .navigationTitle("默认阅读排版")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(
-            "将当前默认排版应用到所有现有书籍？",
-            isPresented: $isConfirmingApply,
-            titleVisibility: .visible
-        ) {
-            Button("应用到 \(books.count) 本书") {
-                applyToExistingBooks()
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("会覆盖现有书籍各自保存的排版，但不会修改阅读位置、书签、划线、批注或笔记。")
-        }
         .alert("排版已应用", isPresented: $didApply) {
             Button("好") {}
         } message: {

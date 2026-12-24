@@ -14,22 +14,46 @@ struct ShelfOrigin {
     let center: CGPoint
 }
 
+/// Where 删除 was chosen. Its confirmation hangs there, since iOS 26 points it
+/// at the view it is attached to.
+enum BookDeletionPlace: Equatable {
+    case grid, shelf, desk(left: Bool)
+}
+
+struct BookDeletionDialog: ViewModifier {
+    let title: String
+    @Binding var isPresented: Bool
+    let delete: () -> Void
+    let cancel: () -> Void
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(title, isPresented: $isPresented, titleVisibility: .visible) {
+            Button("删除本地副本", role: .destructive, action: delete)
+            Button("取消", role: .cancel, action: cancel)
+        } message: {
+            Text("将同时删除书架记录、本地阅读副本和封面。此操作不会影响“文件”App 中的原文件。")
+        }
+    }
+}
+
 @MainActor
 struct HomeBookActions {
     let open: (BookRecord) -> Void
     let edit: (BookRecord) -> Void
     let cover: (BookRecord) -> Void
     let regenerate: (BookRecord) -> Void
-    let delete: (BookRecord) -> Void
+    let delete: (BookRecord, BookDeletionPlace) -> Void
+    let deletion: (BookRecord, BookDeletionPlace) -> BookDeletionDialog
 
-    @ViewBuilder func commands(_ book: BookRecord, verified: String?, spoken: Bool = false) -> some View {
+    @ViewBuilder func commands(_ book: BookRecord, verified: String?, at place: BookDeletionPlace,
+                               spoken: Bool = false) -> some View {
         Button(spoken ? "打开" : "开始阅读") { open(book) }
         Button("编辑书籍信息") { edit(book) }
         Button("更换封面") { cover(book) }
         if ComicRegenerationApplier.offersRegeneration(book, verified: verified) {
             Button("从原 EPUB 重新生成") { regenerate(book) }
         }
-        Button("删除", role: .destructive) { delete(book) }
+        Button("删除", role: .destructive) { delete(book, place) }
     }
 }
 
@@ -171,10 +195,11 @@ private struct ShelfViewport: View {
                                         let result = await ComicRegenerationApplier.verifiedCopy(s.book)
                                         if !Task.isCancelled { verified[s.id] = result }
                                     }
+                                    .background { Color.clear.modifier(menu.deletion(s.book, .shelf)) }
                                     .confirmationDialog(s.book.title, isPresented: Binding(
                                         get: { menuID == s.id },
                                         set: { if !$0 && menuID == s.id { menuID = nil } }),
-                                        titleVisibility: .visible) { menu.commands(s.book, verified: verified[s.id]) }
+                                        titleVisibility: .visible) { menu.commands(s.book, verified: verified[s.id], at: .shelf) }
                                     .accessibilityElement(children: .ignore)
                                     .accessibilityLabel("\(s.book.title)，\(s.book.readingLabel)")
                                     .accessibilityValue(i == active ? "已放到桌上" : "")
@@ -184,7 +209,9 @@ private struct ShelfViewport: View {
                                     .accessibilityAction {
                                         select(s, x: x, y: floor, origin: origin)
                                     }
-                                    .accessibilityActions { menu.commands(s.book, verified: verified[s.id], spoken: true) }
+                                    .accessibilityActions {
+                                        menu.commands(s.book, verified: verified[s.id], at: .shelf, spoken: true)
+                                    }
                                     .position(x: x + s.center, y: floor - s.height / 2)
                             }
                         }

@@ -434,6 +434,11 @@ struct ChatGPTPlanDetailView: View {
                         .disabled(busy).accessibilityIdentifier("planSignInAgain")
                     Button("退出登录", role: .destructive) { confirmSignOut = true }
                         .disabled(busy).accessibilityIdentifier("planSignOut")
+                        .confirmationDialog("退出 ChatGPT 登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                            Button("退出登录", role: .destructive) { signOut() }
+                        } message: {
+                            Text("本机删除登录信息，并请 OpenAI 作废这次登录。模型列表会保留，重新登录后接着用。")
+                        }
                 } else {
                     ContinueWithChatGPTButton(busy: busy) { signIn(hint: nil) }
                         .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
@@ -464,6 +469,11 @@ struct ChatGPTPlanDetailView: View {
             Section {
                 Button("删除这个供应商", role: .destructive) { confirmDelete = true }
                     .disabled(isActive || busy).accessibilityIdentifier("deleteProviderButton")
+                    .confirmationDialog("删除 ChatGPT 套餐？", isPresented: $confirmDelete, titleVisibility: .visible) {
+                        Button("删除", role: .destructive) { remove() }
+                    } message: {
+                        Text("会退出登录，并从本机移除它的模型设置。")
+                    }
             } footer: {
                 if isActive { Text("正在用的供应商不能删除。先用“换模型”换到别的供应商。") }
             }
@@ -475,16 +485,6 @@ struct ChatGPTPlanDetailView: View {
                 if busy { SettingsBusyBar { job?.cancel() } }
                 SettingsFeedback(error: error, notice: notice)
             }
-        }
-        .confirmationDialog("退出 ChatGPT 登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("退出登录", role: .destructive) { signOut() }
-        } message: {
-            Text("本机删除登录信息，并请 OpenAI 作废这次登录。模型列表会保留，重新登录后接着用。")
-        }
-        .confirmationDialog("删除 ChatGPT 套餐？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("删除", role: .destructive) { remove() }
-        } message: {
-            Text("会退出登录，并从本机移除它的模型设置。")
         }
         .sheet(isPresented: $showWelcome, onDismiss: { notice = pendingNotice }) {
             ChatGPTPlanWelcomeView(translatesWithPlan: store.provider == .directAPI)

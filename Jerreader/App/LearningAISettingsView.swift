@@ -54,26 +54,6 @@ struct LearningAISettingsView: View {
             }
             Button("先不用", role: .cancel) {}
         } message: { Text("自动出题会把点译的原句和译文发送给已配置的模型，可能计费。安静模式将切到适中，允许自动整理。可随时关闭。") }
-        .confirmationDialog("清空读过的句子？", isPresented: $confirmClearAll, titleVisibility: .visible) {
-            Button("清空全部", role: .destructive) {
-                let removed = maintenance.clearAll()
-                cleared = removed < 0 ? "清空失败，请重试。" : "已清空 \(removed) 条"
-                reload()
-            }
-        } message: { Text("清除对应的已译句和已译句复习安排。保留词句本、收藏、答题记录和独立的翻译缓存。要删除缓存，请到「备份与恢复」中清理。") }
-        .confirmationDialog(
-            "清空《\(clearBook?.title ?? "")》读过的句子？", isPresented: Binding(get: { clearBook != nil }, set: { if !$0 { clearBook = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("清空这本书", role: .destructive) {
-                if let book = clearBook {
-                    let removed = maintenance.clearBook(book.id)
-                    cleared = removed < 0 ? "清空失败，请重试。" : "已清空 \(removed) 条"
-                }
-                clearBook = nil
-                reload()
-            }
-        } message: { Text("清除对应的已译句和已译句复习安排。保留词句本、收藏、答题记录和独立的翻译缓存。要删除缓存，请到「备份与恢复」中清理。") }
     }
 
     private var maintenance: ReadSentenceMaintenance {
@@ -273,11 +253,31 @@ struct LearningAISettingsView: View {
             Button("清空全部", role: .destructive) { confirmClearAll = true }
                 .disabled(sentenceCount == 0)
                 .accessibilityIdentifier("learning-clear-sentences")
+                .confirmationDialog("清空读过的句子？", isPresented: $confirmClearAll, titleVisibility: .visible) {
+                    Button("清空全部", role: .destructive) {
+                        let removed = maintenance.clearAll()
+                        cleared = removed < 0 ? "清空失败，请重试。" : "已清空 \(removed) 条"
+                        reload()
+                    }
+                } message: { Text("清除对应的已译句和已译句复习安排。保留词句本、收藏、答题记录和独立的翻译缓存。要删除缓存，请到「备份与恢复」中清理。") }
             if !books.isEmpty {
                 Menu("按书清空") {
                     ForEach(books) { book in Button(book.title) { clearBook = book } }
                 }
                 .accessibilityIdentifier("learning-clear-book")
+                .confirmationDialog(
+                    "清空《\(clearBook?.title ?? "")》读过的句子？", isPresented: Binding(get: { clearBook != nil }, set: { if !$0 { clearBook = nil } }),
+                    titleVisibility: .visible
+                ) {
+                    Button("清空这本书", role: .destructive) {
+                        if let book = clearBook {
+                            let removed = maintenance.clearBook(book.id)
+                            cleared = removed < 0 ? "清空失败，请重试。" : "已清空 \(removed) 条"
+                        }
+                        clearBook = nil
+                        reload()
+                    }
+                } message: { Text("清除对应的已译句和已译句复习安排。保留词句本、收藏、答题记录和独立的翻译缓存。要删除缓存，请到「备份与恢复」中清理。") }
             }
         } header: {
             Text("读过的句子").settingsHeader()
@@ -310,19 +310,19 @@ struct TranslationCacheSettingsSection: View {
             Button("清理翻译缓存", role: .destructive) { confirmClear = true }
                 .disabled(count == 0)
                 .accessibilityIdentifier("cache-clear")
+                .confirmationDialog("清理翻译缓存？", isPresented: $confirmClear, titleVisibility: .visible) {
+                    Button("清理", role: .destructive) {
+                        let removed = TranslationCacheStore(modelContext: modelContext).clear()
+                        note = "已清理 \(removed) 条"
+                        refresh()
+                    }
+                } message: { Text("包括缓存下来的讲解。书架、词句本和收藏不受影响。") }
         } header: {
             Text("翻译缓存").settingsHeader()
         } footer: {
             Text(note ?? "缓存让同一句不必再翻一次；超过上限时先删最久没用的。清理后需要时会重新翻译。缓存不进备份。")
         }
         .task { refresh() }
-        .confirmationDialog("清理翻译缓存？", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("清理", role: .destructive) {
-                let removed = TranslationCacheStore(modelContext: modelContext).clear()
-                note = "已清理 \(removed) 条"
-                refresh()
-            }
-        } message: { Text("包括缓存下来的讲解。书架、词句本和收藏不受影响。") }
     }
 
     private func refresh() { count = TranslationCacheStore(modelContext: modelContext).entryCount() }

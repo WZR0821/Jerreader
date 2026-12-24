@@ -94,6 +94,9 @@ struct GrammarPointLibrarySection: View {
                     Spacer()
                     Button("这些我都认识") { confirmKnown = true }
                         .font(.footnote).accessibilityIdentifier("grammar-all-known")
+                        .confirmationDialog("把这些语法点都标为已认识？", isPresented: $confirmKnown, titleVisibility: .visible) {
+                            Button("都认识，移出语法点库") { LearningItemActions(context: modelContext).markKnown(points) }
+                        } message: { Text("这些语法点将移出语法点库，已收藏的例句和复习进度会保留。") }
                 }
                 if saveFailed { Text("未能保存收藏，请重试。").foregroundStyle(JerreaderTheme.secondaryText) }
                 ForEach(points) { point in
@@ -135,9 +138,6 @@ struct GrammarPointLibrarySection: View {
                     .accessibilityIdentifier("grammar-point-\(point.canonical)")
                 }
             }
-            .confirmationDialog("把这些语法点都标为已认识？", isPresented: $confirmKnown, titleVisibility: .visible) {
-                Button("都认识，移出语法点库") { LearningItemActions(context: modelContext).markKnown(points) }
-            } message: { Text("这些语法点将移出语法点库，已收藏的例句和复习进度会保留。") }
         }
     }
 }

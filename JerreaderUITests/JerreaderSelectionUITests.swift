@@ -2254,7 +2254,8 @@ final class JerreaderSelectionUITests: XCTestCase {
         if cancelDelete.exists, cancelDelete.isHittable {
             cancelDelete.tap()
         } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.33)).tap()
+            // The popover hangs on the tile's ⋯ button; the top of the screen is outside it.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.07)).tap()
         }
         let dialogClosed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: confirmDelete)
         XCTAssertEqual(XCTWaiter.wait(for: [dialogClosed], timeout: 5), .completed, "the dialog closes")

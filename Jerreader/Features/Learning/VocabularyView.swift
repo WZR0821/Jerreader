@@ -116,18 +116,6 @@ struct VocabularyView: View {
             Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("好")))
         }
         .sensoryFeedback(trigger: isConfirmingClear) { old, new in !old && new ? SensoryFeedback.warning : nil }
-        .confirmationDialog("这些词都已经认识？", isPresented: $isConfirmingKnowAll, titleVisibility: .visible) {
-            Button("标为已掌握", action: markListedWordsKnown)
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("当前筛选出的 \(NotebookWordFilter.apply(leveledWords, wordQuery).count) 个词会标为“已掌握”，不再进入复习。可以在词条里恢复。")
-        }
-        .confirmationDialog("清空查词历史？", isPresented: $isConfirmingClear, titleVisibility: .visible) {
-            Button("清空历史", role: .destructive, action: clearHistory)
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("未收藏的记录会被删除；已收藏词条仍会保留在词句本中。")
-        }
         .fileExporter(
             isPresented: $isExporting,
             document: exportDocument,
@@ -371,6 +359,22 @@ struct VocabularyView: View {
                         )
                     }
                     .accessibilityIdentifier("notebook-filter-menu")
+                    .confirmationDialog("这些词都已经认识？", isPresented: $isConfirmingKnowAll, titleVisibility: .visible) {
+                        Button("标为已掌握", action: markListedWordsKnown)
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("当前筛选出的 \(items.count) 个词会标为“已掌握”，不再进入复习。可以在词条里恢复。")
+                    }
+                    // A view of its own: two dialogs on one view would not both present.
+                    .background {
+                        Color.clear
+                            .confirmationDialog("清空查词历史？", isPresented: $isConfirmingClear, titleVisibility: .visible) {
+                                Button("清空历史", role: .destructive, action: clearHistory)
+                                Button("取消", role: .cancel) {}
+                            } message: {
+                                Text("未收藏的记录会被删除；已收藏词条仍会保留在词句本中。")
+                            }
+                    }
                     exportMenu
                 }
                 .padding(.vertical, 4)

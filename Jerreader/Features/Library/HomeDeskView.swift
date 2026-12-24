@@ -212,7 +212,10 @@ struct HomeDeskView: View {
         .accessibilityElement(children: .contain)
         .confirmationDialog(book?.title ?? "", isPresented: Binding(
             get: { menuPage == left }, set: { if !$0 && menuPage == left { menuPage = nil } }),
-            titleVisibility: .visible, presenting: book) { item in menu.commands(item, verified: verified) }
+            titleVisibility: .visible, presenting: book) { item in
+                menu.commands(item, verified: verified, at: .desk(left: left))
+            }
+        .background { if let book { Color.clear.modifier(menu.deletion(book, .desk(left: left))) } }
         .overlay(alignment: .bottom) {
             if let number = entry?.pageIndex {
                 Text(String(number + (original ? 1 : 2))).font(.caption2).padding(12)
@@ -314,7 +317,8 @@ struct HomeDeskView: View {
             if let book {
                 Button("上一本") { swap(-1) }
                 Button("下一本") { swap(1) }
-                menu.commands(book, verified: verified, spoken: true)
+                // This button sits on the detail leaf.
+                menu.commands(book, verified: verified, at: .desk(left: rtl), spoken: true)
             }
         }
     }

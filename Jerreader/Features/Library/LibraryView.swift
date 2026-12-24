@@ -41,6 +41,7 @@ struct LibraryView: View {
     @State private var selectedManagedBook: BookRecord?
     @State private var isShowingBatchManagement = false
     @State private var pendingDeletion: BookRecord?
+    @State private var deletionPlace: BookDeletionPlace = .grid
     /// Each section keeps its own sort order, folder and format (2.5.0).
     @State private var sortOrders: [LibraryShelfKind: LibrarySortOrder] = [:]
     @State private var selectedCategories: [LibraryShelfKind: String] = [:]
@@ -129,8 +130,26 @@ struct LibraryView: View {
 
     // MARK: Sections (2.5.0)
 
-    private var deletionTitle: String {
-        pendingDeletion.map { "删除《\($0.title)》？" } ?? ""
+    private func askToDelete(_ book: BookRecord, at place: BookDeletionPlace) {
+        deletionPlace = place
+        pendingDeletion = book
+    }
+
+    private func deletionDialog(_ book: BookRecord, at place: BookDeletionPlace) -> BookDeletionDialog {
+        let id = book.id
+        return BookDeletionDialog(
+            title: "删除《\(book.title)》？",
+            isPresented: Binding(
+                get: { pendingDeletion?.id == id && deletionPlace == place },
+                set: { if !$0 && pendingDeletion?.id == id && deletionPlace == place { pendingDeletion = nil } }
+            ),
+            delete: {
+                guard let book = pendingDeletion else { return }
+                pendingDeletion = nil
+                Task { await delete(book) }
+            },
+            cancel: { pendingDeletion = nil }
+        )
     }
 
     private var shelfKind: LibraryShelfKind {
@@ -304,7 +323,8 @@ struct LibraryView: View {
                       choose: { book, _ in selectDesk(book.id) }, open: openDesk,
                       menu: HomeBookActions(open: { open($0) }, edit: { selectedManagedBook = $0 },
                           cover: { coverOnOpen = $0.id; selectedManagedBook = $0 },
-                          regenerate: { requestRegeneration($0) }, delete: { pendingDeletion = $0 }),
+                          regenerate: { requestRegeneration($0) }, delete: { askToDelete($0, at: $1) },
+                          deletion: { deletionDialog($0, at: $1) }),
                       revision: deskRevision,
                       showAll: { kind in shelfKindBinding.wrappedValue = kind; allVisible = true },
                       add: addToShelf, restore: { isShowingBackupRestore = true },
@@ -511,25 +531,6 @@ struct LibraryView: View {
                 existingFolders: categories
             )
             .jerreaderPageSheet()
-        }
-        .confirmationDialog(
-            deletionTitle,
-            isPresented: Binding(
-                get: { pendingDeletion != nil },
-                set: { if !$0 { pendingDeletion = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("删除本地副本", role: .destructive) {
-                guard let book = pendingDeletion else { return }
-                pendingDeletion = nil
-                Task { await delete(book) }
-            }
-            Button("取消", role: .cancel) {
-                pendingDeletion = nil
-            }
-        } message: {
-            Text("将同时删除书架记录、本地阅读副本和封面。此操作不会影响“文件”App 中的原文件。")
         }
         .sensoryFeedback(.warning, trigger: pendingDeletion?.id) { _, newValue in
             newValue != nil
@@ -787,7 +788,8 @@ struct LibraryView: View {
                                 },
                                 onManage: { selectedManagedBook = book },
                                 onChooseCover: { coverOnOpen = book.id; selectedManagedBook = book },
-                                onDelete: { pendingDeletion = book },
+                                onDelete: { askToDelete(book, at: .grid) },
+                                deletionDialog: deletionDialog(book, at: .grid),
                                 onRegenerateComic: ComicRegenerationApplier.canRegenerate(book)
                                     ? { requestRegeneration(book) }
                                     : nil

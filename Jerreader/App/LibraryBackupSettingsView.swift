@@ -62,6 +62,8 @@ struct LibraryBackupSettingsView: View {
     @State private var sharedTemporaryFileURL: URL?
     @State private var message: BackupMessage?
     @State private var pendingRestoreURL: URL?
+    @State private var restoreOrigin: RestoreOrigin = .page
+    @State private var choosingInitialImport = false
     @State private var pendingDelete: LibraryBackupArchiveInfo?
     @State private var didPresentInitialImport = false
 
@@ -168,48 +170,50 @@ struct LibraryBackupSettingsView: View {
                 dismissButton: .default(Text("好"))
             )
         }
-        .confirmationDialog(
-            "从这份备份恢复？",
+        // Only the picker the empty library opens for itself: no control was
+        // tapped, and the restore row may not be on screen yet.
+        .modifier(restoreDialog(.page))
+    }
+
+    /// The control that asked to restore. On iOS 26 the confirmation points at
+    /// the view it hangs on.
+    private enum RestoreOrigin: Equatable { case page, folderButton, fileButton, row(String) }
+
+    private func restoreDialog(_ origin: RestoreOrigin) -> RestoreBackupDialog {
+        RestoreBackupDialog(
             isPresented: Binding(
-                get: { pendingRestoreURL != nil },
-                set: { if !$0 { pendingRestoreURL = nil } }
+                get: { pendingRestoreURL != nil && restoreOrigin == origin },
+                set: { if !$0 && restoreOrigin == origin { pendingRestoreURL = nil } }
             ),
-            titleVisibility: .visible
-        ) {
-            Button("开始恢复") {
+            latestInFolder: restoringLatestInFolder,
+            restore: {
                 guard let url = pendingRestoreURL else { return }
                 pendingRestoreURL = nil
                 let folder = pendingRestoreFolder
                 pendingRestoreFolder = nil
                 Task { await restoreBackup(from: url, folder: folder) }
-            }
-            Button("取消", role: .cancel) {
+            },
+            cancel: {
                 pendingRestoreURL = nil
                 pendingRestoreFolder = nil
                 restoreAccess = nil
             }
-        } message: {
-            Text((restoringLatestInFolder ? "将恢复所选文件夹中最新的一份备份，并尝试继续使用此文件夹。" : "将恢复所选备份文件。") + "恢复会校验文件并补齐缺少的数据；较新的本机阅读进度不会被较旧备份覆盖。备份不包含 API Key。")
-        }
-        .confirmationDialog(
-            "删除这份备份？",
+        )
+    }
+
+    private func deleteDialog(for id: String) -> DeleteBackupDialog {
+        DeleteBackupDialog(
             isPresented: Binding(
-                get: { pendingDelete != nil },
-                set: { if !$0 { pendingDelete = nil } }
+                get: { pendingDelete?.id == id },
+                set: { if !$0 && pendingDelete?.id == id { pendingDelete = nil } }
             ),
-            titleVisibility: .visible
-        ) {
-            Button("删除", role: .destructive) {
+            delete: {
                 guard let backup = pendingDelete else { return }
                 pendingDelete = nil
                 Task { await deleteBackup(backup) }
-            }
-            Button("取消", role: .cancel) {
-                pendingDelete = nil
-            }
-        } message: {
-            Text("只删除这一个备份文件，不会删除书架或阅读数据。")
-        }
+            },
+            cancel: { pendingDelete = nil }
+        )
     }
 
     private var backupLocationSection: some View {
@@ -406,16 +410,19 @@ struct LibraryBackupSettingsView: View {
     private var restoreSection: some View {
         Section {
             Button("从备份文件夹恢复") {
+                choosingInitialImport = false
                 pickerAction = .restore
                 pickerStart = try? LibraryBackupDirectoryStore().selectedDirectoryAccess()?.url
                 isShowingPicker = true
             }.disabled(isBusy)
+                .modifier(restoreDialog(.folderButton))
             if showsAdvancedOptions {
                 Button("选择单个备份文件") {
                     pickerAction = .singleArchive
                     pickerStart = try? LibraryBackupDirectoryStore().selectedDirectoryAccess()?.url
                     isShowingPicker = true
                 }.disabled(isBusy)
+                    .modifier(restoreDialog(.fileButton))
             }
         } header: {
             Text("恢复").settingsHeader()
@@ -430,7 +437,9 @@ struct LibraryBackupSettingsView: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(backups) { backup in
-                    ManagedBackupRow(backup: backup) {
+                    ManagedBackupRow(backup: backup, restoreDialog: restoreDialog(.row(backup.id)),
+                                     deleteDialog: deleteDialog(for: backup.id)) {
+                        restoreOrigin = .row(backup.id)
                         restoreAccess = try? LibraryBackupDirectoryStore().selectedDirectoryAccess()
                         pendingRestoreFolder = restoreAccess?.url
                         restoringLatestInFolder = false
@@ -621,6 +630,7 @@ struct LibraryBackupSettingsView: View {
         didPresentInitialImport = true
         try? await Task.sleep(for: .milliseconds(400))
         guard !isShowingPicker, !isBusy else { return }
+        choosingInitialImport = true
         pickerAction = .restore
         pickerStart = nil
         isShowingPicker = true
@@ -665,6 +675,7 @@ struct LibraryBackupSettingsView: View {
                 // last read of the archive finishes, including async reads.
                 restoreAccess = LibraryBackupDirectoryAccess(url: url, startsSecurityScopedAccess: true)
                 restoringLatestInFolder = false
+                restoreOrigin = .fileButton
                 pendingRestoreURL = url
                 return
             }
@@ -680,6 +691,7 @@ struct LibraryBackupSettingsView: View {
                         }
                         pendingRestoreFolder = url
                         restoringLatestInFolder = true
+                        restoreOrigin = choosingInitialImport ? .page : .folderButton
                         pendingRestoreURL = newest.url
                     } catch {
                         restoreAccess = nil
@@ -860,8 +872,41 @@ private struct BackupScopePicker: View {
     }
 }
 
+private struct RestoreBackupDialog: ViewModifier {
+    @Binding var isPresented: Bool
+    let latestInFolder: Bool
+    let restore: () -> Void
+    let cancel: () -> Void
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("从这份备份恢复？", isPresented: $isPresented, titleVisibility: .visible) {
+            Button("开始恢复", action: restore)
+            Button("取消", role: .cancel, action: cancel)
+        } message: {
+            Text((latestInFolder ? "将恢复所选文件夹中最新的一份备份，并尝试继续使用此文件夹。" : "将恢复所选备份文件。") + "恢复会校验文件并补齐缺少的数据；较新的本机阅读进度不会被较旧备份覆盖。备份不包含 API Key。")
+        }
+    }
+}
+
+private struct DeleteBackupDialog: ViewModifier {
+    @Binding var isPresented: Bool
+    let delete: () -> Void
+    let cancel: () -> Void
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("删除这份备份？", isPresented: $isPresented, titleVisibility: .visible) {
+            Button("删除", role: .destructive, action: delete)
+            Button("取消", role: .cancel, action: cancel)
+        } message: {
+            Text("只删除这一个备份文件，不会删除书架或阅读数据。")
+        }
+    }
+}
+
 private struct ManagedBackupRow: View {
     let backup: LibraryBackupArchiveInfo
+    let restoreDialog: RestoreBackupDialog
+    let deleteDialog: DeleteBackupDialog
     let onRestore: () -> Void
     let onShare: () -> Void
     let onDelete: () -> Void
@@ -901,6 +946,7 @@ private struct ManagedBackupRow: View {
             Button("恢复", action: onRestore)
                 .buttonStyle(JerreaderTintedButtonStyle(height: 30))
                 .accessibilityHint("直接恢复当前文件夹中的这份备份")
+                .modifier(restoreDialog)
 
             Menu {
                 Button("导出副本", systemImage: "square.and.arrow.up", action: onShare)
@@ -914,6 +960,7 @@ private struct ManagedBackupRow: View {
                 Image(systemName: "ellipsis.circle")
                     .font(.title3)
             }
+            .modifier(deleteDialog)
         }
         .padding(.vertical, 2)
     }
