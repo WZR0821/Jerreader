@@ -168,7 +168,7 @@ struct AppSettingsView: View {
         VStack(spacing: 5) {
             StoreGroupLabel(text: "Jerry Wong")
                 .accessibilityIdentifier("developerCredit")
-            Text("Jerreader \(versionText) 测试版").font(.caption).foregroundStyle(JerreaderTheme.text)
+            Text("Jerreader \(versionText)").font(.caption).foregroundStyle(JerreaderTheme.text)
                 .accessibilityIdentifier("appVersionLabel")
         }
         .frame(maxWidth: .infinity).padding(.top, 12).padding(.bottom, 8)
