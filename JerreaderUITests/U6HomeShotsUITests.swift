@@ -191,23 +191,30 @@ final class U6HomeShotsUITests: U6ShotsCase {
             launch(pins: granted)
             if openBrowser("导入电子书"), wait(button("01 雨上がりの駅.epub"), "文件列表") {
                 shot("H11", "folder")
-                let deep = app.switches["包含子文件夹"].firstMatch
-                if toggle(deep, "包含子文件夹"), wait(button("8 子文件夹/夜の手紙.txt"), "含子文件夹的列表") {
-                    shot("H11", "folder", "subfolders")
-                    toggle(deep, "包含子文件夹")
-                }
-                if tap(button("8 子文件夹"), "子文件夹"), wait(button("上一级"), "子文件夹页") {
-                    shot("H11", "folder", "subfolder")
-                    tap(button("上一级"), "上一级")
-                }
-                if tap(button("9 空文件夹"), "空文件夹"), wait(text("这里没有所选格式的文件"), "空文件夹页") {
-                    shot("H11", "folder", "empty")
+                if !dark {
+                    captureSubfolders()
                 }
             }
+            guard needsShot("H11", "folder", "expired") else { return }
             launch(pins: expired)
             if openBrowser("导入电子书"), wait(text("原文件夹授权已失效，请重新选择文件夹。"), "授权失效") {
                 shot("H11", "folder", "expired", darkToo: true)
             }
+        }
+    }
+
+    private func captureSubfolders() {
+        let deep = app.switches["包含子文件夹"].firstMatch
+        if toggle(deep, "包含子文件夹"), wait(button("8 子文件夹/夜の手紙.txt"), "含子文件夹的列表") {
+            shot("H11", "folder", "subfolders")
+            toggle(deep, "包含子文件夹")
+        }
+        if tap(button("8 子文件夹"), "子文件夹"), wait(button("上一级"), "子文件夹页") {
+            shot("H11", "folder", "subfolder")
+            tap(button("上一级"), "上一级")
+        }
+        if tap(button("9 空文件夹"), "空文件夹"), wait(text("这里没有所选格式的文件"), "空文件夹页") {
+            shot("H11", "folder", "empty")
         }
     }
 
@@ -550,11 +557,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     /// The remembered folder, as the app keeps it after the system picker.
     private func folderPins(_ root: URL) -> [String: String] {
-        let bookmark = (try? root.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil,
-                                               relativeTo: nil)) ?? Data()
-        XCTAssertFalse(bookmark.isEmpty, "no bookmark for the fixture folder")
-        return ["library.directoryMode": "YES",
-                "library.authorizedDirectory": "<data>\(bookmark.base64EncodedString())</data>"]
+        ["library.directoryMode": "YES", "jerreader.u6FixtureFolder": root.path]
     }
 
     // MARK: Files

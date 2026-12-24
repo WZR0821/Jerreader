@@ -156,6 +156,23 @@ enum U6ShotsSeed {
 
     static func seed(_ context: ModelContext) throws {
         guard let seed = current else { return }
+        #if targetEnvironment(simulator)
+        // Create the folder bookmark in the app that resolves it. A bookmark created
+        // relative to the UI runner's sandbox can be stale in the app's sandbox.
+        let preferences = UserDefaults.standard
+        if let path = preferences.string(forKey: "jerreader.u6FixtureFolder") {
+            let root = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
+            let parent = root.deletingLastPathComponent()
+            guard root.lastPathComponent == "root", parent.lastPathComponent.hasPrefix("u6-home-"),
+                  UUID(uuidString: String(parent.lastPathComponent.dropFirst("u6-home-".count))) != nil,
+                  parent.deletingLastPathComponent().lastPathComponent == "tmp" else {
+                throw CocoaError(.fileReadInvalidFileName)
+            }
+            let data = try root.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil,
+                                             relativeTo: nil)
+            preferences.register(defaults: ["library.authorizedDirectory": data])
+        }
+        #endif
         let now = Date()
 
         var books: [UUID: BookRecord] = [:]
