@@ -176,7 +176,7 @@ class ImportFolderViewModel(private val resolver: ContentResolver) : ViewModel()
                     null
                 }
             }
-            if (result == null) problem = "没有读取权限或目录不可用，请重新选择文件夹。"
+            if (result == null) problem = "没有读取权限或目录暂不可用，请重新选择文件夹。"
             stage = Stage.Listed(result?.files.orEmpty(), result?.reachedLimit ?: false, result?.directories.orEmpty())
         }
     }

@@ -285,7 +285,7 @@ class MainActivity : ComponentActivity() {
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                "无法读取文件，请重新选择文件夹。"
+                "文件为空、未下载或读取权限已失效，请重选或使用系统文件。"
             } finally {
                 importFolder.finishCheck(generation)
             }
