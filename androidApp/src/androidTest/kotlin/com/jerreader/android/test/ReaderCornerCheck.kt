@@ -73,3 +73,31 @@ internal suspend fun checkReaderCorners(kind: String, frame: suspend () -> RectF
             near(reset.left, initial.left) && near(reset.top, initial.top)) { "$kind reset $initial -> $reset" }
     }
 }
+
+/** Drag from the beginning, show the transient sign, then drag back before lifting without disrupting the caller's page. */
+internal suspend fun previewReaderRuler(kind: String, mirrored: Boolean) {
+    val runner = InstrumentationRegistry.getInstrumentation()
+    val ui = AccessibilityDriver(runner, "$kind-ruler")
+    val slider = with(ui) { waitForNode("reading ruler") { it.mentions("快速调整阅读进度") || it.rangeInfo != null } }
+    val frame = android.graphics.Rect().also(slider::getBoundsInScreen)
+    val down = SystemClock.uptimeMillis()
+    fun send(action: Int, fraction: Float) {
+        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+            frame.left + frame.width() * (if (mirrored) 1 - fraction else fraction), frame.exactCenterY(), 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        try { check(runner.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+    }
+    send(MotionEvent.ACTION_DOWN, 0.035f)
+    try {
+        repeat(12) { step ->
+            delay(40)
+            send(MotionEvent.ACTION_MOVE, 0.035f + (step + 1) * 0.05f)
+        }
+        ui.capture("u5-$kind-ruler")
+    } finally {
+        send(MotionEvent.ACTION_MOVE, 0.035f)
+        delay(100)
+        send(MotionEvent.ACTION_UP, 0.035f)
+    }
+    delay(800)
+}

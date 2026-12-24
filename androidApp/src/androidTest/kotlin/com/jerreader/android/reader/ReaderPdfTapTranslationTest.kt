@@ -232,6 +232,7 @@ class ReaderPdfTapTranslationTest : PdfDeviceScenario() {
                 val activity = waitForPdf(scenario, PAGE_WORDS.size)
                 SystemClock.sleep(SETTLE_MILLIS)
                 capture("android-pdf-opened")
+                com.jerreader.android.test.previewReaderRuler("pdf", mirrored = false)
 
                 // A text PDF with no background: OCR must find the words.
                 step("page 1 top") { translate(activity, page = 0, top = true, expectedPage = 0) }

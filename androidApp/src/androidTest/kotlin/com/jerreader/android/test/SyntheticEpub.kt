@@ -32,7 +32,8 @@ fun createSyntheticEpub(
     rubyRoomSentence: Boolean = false,
     nestedContents: Boolean = false,
     tapGrid: Boolean = false,
-    wordGrid: Boolean = false
+    wordGrid: Boolean = false,
+    paperLanguage: String? = null
 ) {
     val outline = if (nestedContents) """
         <li><a href="chapter-one.xhtml">第一章</a><ol>
@@ -52,7 +53,13 @@ fun createSyntheticEpub(
     } else if (!tapGrid) "" else (1..160).joinToString("", "<p>", "</p>") {
         "<span data-spot='$it'>次は${it}番の駅です。</span>"
     }
-    val filler = (1..fillerParagraphs).joinToString("") { "<p>这是让第一章超过一屏的填充段落，第 $it 段。</p>" }
+    val filler = (1..fillerParagraphs).joinToString("") {
+        when (paperLanguage) {
+            "ja" -> "<p>風が止んだ。川の向こうの小さな駅で、始発の電車を待っていた。第 $it 段。</p>"
+            "en" -> "<p>The morning train crossed the bridge. A light came on in the small station. Section $it.</p>"
+            else -> "<p>这是让第一章超过一屏的填充段落，第 $it 段。</p>"
+        }
+    }
     val ruby = if (!rubySentence) "" else
         "<p id=\"ruby-sentence\">彼は<ruby id=\"ruby-door\">扉<rt id=\"ruby-door-reading\">とびら</rt></ruby>を" +
             "<ruby id=\"ruby-open\">開<rt id=\"ruby-open-reading\">あ</rt></ruby>けた。</p>" +
@@ -94,7 +101,7 @@ fun createSyntheticEpub(
                     <dc:identifier id="book-id">$identifier</dc:identifier>
                     <dc:title>Jerreader 合成测试书</dc:title>
                     <dc:creator>读鼠测试</dc:creator>
-                    <dc:language>zh-CN</dc:language>
+                    <dc:language>${paperLanguage ?: "zh-CN"}</dc:language>
                     <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
                   </metadata>
                   <manifest>
@@ -103,7 +110,7 @@ fun createSyntheticEpub(
                     <item id="chapter-one" href="chapter-one.xhtml" media-type="application/xhtml+xml"/>
                     <item id="chapter-two" href="chapter-two.xhtml" media-type="application/xhtml+xml"/>
                   </manifest>
-                  <spine>
+                  <spine${if (paperLanguage == "ja") " page-progression-direction=\"rtl\"" else ""}>
                     <itemref idref="chapter-one"/>
                     <itemref idref="chapter-two"/>
                   </spine>
@@ -121,7 +128,7 @@ fun createSyntheticEpub(
             "EPUB/nav.xhtml",
             """
                 <?xml version="1.0" encoding="UTF-8"?>
-                <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="zh-CN">
+                <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${paperLanguage ?: "zh-CN"}">
                   <head><title>目录</title></head>
                   <body>
                     <nav epub:type="toc">
@@ -137,7 +144,7 @@ fun createSyntheticEpub(
             "EPUB/chapter-one.xhtml",
             """
                 <?xml version="1.0" encoding="UTF-8"?>
-                <html xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN">
+                <html xmlns="http://www.w3.org/1999/xhtml" lang="${paperLanguage ?: "zh-CN"}">
                   <head><title>第一章</title></head>
                   <body>
                     ${grid}<h1>第一章</h1>
@@ -152,7 +159,7 @@ fun createSyntheticEpub(
             "EPUB/chapter-two.xhtml",
             """
                 <?xml version="1.0" encoding="UTF-8"?>
-                <html xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN">
+                <html xmlns="http://www.w3.org/1999/xhtml" lang="${paperLanguage ?: "zh-CN"}">
                   <head><title>第二章</title></head>
                   <body><h1>第二章</h1><p>用于验收目录跳转和 Locator 恢复。</p></body>
                 </html>

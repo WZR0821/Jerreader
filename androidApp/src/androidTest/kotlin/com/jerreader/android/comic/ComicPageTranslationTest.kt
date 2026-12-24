@@ -382,6 +382,7 @@ class ComicPageTranslationTest {
             val intent = Intent(context, ComicReaderActivity::class.java).putExtra(ComicReaderActivity.EXTRA_BOOK_ID, book.id)
             ActivityScenario.launch<ComicReaderActivity>(intent).use { scenario ->
                 val session = waitForSession(scenario)
+                com.jerreader.android.test.previewReaderRuler("comic", mirrored = true)
                 val page = waitForNode("first page") { it.says("第 1 页") }
                 val bounds = android.graphics.Rect().also { page.getBoundsInScreen(it) }
                 val down = SystemClock.uptimeMillis()

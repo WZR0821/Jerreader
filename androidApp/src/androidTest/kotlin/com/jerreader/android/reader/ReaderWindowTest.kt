@@ -502,6 +502,200 @@ class ReaderWindowTest {
         Unit
     }
 
+    /** Silent, bounded device capture. Only our synthetic reader is on screen. */
+    private suspend fun clip(name: String, body: suspend () -> Unit) {
+        val ui = instrumentation.uiAutomation
+        val tmp = "/data/local/tmp/jerreader-$name-${UUID.randomUUID()}.mp4"
+        val recorder = ui.executeShellCommand("screenrecord --time-limit 7 --size 720x1564 --bit-rate 6000000 $tmp")
+        try {
+            delay(1100)
+            body()
+        } finally {
+            val message = android.os.ParcelFileDescriptor.AutoCloseInputStream(recorder).bufferedReader().use { it.readText() }
+            val out = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }
+            try {
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand("cat $tmp")).use { input ->
+                    File(out, "$name.mp4").outputStream().use { input.copyTo(it) }
+                }
+                if (message.isNotBlank()) File(out, "$name-recorder.txt").writeText(message)
+            } finally {
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand("rm -f $tmp")).use { it.readBytes() }
+            }
+        }
+    }
+
+    @Test fun selectTextInOfflineReadingAnswer() = withReader { activity ->
+        val graph = (instrumentation.targetContext.applicationContext as JerreaderApplication).graph
+        val original = graph.translationSettings.preferences.value.providerMode
+        try {
+            check(graph.translationService is MockTranslationService)
+            graph.translationSettings.updateProviderMode(com.jerreader.shared.translation.TranslationProviderMode.DIRECT_API)
+            tapElement(activity, "english-word")
+            waitForTranslation(activity)
+            click(activity, "更多翻译操作")
+            click(activity, "AI 解读")
+            val answer = waitForNode("offline comprehension", activity) { it.mentions(MockTranslationService.COMPREHENSION_TEXT) }
+            val box = Rect().also(answer::getBoundsInScreen)
+            longPress(PointF(box.left + 26 * density, box.top + 11 * density))
+            capture("u5-ai-answer-selection")
+            waitForNode("copy selected answer", activity) {
+                it.mentions("复制") || it.mentions("Copy") || it.textSelectionEnd > it.textSelectionStart && it.textSelectionStart >= 0
+            }
+            assertTrue(activity.isReaderWindowOpen())
+        } finally {
+            graph.translationSettings.updateProviderMode(original)
+        }
+    }
+
+    @Test fun sentenceOpeningClip() = withReader(filler = 24) { activity ->
+        val point = checkNotNull(screenPoint(activity, elementCenter(activity, "english-word")))
+        clip("u5-sentence") {
+            tap(point)
+            waitForTranslation(activity)
+            delay(1850)
+            capture("u5-sentence-open")
+            back()
+            delay(950)
+            tap(point)
+        }
+        waitForTranslation(activity)
+    }
+
+    @Test fun turnAcrossChaptersAndBack() {
+        val prefs = instrumentation.targetContext.getSharedPreferences("reader.surface", 0)
+        val previous = prefs.all["turnEffect"] as? Int
+        prefs.edit().putInt("turnEffect", 2).commit()
+        try {
+            withReader(edgesTurnPages = true, paperLanguage = "en") { activity ->
+                suspend fun chapter() = withContext(Dispatchers.Main) {
+                    navigator(activity)?.currentLocator?.value?.href?.toString()?.substringBefore('#')
+                }
+                val initial = checkNotNull(chapter())
+                val from = PointF(screenWidth() * 0.78f, screenHeightMiddle())
+                val to = PointF(screenWidth() * 0.22f, from.y)
+                for (i in 1..5) {
+                    if (chapter()?.endsWith("chapter-two.xhtml") == true) break
+                    drag(from, to, 380)
+                    delay(1800)
+                }
+                check(chapter()?.endsWith("chapter-two.xhtml") == true) { "Did not reach chapter two" }
+                drag(to, from, 380)
+                waitUntil("chapter one restored", activity) { chapter() == initial }
+            }
+        } finally {
+            val edit = prefs.edit()
+            if (previous == null) edit.remove("turnEffect") else edit.putInt("turnEffect", previous)
+            edit.commit()
+        }
+    }
+
+    @Test fun turnEnglishPaper() = turnPaper(false)
+    @Test fun turnJapanesePaper() = turnPaper(true)
+
+    private fun turnPaper(vertical: Boolean) {
+        val prefs = instrumentation.targetContext.getSharedPreferences("reader.surface", 0)
+        val previous = prefs.all["turnEffect"] as? Int
+        prefs.edit().putInt("turnEffect", 2).commit()
+        try {
+            withReader(filler = 980, edgesTurnPages = true, paperLanguage = if (vertical) "ja" else "en") { activity ->
+                if (vertical) setOrientation(activity, ReaderTextOrientation.VERTICAL)
+                delay(1900)
+                val width = screenWidth()
+                val y = screenHeightMiddle()
+                val direction = if (vertical) 1 else -1
+                val start = PointF(width * (if (vertical) 0.21f else 0.79f), y)
+                val end = PointF(width - start.x, y)
+                val before = locatorProgress(activity)
+                val edge = if (vertical) 10 * density else width - 10 * density
+                drag(PointF(edge, y), PointF(edge + direction * width * 0.26f, y), 320)
+                delay(1100)
+                assertEquals("10 dp belongs to the system", before, locatorProgress(activity), 0.0001)
+                val key = if (vertical) "ja" else "en"
+                fun paper(view: View): ReaderPaperView? {
+                    if (view is ReaderPaperView) return view
+                    if (view is ViewGroup) for (i in 0 until view.childCount) paper(view.getChildAt(i))?.let { return it }
+                    return null
+                }
+                val down = SystemClock.uptimeMillis()
+                send(MotionEvent.ACTION_DOWN, start, down, down)
+                var current = start
+                var drawn = false
+                try {
+                    for (step in 1..12) {
+                        delay(32)
+                        current = PointF(start.x + (end.x - start.x) * step / 22, y)
+                        send(MotionEvent.ACTION_MOVE, current, down, SystemClock.uptimeMillis())
+                    }
+                    delay(280)
+                    drawn = withContext(Dispatchers.Main) {
+                        paper(activity.window.decorView)?.let { it.isShown && it.progress in 0.02f..0.98f } == true
+                    }
+                    capture("u5-curl-$key-mid", settle = false)
+                    for (step in 11 downTo 0) {
+                        delay(28)
+                        current = PointF(start.x + (end.x - start.x) * step / 22, y)
+                        send(MotionEvent.ACTION_MOVE, current, down, SystemClock.uptimeMillis())
+                    }
+                } finally {
+                    send(MotionEvent.ACTION_UP, current, down, SystemClock.uptimeMillis())
+                }
+                delay(1500)
+                assertEquals("A cancelled drag must restore progress", before, locatorProgress(activity), 0.0001)
+                suspend fun advance() {
+                    drag(start, end, 460)
+                    delay(1300)
+                }
+                if (!vertical) clip("u5-page-turn") { advance(); advance() } else advance()
+                val after = locatorProgress(activity)
+                assertTrue("No forward movement: $before to $after", after > before)
+                capture("u5-curl-$key-advanced")
+                check(drawn) { "The page moved, but no curl was drawn: $key" }
+                if (!vertical) {
+                    val samples = org.json.JSONArray()
+                    repeat(48) { index ->
+                        val last = locatorProgress(activity)
+                        drag(start, end, 275)
+                        delay(650)
+                        waitUntil("paper turn ${index + 3}", activity, 5000) { locatorProgress(activity) > last }
+                        if ((index + 3) % 5 == 0) {
+                            val memory = android.os.Debug.MemoryInfo()
+                            android.os.Debug.getMemoryInfo(memory)
+                            samples.put(JSONObject().put("turn", index + 3).put("pssKiB", memory.totalPss))
+                            saveSummary("u5-turn-memory.json", samples.toString())
+                        }
+                    }
+                }
+            }
+        } finally {
+            val edit = prefs.edit()
+            if (previous == null) edit.remove("turnEffect") else edit.putInt("turnEffect", previous)
+            edit.commit()
+        }
+    }
+
+    @Test fun rulerDragAndReturn() = withReader(filler = 88) { activity ->
+        val bar = waitForNode("chapter ruler", activity) { it.mentions("快速调整阅读进度") || it.rangeInfo != null }
+        val box = Rect().also(bar::getBoundsInScreen)
+        val before = locatorProgress(activity)
+        val down = SystemClock.uptimeMillis()
+        fun at(fraction: Float) = PointF(box.left + fraction * box.width(), box.exactCenterY())
+        send(MotionEvent.ACTION_DOWN, at(0.035f), down, down)
+        try {
+            for (step in 1..12) {
+                delay(48)
+                send(MotionEvent.ACTION_MOVE, at(0.035f + 0.047f * step), down, SystemClock.uptimeMillis())
+            }
+            delay(400)
+            capture("u5-novel-ruler", settle = false)
+        } finally {
+            send(MotionEvent.ACTION_UP, at(0.6f), down, SystemClock.uptimeMillis())
+        }
+        waitUntil("ruler lands", activity) { locatorProgress(activity) > before }
+        val origin = waitForNode("return to reading position", activity) { it.mentions("回到原处") }
+        tap(Rect().also(origin::getBoundsInScreen).let { PointF(it.exactCenterX(), it.exactCenterY()) })
+        waitUntil("ruler returned to origin", activity) { abs(locatorProgress(activity) - before) < 0.0001 }
+    }
+
     // MARK: opacity, flick
 
     /**
@@ -940,6 +1134,7 @@ class ReaderWindowTest {
         edgesTurnPages: Boolean = false,
         tapGrid: Boolean = false,
         wordGrid: Boolean = false,
+        paperLanguage: String? = null,
         service: TranslationService = MockTranslationService(),
         body: suspend (ReaderActivity) -> Unit
     ) = runBlocking {
@@ -950,7 +1145,7 @@ class ReaderWindowTest {
         val originalLayout = graph.appSettings.preferences.value.layoutMode
         val originalTheme = graph.appSettings.preferences.value.theme
         val source = File(context.cacheDir, "jerreader-window-${UUID.randomUUID()}.epub")
-        createSyntheticEpub(source, fillerParagraphs = filler, tapGrid = tapGrid, wordGrid = wordGrid)
+        createSyntheticEpub(source, fillerParagraphs = filler, tapGrid = tapGrid, wordGrid = wordGrid, paperLanguage = paperLanguage)
         source.setLastModified(1_700_700_000_000)
         val sourceSnapshot = PublicationIntegrity.capture(source)
         val book = graph.importService.importPublication(Uri.fromFile(source)).book
