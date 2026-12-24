@@ -975,10 +975,6 @@ private fun LibrarySearchField(value: String, onValueChange: (String) -> Unit) {
     }
 }
 
-/**
- * A group's small title in the shelf's ⋯ menu (文件夹, 格式, 排序方式): a
- * heading, not a greyed-out item.
- */
 /** The tick of a menu row, on the leading side as iOS 26 draws it; an unticked row keeps the same inset. */
 @Composable
 internal fun LibraryMenuCheck(chosen: Boolean) {
@@ -986,6 +982,10 @@ internal fun LibraryMenuCheck(chosen: Boolean) {
     else Spacer(Modifier.size(18.dp))
 }
 
+/**
+ * A group's small title in the shelf's ⋯ menu (文件夹, 格式, 排序方式): a
+ * heading, not a greyed-out item.
+ */
 @Composable
 private fun LibraryMenuHeading(title: String) {
     Text(
