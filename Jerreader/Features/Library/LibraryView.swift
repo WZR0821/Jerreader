@@ -2198,6 +2198,8 @@ private struct BatchBookManagementView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(JerreaderCanvasBackground())
             .navigationTitle("批量整理")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -3289,7 +3291,11 @@ private struct BookDirectoryBrowser: View {
                     }.disabled(busy)
                 }
             }
+            // The import page's own ground; rows stay the system's, as on the other forms.
+            .scrollContentBackground(.hidden)
+            .background(JerreaderTheme.canvas)
             .navigationTitle("只看指定格式")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
         }
         .onChange(of: format) { _, _ in refresh() }
