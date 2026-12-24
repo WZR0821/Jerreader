@@ -227,7 +227,7 @@ class ScreenshotComicImportViewModel(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                if (run == current) fail(error, backToReview = false)
+                if (run == current) fail(error)
             }
         }
     }
@@ -242,7 +242,7 @@ class ScreenshotComicImportViewModel(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                if (run == current) fail(error, backToReview = false)
+                if (run == current) fail(error)
             }
         }
     }
@@ -355,7 +355,7 @@ class ScreenshotComicImportViewModel(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                if (run == current) fail(error, backToReview = true)
+                if (run == current) fail(error)
             }
         }
     }
@@ -381,15 +381,9 @@ class ScreenshotComicImportViewModel(
         errorMessage = null
     }
 
-    private fun fail(error: Throwable, backToReview: Boolean) {
-        val message = error.message?.takeIf(String::isNotBlank) ?: "没有完成，请稍后重试。"
-        if (backToReview && analysis != null) {
-            // Writing failed: the pages stay as they were set out.
-            errorMessage = message
-            stage = Stage.Reviewing
-        } else {
-            stage = Stage.Failed(message)
-        }
+    /** 读取或生成失败都换成一整页说明，和 iOS 的 `.failed` 一样。 */
+    private fun fail(error: Throwable) {
+        stage = Stage.Failed(error.message?.takeIf(String::isNotBlank) ?: "没有完成，请稍后重试。")
     }
 
     /** [cancelled]: left without writing anything, so 拍照导入's review page is told to come back. */
