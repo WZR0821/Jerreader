@@ -107,6 +107,9 @@ final class ReaderPaperTurn: NSObject, UIGestureRecognizerDelegate {
 
     private weak var host: (any ReaderPaperTurnHost)?
     private let pan = UIPanGestureRecognizer()
+    // UIKit may start reporting pan translation after part of the initial travel.
+    // Decide which edge owns the gesture from the original touch, in surface coordinates.
+    private var touchStartX: CGFloat?
     private var plan = Plan.ignore
     private var turn: Turn?
     private var sheet: ReaderPaperSheet?
@@ -394,6 +397,8 @@ final class ReaderPaperTurn: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let host else { return false }
+        touchStartX = touch.location(in: host.paperSurface).x
         // A page that changed without a word gets its picture for next time.
         if capture == nil, turn == nil { pageSettled() }
         return mode != .off
@@ -405,7 +410,7 @@ final class ReaderPaperTurn: NSObject, UIGestureRecognizerDelegate {
         let surface = host.paperSurface
         let moved = pan.translation(in: surface)
         guard abs(moved.x) > abs(moved.y) else { return false }
-        let start = pan.location(in: surface).x - moved.x
+        guard let start = touchStartX else { return false }
         plan = .ignore
         if start < ReaderPaperTurnPolicy.systemEdge
             || start > surface.bounds.width - ReaderPaperTurnPolicy.systemEdge { return true }
