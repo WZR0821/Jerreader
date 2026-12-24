@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -20,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +61,10 @@ import com.jerreader.shared.ui.JerreaderPrimaryButton
 import com.jerreader.shared.ui.JerreaderRowSeparator
 import com.jerreader.shared.ui.JerreaderTintedButton
 import com.jerreader.shared.ui.JerreaderToggle
+import com.jerreader.shared.ui.LocalGroupedFormSpacing
+import com.jerreader.shared.ui.LocalSettingsHeader
+import com.jerreader.shared.ui.PlainFormGroupSpacing
+import com.jerreader.shared.ui.PlainFormSpacing
 import com.jerreader.shared.ui.SettingsActionRow
 import com.jerreader.shared.ui.SettingsGroup
 import com.jerreader.shared.ui.SettingsInsetRow
@@ -85,7 +93,9 @@ fun BackupCenterScreen(
      * Set by the empty-library entry point so a fresh installation lands on the
      * folder picker instead of having to find the restore section.
      */
-    startsWithArchivePicker: Boolean = false
+    startsWithArchivePicker: Boolean = false,
+    /** Inside the shelf's 备份中心 panel: the panel has the title, so the page brings none. */
+    embedded: Boolean = false
 ) {
     val folder by graph.backupDirectory.folder.collectAsStateWithLifecycle()
     val policy by graph.backupPolicy.policy.collectAsStateWithLifecycle()
@@ -244,7 +254,7 @@ fun BackupCenterScreen(
         folderPicker.launch(folder?.treeUri)
     }
 
-    SettingsPage(title = "备份中心", onBack = onBack, bottomBar = bottomBar) {
+    BackupPage(embedded, onBack, bottomBar) {
         SettingsGroup("备份位置", footer = "选择你自己的文件夹，备份直接保存在那里。重装或重签后点「从备份文件夹恢复」，选择同一文件夹即可恢复并继续使用。") {
             SettingsValueRow("当前文件夹", folder?.displayName ?: "尚未选择外部文件夹", compact = false)
             locationError?.let {
@@ -453,6 +463,19 @@ fun BackupCenterScreen(
 }
 
 private data class BackupAlert(val title: String, val body: String)
+
+/** The settings page, or the same groups scrolling on their own inside a panel. */
+@Composable
+private fun BackupPage(embedded: Boolean, onBack: () -> Unit, bottomBar: @Composable () -> Unit, content: @Composable () -> Unit) {
+    if (!embedded) SettingsPage(title = "备份中心", onBack = onBack, bottomBar = bottomBar, content = content)
+    else Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(PlainFormGroupSpacing)
+    ) {
+        CompositionLocalProvider(LocalSettingsHeader provides true, LocalGroupedFormSpacing provides PlainFormSpacing) { content() }
+    }
+}
 
 private suspend fun restoreArchive(
     onBusy: (Boolean) -> Unit,

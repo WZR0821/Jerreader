@@ -467,6 +467,8 @@ class MainActivity : ComponentActivity() {
             ) { selectedTab = AndroidAppTab.LIBRARY }
 
             var searching by rememberSaveable { mutableStateOf(false) }
+            // 恢复备份 from the shelf: the backup centre in a panel over it (iOS), not the 设置 tab.
+            var showsBackupPanel by rememberSaveable { mutableStateOf(false) }
             LaunchedEffect(selectedTab) { dockIdle.scrollable = selectedTab != AndroidAppTab.LIBRARY }
             LaunchedEffect(searching) { if (searching) dockIdle.reset() }
             val tick = com.jerreader.android.ui.learningClock()
@@ -546,10 +548,7 @@ class MainActivity : ComponentActivity() {
                         // The shelf's date line ("11月19日 星期四") in local time.
                         utcOffsetMillisAt = { java.util.TimeZone.getDefault().getOffset(it) },
                         onDeleteBook = viewModel::deleteBook,
-                        onRestoreBackup = {
-                            settingsRoute = SettingsRoute.BACKUP_IMPORT
-                            selectedTab = AndroidAppTab.SETTINGS
-                        },
+                        onRestoreBackup = { showsBackupPanel = true },
                         onDismissMessage = viewModel::clearMessage,
                         onPickCover = { onPicked ->
                             pendingCoverSelection = { uri -> onPicked(uri.toString()) }
@@ -681,6 +680,17 @@ class MainActivity : ComponentActivity() {
                 }
                 }
                 libraryPrompt?.let { prompt -> LibraryPromptDialog(prompt) }
+                if (showsBackupPanel) {
+                    com.jerreader.shared.ui.JerreaderSheetDialog(
+                        title = "备份中心", onDismiss = { showsBackupPanel = false },
+                        allowMedium = false, actionLabel = null, leadingLabel = "完成"
+                    ) {
+                        com.jerreader.android.ui.BackupCenterScreen(
+                            graph = graph, onBack = { showsBackupPanel = false },
+                            startsWithArchivePicker = true, embedded = true
+                        )
+                    }
+                }
                 // 拍照扫描 (2.10.0 R5): 校对照片 and 调整边框 over the shelf; 继续 hands the pages to 截图成册 below,
                 // which draws over it and brings the user back to it when cancelled.
                 PhotoScanScreen(

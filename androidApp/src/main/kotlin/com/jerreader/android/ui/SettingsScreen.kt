@@ -190,10 +190,6 @@ enum class SettingsRoute {
     /** 学习与 AI (2.10.0), opened from 翻译与 AI: back returns there. */
     LEARNING_AI,
     BACKUP,
-
-    /** The backup centre reached from an empty shelf: opens the picker itself. */
-    BACKUP_IMPORT,
-
     GUIDE,
     PRIVACY
 }
@@ -485,12 +481,6 @@ fun SettingsScreen(
         ) { padding -> OfflineDictionaryScreen(graph.offlineDictionary, graph.localTranslationService, Modifier.padding(top = padding.calculateTopPadding())) }
 
         SettingsRoute.BACKUP -> BackupCenterScreen(graph = graph, onBack = back, bottomBar = bottomBar)
-
-        SettingsRoute.BACKUP_IMPORT -> BackupCenterScreen(
-            graph = graph,
-            onBack = back,
-            bottomBar = bottomBar, startsWithArchivePicker = true
-        )
 
         SettingsRoute.GUIDE -> AppGuideScreen(onBack = back, bottomBar = bottomBar)
 
