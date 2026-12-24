@@ -792,14 +792,22 @@ private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel) {
                     TextButton({ model.restoreEdit(false) }, enabled = model.edits.following.isNotEmpty()) { Text("重做") }
                 }
             }
-            if (model.leftOut > 0) item(key = "too-many", span = { GridItemSpan(maxLineSpan) }) {
-                Row(
+            val notices = listOfNotNull(
+                "有 ${read.unreadable} 张读不出来，没有列出。".takeIf { read.unreadable > 0 },
+                ScreenshotComicPlanning.TOO_MANY_NOTICE.takeIf { model.leftOut > 0 }
+            )
+            if (notices.isNotEmpty()) item(key = "notices", span = { GridItemSpan(maxLineSpan) }) {
+                Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.paper)
                         .border(0.75.dp, colors.line, RoundedCornerShape(16.dp)).padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    JerreaderGlyph(JerreaderIcon.INFO, colors.secondaryText, Modifier.padding(top = 1.dp).size(14.dp))
-                    Text(ScreenshotComicPlanning.TOO_MANY_NOTICE, style = MaterialTheme.typography.bodySmall, color = colors.secondaryText)
+                    notices.forEach { line ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            JerreaderGlyph(JerreaderIcon.INFO, colors.secondaryText, Modifier.padding(top = 1.dp).size(14.dp))
+                            Text(line, style = MaterialTheme.typography.bodySmall, color = colors.secondaryText)
+                        }
+                    }
                 }
             }
             items(model.items, key = { it.picture }) { item ->

@@ -40,6 +40,7 @@ sealed class ScreenshotComicException(message: String) : Exception(message) {
     data object TooMany : ScreenshotComicException(ScreenshotComicPlanning.TOO_MANY_NOTICE)
     data object FolderUnreadable : ScreenshotComicException("无法读取这个文件夹。请确认它还在，再重新选择。")
     data object NoPictures : ScreenshotComicException("这里没有图片。")
+    data object AllUnreadable : ScreenshotComicException("选中的图片都读不出来。")
     data object NothingIncluded : ScreenshotComicException("没有要收入的图片。")
     data object BookMissing : ScreenshotComicException("书架中找不到这本截图漫画。")
     /** The comic's copy is not the one the pictures were compared with. */
@@ -96,7 +97,9 @@ class ScreenshotAnalysis(
     /** The comic's pages as they were compared, in order; empty for a new comic. */
     val existingPages: List<ScreenshotComicPage>,
     /** 截图 or 拍照 (2.10.0): photo pages are not cut, not joined as a webtoon and never dropped by themselves. */
-    val source: ScreenshotComicSource = ScreenshotComicSource.SCREENSHOT
+    val source: ScreenshotComicSource = ScreenshotComicSource.SCREENSHOT,
+    /** Picked pictures that could not be read; they are not in [pictures]. */
+    val unreadable: Int = 0
 ) {
     /** Lets go of the grid's small copies. */
     fun release() {
@@ -273,13 +276,20 @@ class ScreenshotComicService(
             existingPages = shas.zip(prints) { sha, print -> ScreenshotComicPage(sha, print) }
         }
         val pictures = ArrayList<ScreenshotPicture>(sorted.size)
+        var unreadable = 0
         try {
             for ((index, pick) in sorted.withIndex()) {
                 currentCoroutineContext().ensureActive()
                 progress(index, sorted.size)
-                pictures += readPicture(pick)
+                // One picture that cannot be read is left out, not the whole batch (as on iOS).
+                try {
+                    pictures += readPicture(pick)
+                } catch (_: ScreenshotComicException.Unreadable) {
+                    unreadable++
+                }
             }
             progress(sorted.size, sorted.size)
+            if (pictures.isEmpty() && unreadable > 0) throw ScreenshotComicException.AllUnreadable
             val batch = if (photo) {
                 ScreenshotComicRules.analyzePhotoBatch(pictures.map { it.signature }, existingPages.map { it.fingerprint })
             } else {
@@ -289,7 +299,7 @@ class ScreenshotComicService(
                     knownBands
                 )
             }
-            ScreenshotAnalysis(target, pictures, batch, knownBands, existingPages, source)
+            ScreenshotAnalysis(target, pictures, batch, knownBands, existingPages, source, unreadable)
         } catch (error: Throwable) {
             pictures.forEach { it.thumbnail?.recycle() }
             throw error
@@ -300,7 +310,9 @@ class ScreenshotComicService(
         val known = original.pictures.associateBy { it.pick }
         val pictures = picks.map { known[it] ?: readPicture(it) }
         val batch = ScreenshotComicRules.analyzePhotoBatch(pictures.map { it.signature }, original.existingPages.map { it.fingerprint })
-        ScreenshotAnalysis(original.target, pictures, batch, original.knownBands, original.existingPages, original.source)
+        ScreenshotAnalysis(
+            original.target, pictures, batch, original.knownBands, original.existingPages, original.source, original.unreadable
+        )
     }
 
     private suspend fun readPicture(pick: ScreenshotPick): ScreenshotPicture {
