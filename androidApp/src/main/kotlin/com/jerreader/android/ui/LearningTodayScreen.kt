@@ -564,7 +564,8 @@ private fun TodayGuideCard(onGoLibrary: () -> Unit, onGuide: () -> Unit) {
             kind = LearningButtonKind.FILLED,
             fullWidth = true
         ) { Text("去书架") }
-        androidx.compose.material3.TextButton(onClick = onGuide, modifier = Modifier.testTag("today-learning-guide")) {
+        // iOS: a footnote link at the card's leading edge, so no button padding.
+        LearningButton(onClick = onGuide, modifier = Modifier.testTag("today-learning-guide"), height = 24.dp) {
             Text("学习怎么用", style = JerreaderLearningType.footnote)
         }
     }
