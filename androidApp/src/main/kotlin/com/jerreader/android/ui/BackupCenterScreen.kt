@@ -52,6 +52,7 @@ import com.jerreader.android.backup.RestoreResult
 import com.jerreader.shared.library.LibraryBackupArchiveInfo
 import com.jerreader.shared.library.LibraryBackupPolicy
 import com.jerreader.shared.library.LibraryBackupScope
+import com.jerreader.shared.ui.FormRowMinHeight
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderIconTile
@@ -98,6 +99,7 @@ fun BackupCenterScreen(
 ) {
     val folder by graph.backupDirectory.folder.collectAsStateWithLifecycle()
     val policy by graph.backupPolicy.policy.collectAsStateWithLifecycle()
+    val automaticError by graph.backupPolicy.lastAutomaticError.collectAsStateWithLifecycle()
     var manualScopes by remember { mutableStateOf(LibraryBackupScope.entries.toSet()) }
     var backups by remember { mutableStateOf(emptyList<LibraryBackupArchiveInfo>()) }
     // What just finished or failed, shown as iOS shows it: an alert with 好.
@@ -106,6 +108,9 @@ fun BackupCenterScreen(
     var locationError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     var busy by remember { mutableStateOf(false) }
+    // Which of the two 手动备份 rows is working, for its spinner.
+    var exportingManual by remember { mutableStateOf(false) }
+    var creatingManual by remember { mutableStateOf(false) }
     var pendingDeletion by remember { mutableStateOf<LibraryBackupArchiveInfo?>(null) }
     var pendingRestore by remember { mutableStateOf<LibraryBackupArchiveInfo?>(null) }
     var restoringFolder by remember { mutableStateOf<Uri?>(null) }
@@ -137,7 +142,7 @@ fun BackupCenterScreen(
     fun createBackup() {
         if (busy || manualScopes.isEmpty()) return
         scope.launch {
-            busy = true; alert = null
+            busy = true; creatingManual = true; alert = null
             val scopes = manualScopes
             runCatching { outlivingThisPage { graph.backupService.backup(scopes) } }
                 .onSuccess { result ->
@@ -147,7 +152,7 @@ fun BackupCenterScreen(
                         if (result.isOverLimit) append("最新一份自身已超过容量上限，因此仍被保留。")
                     })
                 }.onFailure { alert = BackupAlert("手动备份没有完成", it.message ?: "请稍后重试。") }
-            reload(); busy = false
+            reload(); busy = false; creatingManual = false
         }
     }
 
@@ -214,7 +219,7 @@ fun BackupCenterScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         val scopes = manualScopes
         scope.launch {
-            busy = true; alert = null
+            busy = true; exportingManual = true; alert = null
             runCatching {
                 outlivingThisPage {
                     context.contentResolver.openOutputStream(uri)?.use { output ->
@@ -222,7 +227,7 @@ fun BackupCenterScreen(
                     } ?: throw BackupFailure("导出文件没有生成成功，请重试。")
                 }
             }.onFailure { alert = BackupAlert("导出没有完成", it.message ?: "请稍后重试。") }
-            busy = false
+            busy = false; exportingManual = false
         }
     }
 
@@ -247,10 +252,24 @@ fun BackupCenterScreen(
         }
     }
 
+    // iOS names a picker that failed to open (a cancelled one says nothing).
+    fun pickFolder(start: Uri?) {
+        runCatching { folderPicker.launch(start) }
+            .onFailure {
+                selectForRestore = false; selectForBackup = false
+                alert = BackupAlert("没有选择文件夹", it.message ?: "请稍后重试。")
+            }
+    }
+
+    fun pickArchive() {
+        runCatching { archivePicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
+            .onFailure { alert = BackupAlert("没有选择备份", it.message ?: "请稍后重试。") }
+    }
+
     LaunchedEffect(startsWithArchivePicker) {
         if (!startsWithArchivePicker) return@LaunchedEffect
         selectForRestore = true
-        folderPicker.launch(folder?.treeUri)
+        pickFolder(folder?.treeUri)
     }
 
     BackupPage(embedded, onBack, bottomBar) {
@@ -269,16 +288,23 @@ fun BackupCenterScreen(
                     textColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     showDivider = false
                 )
-                SettingsActionRow("继续备份到这个文件夹", { selectForRestore = false; folderPicker.launch(uri) }, enabled = !busy, icon = JerreaderIcon.FOLDER)
+                SettingsActionRow("继续备份到这个文件夹", { selectForRestore = false; pickFolder(uri) }, enabled = !busy, icon = JerreaderIcon.FOLDER)
             }
-            SettingsActionRow("选择备份文件夹", { selectForRestore = false; folderPicker.launch(folder?.treeUri) }, enabled = !busy, showDivider = folder != null, icon = JerreaderIcon.FOLDER)
+            SettingsActionRow("选择备份文件夹", { selectForRestore = false; pickFolder(folder?.treeUri) }, enabled = !busy, showDivider = folder != null, icon = JerreaderIcon.FOLDER)
             if (folder != null) SettingsActionRow("停止使用此文件夹", {
                 graph.backupDirectory.clear(); backups = emptyList()
             }, enabled = !busy, showDivider = false, icon = JerreaderIcon.FOLDER)
         }
         SettingsGroup("自动备份", footer = "在 App 运行时检查是否到期并补做；系统不保证 App 未运行时准点执行。") {
             SettingsToggleRow("自动备份", policy.automaticEnabled,
-                { enabled -> graph.backupPolicy.update { it.copy(automaticEnabled = enabled) } }, showDivider = policy.automaticEnabled)
+                { enabled ->
+                    graph.backupPolicy.update { it.copy(automaticEnabled = enabled) }
+                    // As iOS: turned on, a backup that is due runs now.
+                    if (enabled) scope.launch {
+                        runCatching { outlivingThisPage { graph.backupService.backupIfDue() } }
+                        reload()
+                    }
+                }, showDivider = policy.automaticEnabled)
             if (policy.automaticEnabled) {
                 SettingsValueRow("上次完成",
                     policy.lastAutomaticBackupAtEpochMillis?.let(::formatTimestamp) ?: "尚未备份", compact = false)
@@ -287,6 +313,9 @@ fun BackupCenterScreen(
                     ?.let { it + maxOf(policy.intervalDays, 1) * 86_400_000L }
                     ?: System.currentTimeMillis()
                 SettingsValueRow("下次到期", formatTimestamp(nextDue), compact = false)
+                automaticError?.let {
+                    BackupLabelRow(it, icon = JerreaderIcon.WARNING, iconSize = 16.dp, tint = aiWarning(), textColor = aiWarning(), showDivider = false)
+                }
             }
         }
         // 2.0: the page's one primary action, a full-width capsule on the canvas
@@ -295,7 +324,7 @@ fun BackupCenterScreen(
             "立即备份",
             onClick = {
                 if (folder == null) {
-                    selectForRestore = false; selectForBackup = true; folderPicker.launch(null)
+                    selectForRestore = false; selectForBackup = true; pickFolder(null)
                 } else createBackup()
             },
             modifier = Modifier.padding(top = 7.dp, bottom = 4.dp),
@@ -340,16 +369,21 @@ fun BackupCenterScreen(
                     manualScopes = if (checked) manualScopes + option else manualScopes - option
                 }
             }
-            SettingsActionRow(if (busy) "处理中…" else "保存到当前文件夹", ::createBackup,
-                enabled = folder != null && manualScopes.isNotEmpty() && !busy, icon = JerreaderIcon.DOWNLOAD)
+            // With no folder yet this asks for one first, as 立即备份 does.
+            SettingsActionRow("保存到当前文件夹", {
+                if (folder == null) { selectForRestore = false; selectForBackup = true; pickFolder(null) } else createBackup()
+            }, enabled = manualScopes.isNotEmpty() && !busy, icon = JerreaderIcon.DOWNLOAD, working = creatingManual)
             SettingsActionRow("导出到其他位置",
-                { exportPicker.launch("Jerreader备份-${java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())}.jerbackup.zip") },
-                enabled = manualScopes.isNotEmpty() && !busy, showDivider = false, icon = JerreaderIcon.SHARE)
+                {
+                    runCatching { exportPicker.launch("Jerreader备份-${java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())}.jerbackup.zip") }
+                        .onFailure { alert = BackupAlert("导出没有完成", it.message ?: "请稍后重试。") }
+                },
+                enabled = manualScopes.isNotEmpty() && !busy, showDivider = false, icon = JerreaderIcon.SHARE, working = exportingManual)
         }
         }
         SettingsGroup("恢复") {
-            SettingsActionRow("从备份文件夹恢复", { selectForRestore = true; folderPicker.launch(folder?.treeUri) }, enabled = !busy, showDivider = showsAdvanced)
-            if (showsAdvanced) SettingsActionRow("选择单个备份文件", { archivePicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+            SettingsActionRow("从备份文件夹恢复", { selectForRestore = true; pickFolder(folder?.treeUri) }, enabled = !busy, showDivider = showsAdvanced)
+            if (showsAdvanced) SettingsActionRow("选择单个备份文件", ::pickArchive,
                 enabled = !busy, showDivider = false)
         }
         SettingsGroup(
@@ -537,7 +571,8 @@ private fun formatBytes(bytes: Long): String = when {
 }
 
 private fun formatTimestamp(epochMillis: Long): String {
-    val format = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+    // iOS `.abbreviated` date and `.shortened` time.
+    val format = java.text.SimpleDateFormat("yyyy年M月d日 HH:mm", java.util.Locale.getDefault())
     return format.format(java.util.Date(epochMillis))
 }
 
@@ -572,7 +607,7 @@ private fun BackupLabelRow(
 ) {
     Column(modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 20.dp, vertical = 11.dp),
+            Modifier.fillMaxWidth().heightIn(min = FormRowMinHeight).padding(horizontal = 20.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -637,6 +672,13 @@ private fun BackupArchiveRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(formatBytes(info.sizeBytes), style = MaterialTheme.typography.labelMedium, color = secondary)
+                if (info.scopes.isNotEmpty()) Text(
+                    info.scopes.sortedBy { it.name }.joinToString("、") { it.title },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = aiTertiary(),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             // 12 points from the capsule to the glyph: 5 here and the 7 inside the target.
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {

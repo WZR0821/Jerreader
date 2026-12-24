@@ -16,6 +16,15 @@ class BackupPolicyStore(context: Context) {
     private val mutablePolicy = MutableStateFlow(load())
     val policy: StateFlow<LibraryBackupPolicy> = mutablePolicy.asStateFlow()
 
+    private val mutableAutomaticError = MutableStateFlow(storage.getString(KEY_LAST_ERROR, null))
+    /** Why the last automatic backup did not happen (iOS `lastAutomaticError`); gone after one that does. */
+    val lastAutomaticError: StateFlow<String?> = mutableAutomaticError.asStateFlow()
+
+    fun recordAutomaticFailure(message: String) {
+        storage.edit { putString(KEY_LAST_ERROR, message) }
+        mutableAutomaticError.value = message
+    }
+
     fun update(transform: (LibraryBackupPolicy) -> LibraryBackupPolicy) {
         val updated = normalize(transform(mutablePolicy.value))
         storage.edit {
@@ -53,7 +62,9 @@ class BackupPolicyStore(context: Context) {
     fun recordAutomaticRun(atEpochMillis: Long) {
         storage.edit {
             putLong(KEY_LAST_RUN, atEpochMillis)
+            remove(KEY_LAST_ERROR)
         }
+        mutableAutomaticError.value = null
         mutablePolicy.value = mutablePolicy.value.copy(
             lastAutomaticBackupAtEpochMillis = atEpochMillis
         )
@@ -110,5 +121,6 @@ class BackupPolicyStore(context: Context) {
         const val KEY_BYTES = "maximum_bytes"
         const val KEY_SCOPES = "automatic_scopes"
         const val KEY_LAST_RUN = "last_automatic_run"
+        const val KEY_LAST_ERROR = "last_automatic_error"
     }
 }

@@ -705,7 +705,9 @@ fun SettingsActionRow(
     icon: JerreaderIcon? = null,
     disclosureExpanded: Boolean? = null,
     /** A destructive `Button(role: .destructive)`: red while enabled. */
-    destructive: Boolean = false
+    destructive: Boolean = false,
+    /** A spinner at the trailing end while the row's work runs. */
+    working: Boolean = false
 ) {
     SettingsRowFrame(
         modifier = modifier,
@@ -731,6 +733,10 @@ fun SettingsActionRow(
                 MaterialTheme.colorScheme.onSurfaceVariant
             }
         )
+        if (working) {
+            Spacer(Modifier.weight(1f))
+            androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        }
         if (disclosureExpanded != null) {
             Spacer(Modifier.weight(1f))
             // iOS 26 draws a DisclosureGroup's chevron in the label colour, not the accent (A2 F: 更多备份选项).

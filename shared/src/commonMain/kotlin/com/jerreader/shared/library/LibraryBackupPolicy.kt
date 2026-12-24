@@ -15,8 +15,8 @@ enum class LibraryBackupScope(val title: String, val detail: String) {
         detail = "包含每本书的阅读位置、排版、时长、书签和批注。"
     ),
     LEARNING(
-        title = "生词与翻译收藏",
-        detail = "包含生词本、查词历史、AI 解析和译文收藏。"
+        title = "学习记录与练习",
+        detail = "包含生词、复习进度、原句练习卡、语法知识库和译文收藏。"
     ),
     SETTINGS(
         title = "阅读与翻译偏好",
@@ -121,7 +121,9 @@ data class LibraryBackupProfile(
 data class LibraryBackupArchiveInfo(
     val name: String,
     val createdAtEpochMillis: Long,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    /** What the archive's manifest says it holds; empty when it does not say. */
+    val scopes: Set<LibraryBackupScope> = emptySet()
 )
 
 data class LibraryBackupPrunePlan(

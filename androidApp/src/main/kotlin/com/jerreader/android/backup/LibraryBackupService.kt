@@ -203,8 +203,18 @@ class LibraryBackupService(
     suspend fun backupIfDue(nowEpochMillis: Long = System.currentTimeMillis()): BackupResult? {
         val policy = policyStore.policy.value
         if (!policy.isDue(nowEpochMillis)) return null
-        if (directoryStore.directory() == null) return null
-        val result = backup(policy.automaticScopes, nowEpochMillis)
+        if (directoryStore.directory() == null) {
+            policyStore.recordAutomaticFailure("请选择外部备份文件夹，自动备份才会开始。")
+            return null
+        }
+        val result = try {
+            backup(policy.automaticScopes, nowEpochMillis)
+        } catch (cancel: kotlin.coroutines.cancellation.CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            policyStore.recordAutomaticFailure(error.message ?: "自动备份没有完成。")
+            throw error
+        }
         policyStore.recordAutomaticRun(nowEpochMillis)
         return result
     }
@@ -935,7 +945,13 @@ class LibraryBackupService(
                     zip.closeEntry()
                     if (manifest.optString("format") != ARCHIVE_FORMAT ||
                         manifest.optInt("formatVersion", 1) !in 1..ARCHIVE_VERSION) return@archive null
-                    LibraryBackupArchiveInfo(name, manifest.optLong("createdAt", lastModified).takeIf { it > 0 } ?: lastModified, size)
+                    val held = manifest.optJSONArray("scopes")
+                    LibraryBackupArchiveInfo(
+                        name, manifest.optLong("createdAt", lastModified).takeIf { it > 0 } ?: lastModified, size,
+                        LibraryBackupScope.entries.filter { scope ->
+                            (0 until (held?.length() ?: 0)).any { held?.optString(it) == scope.name }
+                        }.toSet()
+                    )
                 }
             }
         }.getOrNull()
