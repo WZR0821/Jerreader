@@ -529,7 +529,13 @@ class LibraryViewModel(
             runCatching { bookService.delete(bookId) }
                 // 成功时书架上什么都不说，失败弹提示框：和 iOS 一样。
                 .onFailure {
-                    promptState.value = LibraryPrompt.Notice("无法删除电子书", "无法删除这本电子书的本地副本，请稍后重试。")
+                    // The row may be gone already, with only its files left behind: iOS's 书籍已移除.
+                    val removed = runCatching { repository.book(bookId) == null }.getOrDefault(false)
+                    promptState.value = if (removed) {
+                        LibraryPrompt.Notice("书籍已移除", "书籍已从书架移除，但部分本地文件未能清理，可能暂时占用少量存储空间。")
+                    } else {
+                        LibraryPrompt.Notice("无法删除电子书", "书架记录删除失败，电子书和封面仍保留在本机。请稍后重试。")
+                    }
                 }
         }
     }

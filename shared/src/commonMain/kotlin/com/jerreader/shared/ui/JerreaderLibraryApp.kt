@@ -822,8 +822,8 @@ fun JerreaderLibraryApp(
                 if (shown != null) {
                     ReaderCardToast(
                         text = shown,
+                        // The capsule keeps its own 24 from the sides, as iOS's.
                         modifier = Modifier
-                            .padding(horizontal = JerreaderSpacing.xl)
                             .padding(bottom = if (allVisible) JerreaderSpacing.md else 108.dp)
                             .testTag("library-toast")
                     )
