@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
@@ -126,6 +127,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -726,7 +728,8 @@ private fun ComicReaderScreen(
                     actions = listOf(
                         ComicPillAction("停止", session.pageTranslation::stop, tag = "comic-page-translate-stop")
                     ),
-                    modifier = Modifier.testTag("comic-page-translate-progress")
+                    modifier = Modifier.testTag("comic-page-translate-progress"),
+                    endPadding = 8.dp
                 )
                 pageFailure != null -> ComicNoticePill(
                     message = ComicPageTranslationPolicy.FAILURE_MESSAGE,
@@ -748,21 +751,24 @@ private fun ComicReaderScreen(
                     shape = pillShape,
                     color = Color.Transparent
                 ) {
+                    // iOS `comicStateNoticeBar`: the same bar as the others.
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
-                            .heightIn(min = 40.dp)
-                            .padding(start = 14.dp, end = if (action == null) 14.dp else 4.dp)
+                            .heightIn(min = 42.dp)
+                            .padding(horizontal = 16.dp)
                     ) {
                         Text(
                             stateNotice.notice.message,
                             color = MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         if (action != null) {
                             TextButton(onClick = session::performStateNoticeAction) {
-                                Text(action.title, style = MaterialTheme.typography.labelLarge)
+                                Text(action.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -913,7 +919,9 @@ private fun ComicNoticePill(
     message: String,
     modifier: Modifier = Modifier,
     busy: Boolean = false,
-    actions: List<ComicPillAction> = emptyList()
+    actions: List<ComicPillAction> = emptyList(),
+    /** iOS trails 整页翻译's progress with 8, every other bar with 16. */
+    endPadding: Dp = 16.dp
 ) {
     val palette = jerreaderPalette
     val pillShape = CircleShape
@@ -924,21 +932,17 @@ private fun ComicNoticePill(
         shape = pillShape,
         color = Color.Transparent
     ) {
+        // iOS: caption semibold, the actions bold accent, 12 apart, 16 at the sides, 42 high.
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
-                .heightIn(min = if (actions.isEmpty()) 0.dp else 40.dp)
-                .padding(
-                    start = 14.dp,
-                    end = if (actions.isEmpty()) 14.dp else 4.dp,
-                    top = if (actions.isEmpty()) 8.dp else 0.dp,
-                    bottom = if (actions.isEmpty()) 8.dp else 0.dp
-                )
+                .heightIn(min = 42.dp)
+                .padding(start = 16.dp, end = endPadding)
         ) {
             if (busy) {
                 CircularProgressIndicator(
-                    modifier = Modifier.padding(end = 6.dp).size(14.dp),
+                    modifier = Modifier.size(14.dp),
                     strokeWidth = 1.8.dp,
                     color = palette.accent
                 )
@@ -946,20 +950,27 @@ private fun ComicNoticePill(
             Text(
                 message,
                 color = MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f, fill = false)
             )
             actions.forEach { action ->
-                Text(
-                    action.title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = palette.accent,
+                Box(
                     modifier = Modifier
                         .then(if (action.tag != null) Modifier.testTag(action.tag) else Modifier)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(role = Role.Button, onClick = action.onClick)
-                        .padding(horizontal = 9.dp, vertical = 10.dp)
-                )
+                        .widthIn(min = 32.dp)
+                        .heightIn(min = 44.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        action.title,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.accent
+                    )
+                }
             }
         }
     }
