@@ -808,6 +808,22 @@ private func checkWordEncounter() throws {
 @main
 struct ParityFixtureTests {
     static func main() throws {
+        struct Quotations: Decodable {
+            struct Sample: Decodable {
+                let name, text: String
+                let width, height, size: Double
+                let pad: Bool
+                let lines: [String]
+            }
+            let cases: [Sample]
+        }
+        let samples = try load("home_quotation.json", as: Quotations.self).cases
+        for sample in samples {
+            let result = QuotationColumns.fit(sample.text, width: sample.width, height: sample.height, pad: sample.pad)
+            expect(result.size, sample.size, sample.name + " size")
+            expect(result.lines, sample.lines, sample.name + " columns")
+        }
+        print("checked \(samples.count) vertical quotations")
         struct Session: Decodable {
             struct Reimport: Decodable { let old, target: String; let live, fingerprintMatch, reconnect: Bool }
             let reimport: [Reimport]

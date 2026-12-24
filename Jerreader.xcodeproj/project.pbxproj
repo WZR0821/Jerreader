@@ -243,6 +243,7 @@
 		C3A000000000000000000033 /* HomeShelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000033 /* HomeShelfView.swift */; };
 		C3A000000000000000000034 /* HomeDeskView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000034 /* HomeDeskView.swift */; };
 		C3A000000000000000000035 /* HomeQuotation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000035 /* HomeQuotation.swift */; };
+		C3A000000000000000000070 /* QuotationColumns.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000070 /* QuotationColumns.swift */; };
 		EA2000000000000000000007 /* LearningDesignViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB2000000000000000000007 /* LearningDesignViews.swift */; };
 		EA2000000000000000000008 /* ReaderChromeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB2000000000000000000008 /* ReaderChromeViews.swift */; };
 		F2C100000000000000000001 /* JerreaderTabBarMotionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000000000000000000001 /* JerreaderTabBarMotionUITests.swift */; };
@@ -557,6 +558,7 @@
 		C3B000000000000000000033 /* HomeShelfView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeShelfView.swift; sourceTree = "<group>"; };
 		C3B000000000000000000034 /* HomeDeskView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeDeskView.swift; sourceTree = "<group>"; };
 		C3B000000000000000000035 /* HomeQuotation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeQuotation.swift; sourceTree = "<group>"; };
+		C3B000000000000000000070 /* QuotationColumns.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotationColumns.swift; sourceTree = "<group>"; };
 		EB2000000000000000000007 /* LearningDesignViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningDesignViews.swift; sourceTree = "<group>"; };
 		EB2000000000000000000008 /* ReaderChromeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderChromeViews.swift; sourceTree = "<group>"; };
 		F2C000000000000000000001 /* JerreaderTabBarMotionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JerreaderTabBarMotionUITests.swift; sourceTree = "<group>"; };
@@ -867,6 +869,7 @@
 				C3B000000000000000000033 /* HomeShelfView.swift */,
 				C3B000000000000000000034 /* HomeDeskView.swift */,
 				C3B000000000000000000035 /* HomeQuotation.swift */,
+				C3B000000000000000000070 /* QuotationColumns.swift */,
 			);
 			path = Library;
 			sourceTree = "<group>";
@@ -1422,6 +1425,7 @@
 				C3A000000000000000000033 /* HomeShelfView.swift in Sources */,
 				C3A000000000000000000034 /* HomeDeskView.swift in Sources */,
 				C3A000000000000000000035 /* HomeQuotation.swift in Sources */,
+				C3A000000000000000000070 /* QuotationColumns.swift in Sources */,
 				A00000000000000000000024 /* ReaderModels.swift in Sources */,
 				EC1200000000000000000001 /* ReaderAppearanceModels.swift in Sources */,
 				EC1200000000000000000002 /* ReaderNavigationModels.swift in Sources */,

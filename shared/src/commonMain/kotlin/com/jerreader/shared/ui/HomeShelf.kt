@@ -84,7 +84,13 @@ internal fun HomeShelf(
                         // PixelCopy also captures overlays. Only expand the portion
                         // of the leaf above the floating dock and the system bar.
                         val bottom = (h - if (pad) 25 else 62 + max(21, nav)) * density.density
-                        source = rect.copy(bottom = min(rect.bottom, bottom)).takeIf { it.height > 0 }
+                        // The ribbon is on the binding side of the original page.
+                        val binding = 14f * density.density
+                        source = rect.copy(
+                            left = if (info.rtl) rect.left + binding else rect.left,
+                            right = if (info.rtl) rect.right else rect.right - binding,
+                            bottom = min(rect.bottom, bottom)
+                        ).takeIf { it.width > 0 && it.height > 0 }
                     }, column = column, crop = crop, modifier = modifier)
             }
             val row = @Composable { kind: LibraryShelfKind, y: Float ->

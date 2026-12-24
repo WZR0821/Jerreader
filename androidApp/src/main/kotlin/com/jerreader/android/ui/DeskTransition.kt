@@ -71,6 +71,8 @@ internal class DeskTransition private constructor(
     private val brush = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val frame = RectF()
     private val full = RectF()
+    private val leaf = RectF()
+    private val edge = Rect()
     private var fraction = 0f
     private var closing = false
     private var animator: ValueAnimator? = null
@@ -127,8 +129,19 @@ internal class DeskTransition private constructor(
         canvas.drawBitmap(snapshot.image, null, full, brush)
         frame.set(from.left * (1 - p), from.top * (1 - p),
             from.right + (width - from.right) * p, from.bottom + (height - from.bottom) * p)
-        brush.alpha = 255
-        canvas.drawBitmap(snapshot.image, from, frame, brush)
+        // Open and return use the same aspect-preserving path. Only the
+        // bottom two paper rows can extend into a taller frame.
+        val layer = canvas.save()
+        canvas.clipRect(frame)
+        val bottom = frame.top + deskLeafHeight(from.width(), from.height(), frame.width())
+        leaf.set(frame.left, frame.top, frame.right, bottom)
+        canvas.drawBitmap(snapshot.image, from, leaf, brush)
+        if (bottom < frame.bottom) {
+            edge.set(from.left, from.bottom - 2, from.right, from.bottom)
+            leaf.set(frame.left, bottom, frame.right, frame.bottom)
+            canvas.drawBitmap(snapshot.image, edge, leaf, brush)
+        }
+        canvas.restoreToCount(layer)
         // The reader initially has its default appearance until Room resolves
         // the book. Use the same decoded preferences as Readium from frame one.
         // Keep the source text visible until the reader or loading card appears.

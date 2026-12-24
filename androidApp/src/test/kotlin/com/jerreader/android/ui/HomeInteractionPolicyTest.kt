@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomeInteractionPolicyTest {
+    @Test fun originalLeafKeepsItsAspectAtBothEndsAndHalfway() {
+        for (w in listOf(452f, 766f, 1080f, 2340f)) {
+            val h = deskLeafHeight(452, 548, w)
+            assertEquals(w / 452f, h / 548f, 0.00001f)
+        }
+        assertTrue(deskLeafHeight(452, 548, 1080f) < 2340f)
+        assertTrue(deskLeafHeight(452, 548, 2340f) > 1080f)
+    }
+
     @Test fun ordinaryServicesDoNotDisableCollapse() {
         val ordinary = listOf(AccessibilityServiceInfo.FEEDBACK_GENERIC to 0)
         assertTrue(canCollapseDock(false, false, ordinary))

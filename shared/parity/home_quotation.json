@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {"name":"SE sentence over by one stop","text":"雨がやんだ。","width":105,"height":100,"pad":false,"size":16,"lines":["雨がやんだ。"]},
+    {"name":"bring the previous character with a stop","text":"雨やんだ。空","width":105,"height":80,"pad":false,"size":20,"lines":["雨やん","だ。空"]},
+    {"name":"small hiragana","text":"これでちょっと","width":105,"height":80,"pad":false,"size":20,"lines":["これで","ちょっと"]},
+    {"name":"small katakana","text":"ここでシャワー","width":105,"height":80,"pad":false,"size":20,"lines":["ここで","シャワー"]},
+    {"name":"opening quote","text":"きょう「雨だ」","width":105,"height":80,"pad":false,"size":20,"lines":["きょう","「雨だ」"]},
+    {"name":"closing bracket and comma","text":"「そうだ」、と","width":105,"height":80,"pad":false,"size":20,"lines":["「そう","だ」、と"]},
+    {"name":"paired ellipsis at break","text":"昨日は……雨","width":105,"height":80,"pad":false,"size":20,"lines":["昨日","は……雨"]},
+    {"name":"paired dash at break","text":"昨日は——雨雨","width":105,"height":80,"pad":false,"size":20,"lines":["昨日は","——雨雨"]},
+    {"name":"supplementary ideograph on boundary","text":"東京の𠮷野家へ","width":105,"height":80,"pad":false,"size":20,"lines":["東京の𠮷","野家へ"]},
+    {"name":"avoid singleton tail","text":"きっと強い風が吹く","width":105,"height":80,"pad":false,"size":16,"lines":["きっと強い","風が吹く"]},
+    {"name":"largest fitting fallback","text":"あいう","width":80,"height":36,"pad":false,"size":17.92,"lines":["あい","う"]},
+    {"name":"one cell in each column","text":"あいう","width":105,"height":36,"pad":false,"size":20,"lines":["あ","い","う"]},
+    {"name":"combined kana and emoji","text":"朝顔が🌙明日も","width":105,"height":80,"pad":false,"size":20,"lines":["朝顔が🌙","明日も"]},
+    {"name":"three shifts for a stacked opening","text":"雨「『【一二三四五","width":105,"height":80,"pad":false,"size":20,"lines":["雨","「『【一","二三四五"]},
+    {"name":"limited shifts","text":"「『【《〈今日","width":105,"height":80,"pad":false,"size":20,"lines":["「『【《","〈今日"]},
+    {"name":"overflow at smallest size","text":"一二三四五六七八九十","width":45,"height":52,"pad":false,"size":12.8,"lines":["一二三四","五六七…"]},
+    {"name":"avoid half a dash when truncating","text":"一二三四五六——七八九十","width":45,"height":52,"pad":false,"size":12.8,"lines":["一二三四","五六…"]},
+    {"name":"pad and line break","text":"星\n月","width":150,"height":110,"pad":true,"size":27.5,"lines":["星 月"]},
+    {"name":"empty","text":"","width":50,"height":85,"pad":false,"size":20,"lines":[]},
+    {"name":"no room","text":"一二三","width":0,"height":0,"pad":false,"size":12.8,"lines":["…"]}
+  ]
+}

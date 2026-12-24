@@ -20,6 +20,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jerreader.shared.library.LibraryBook
+import com.jerreader.shared.manga.MangaUnicode
 import kotlin.math.*
 
 @Composable
@@ -90,27 +91,15 @@ internal fun HomeQuotation(text: String, vertical: Boolean, pad: Boolean, column
         val width = maxWidth.value
         val height = maxHeight.value
         val sizes = listOf(1.25f, 1.12f, 1f, .88f, .8f).map { it * if (pad) 22 else 16 }
-        val value = text.replace('\n', ' ')
+        val value = text.replace("\r\n", "\n").replace('\n', ' ')
         if (vertical) {
-            val columnHeight = max(0f, height - 8)
-            val f = sizes.firstOrNull { (columnHeight / it).toInt() * (width / (it * 1.75f)).toInt() >= value.length } ?: sizes.last()
-            val n = max(1, (columnHeight / f).toInt())
-            val count = max(1, (width / (f * 1.75f)).toInt())
-            val clipped = if (n * count < value.length) value.take(n * count - 1).trimEnd { it.isHighSurrogate() } + "…" else value
-            val lines = remember(clipped, n) {
-                buildList {
-                    var start = 0
-                    while (start < clipped.length) {
-                        var end = min(start + n, clipped.length)
-                        if (clipped[end - 1].isHighSurrogate() && end < clipped.length) end += 1
-                        add(clipped.substring(start, end))
-                        start = end
-                    }
-                }
+            val result = remember(value, width, height, pad) {
+                QuotationColumns.fit(value, width.toDouble(), max(0.0, height - 8.0), pad)
             }
+            val f = result.size.toFloat()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                for (line in lines.asReversed()) Box(Modifier.width((f * 1.75f).dp), contentAlignment = Alignment.TopCenter) {
-                    Spacer(Modifier.size((f * 1.38f).dp, min(height, f * line.length + 8).dp)
+                for (line in result.lines.asReversed()) Box(Modifier.width((f * 1.75f).dp), contentAlignment = Alignment.TopCenter) {
+                    Spacer(Modifier.size((f * 1.38f).dp, min(height, f * remember(line) { MangaUnicode.characters(line).size } + 8).dp)
                         .background(p.highlight, RoundedCornerShape(JerreaderRadius.highlight)))
                     column(line, f, p.paperText, Modifier.fillMaxHeight().padding(vertical = 4.dp))
                 }

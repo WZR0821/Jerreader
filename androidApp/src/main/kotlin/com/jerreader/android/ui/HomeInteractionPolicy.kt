@@ -22,3 +22,7 @@ internal class DeskReturnImage<T>(image: T, private val width: Int, private val 
 
     fun discard() { value = null }
 }
+
+/** The canvas clips any excess in landscape. Never stretch glyphs to fit the screen. */
+internal fun deskLeafHeight(sourceWidth: Int, sourceHeight: Int, frameWidth: Float): Float =
+    frameWidth * sourceHeight / sourceWidth

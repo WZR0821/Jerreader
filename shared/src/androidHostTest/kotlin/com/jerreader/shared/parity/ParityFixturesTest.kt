@@ -60,6 +60,15 @@ import org.json.JSONObject
  * does not make fails one of the two.
  */
 class ParityFixturesTest {
+    @Test fun verticalQuotations() {
+        fixture("home_quotation.json").getJSONArray("cases").objects().forEach { row ->
+            val result = com.jerreader.shared.ui.QuotationColumns.fit(row.getString("text"),
+                row.getDouble("width"), row.getDouble("height"), row.getBoolean("pad"))
+            assertEquals(row.getDouble("size"), result.size, row.getString("name"))
+            assertEquals(row.getJSONArray("lines").strings(), result.lines, row.getString("name"))
+        }
+    }
+
     @Test fun learningSession() {
         val rules = com.jerreader.shared.learning.LearningSessionRules
         val root = fixture("learning_session.json")
