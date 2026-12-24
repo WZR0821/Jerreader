@@ -2076,7 +2076,9 @@ class ComicReaderSession(
         }
         if (this.card?.id != card.id) return null
         if (fresh == null) {
-            showNotice("没能按这个语言重新识字，仍用原来的文字翻译。")
+            // iOS `按X没有读出字`; 自动 is what iOS calls its own choice.
+            val choice = card.sourceChoice?.let(TranslationCardLanguagePolicy::name) ?: "自动"
+            showNotice("按${choice}没有读出字，仍用原来的读法")
             return card
         }
         if (fresh.text == card.block.text) return card
@@ -2151,7 +2153,7 @@ class ComicReaderSession(
                 retiredReaders += old
             }
             textReaderTag = language.tag
-            showNotice("这本书之后都按${TranslationCardLanguagePolicy.name(language)}识字和翻译。")
+            showNotice("已设为本书的源语言：${TranslationCardLanguagePolicy.name(language)}")
         }
     }
 
