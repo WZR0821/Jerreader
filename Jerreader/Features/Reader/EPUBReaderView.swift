@@ -293,6 +293,9 @@ struct EPUBReaderScreen: View {
 #if DEBUG
             await model.prepareSelectionUITestIfNeeded()
 #endif
+            // The page has settled: before the first sentence is tapped.
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { JerreaderParagraphTextView.warmUp() }
         }
         .translationTask(model.translationConfiguration) { session in
             let service: any TranslationService = AppleTranslationService(session: session)

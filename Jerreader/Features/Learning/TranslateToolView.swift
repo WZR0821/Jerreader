@@ -1879,6 +1879,26 @@ final class JerreaderParagraphTextView: UITextView {
 
     private let dot = UIView()
 
+    /// Sets a first paragraph out of sight, once: the first text view of the
+    /// process also loads what every later one shares.
+    static func warmUp() {
+        guard !isWarm else { return }
+        isWarm = true
+        let view = JerreaderParagraphTextView()
+        view.attributedText = JerreaderParagraphLayout.attributedText(
+            "译文",
+            font: view.dotFont,
+            furigana: false,
+            language: .simplifiedChinese,
+            lineSpacing: 5,
+            reservesStreamingDot: true
+        )
+        view.frame.size = view.sizeThatFits(CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
+        view.layoutIfNeeded()
+    }
+
+    private static var isWarm = false
+
     convenience init() {
         self.init(frame: .zero, textContainer: nil)
     }
