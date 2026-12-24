@@ -107,17 +107,32 @@ struct StoreThumbnail: View {
         let ready = loaded?.0 == key ? loaded?.1 : StoreImages.shared.cachedThumbnail(key)
         ZStack {
             if choice.storefront == .native {
-                // 原生 has no picture: a small page of flat cards.
                 p.canvas.storeColor
-                VStack(spacing: cover ? 7 : 4) {
-                    RoundedRectangle(cornerRadius: cover ? 7 : 4).fill(p.homePaper.storeColor)
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(p.accent.storeColor).frame(width: cover ? 30 : 16, height: cover ? 7 : 5)
-                                .padding(.leading, cover ? 7 : 4)
+                // A miniature of the continue card and both cover rows. Leave the
+                // top corner clear for the overlaid selection checkmark.
+                Canvas { context, size in
+                    let w = size.width / 78, h = size.height / 125
+                    func tile(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat,
+                              _ color: UInt32, _ radius: CGFloat = 1.5) {
+                        let area = CGRect(x: x * w, y: y * h, width: width * w, height: height * h)
+                        context.fill(Path(roundedRect: area, cornerRadius: radius * min(w, h)),
+                                     with: .color(color.storeColor))
+                    }
+                    tile(6, 25, 66, 31, p.homePaper, 4)
+                    tile(10, 29, 16, 23, p.accent)
+                    tile(30, 31, 31, 3, p.text)
+                    tile(30, 38, 22, 2, p.secondaryText)
+                    tile(30, 47, 35, 2, p.separator)
+                    tile(30, 47, 15, 2, p.accent)
+                    let inks = [p.gold, p.success, p.accent, p.danger]
+                    for row in 0..<2 {
+                        let top = CGFloat(61 + row * 31)
+                        tile(6, top, 15, 2, p.text)
+                        for index in 0..<4 {
+                            tile(CGFloat(6 + index * 17), top + 5, 14, 21, inks[(index + row * 2) % 4])
                         }
-                    RoundedRectangle(cornerRadius: cover ? 7 : 4).fill(p.homePaper.storeColor)
+                    }
                 }
-                .padding(cover ? 8 : 9)
             } else {
                 p.accent.storeColor
                 if let ready {

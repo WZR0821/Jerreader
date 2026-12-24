@@ -1,17 +1,9 @@
 package com.jerreader.shared.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -140,13 +132,29 @@ fun StoreThumbnail(choice: JerreaderAccent, modifier: androidx.compose.ui.Modifi
     val dark = jerreaderPalette.isDark
     val p = StoreTokens.palette(choice.storefront, dark)
     if (p.plain) {
-        // 原生 has no picture: a small page of flat cards.
-        Column(modifier.background(p.canvas).padding(8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Box(Modifier.weight(1f).fillMaxWidth().background(p.homePaper, RoundedCornerShape(7.dp)),
-                contentAlignment = Alignment.CenterStart) {
-                Box(Modifier.padding(start = 7.dp).size(30.dp, 7.dp).background(p.accent, CircleShape))
+        // Match iOS: leave the top corner clear for the selection checkmark.
+        androidx.compose.foundation.Canvas(modifier.background(p.canvas)) {
+            val w = size.width / 78f
+            val h = size.height / 125f
+            fun tile(x: Int, y: Int, width: Int, height: Int, color: androidx.compose.ui.graphics.Color,
+                     radius: Float = 1.5f) {
+                drawRoundRect(color, Offset(x * w, y * h), Size(width * w, height * h),
+                    CornerRadius(radius * minOf(w, h)))
             }
-            Box(Modifier.weight(1f).fillMaxWidth().background(p.homePaper, RoundedCornerShape(7.dp)))
+            tile(6, 25, 66, 31, p.homePaper, 4f)
+            tile(10, 29, 16, 23, p.accent)
+            tile(30, 31, 31, 3, p.text)
+            tile(30, 38, 22, 2, p.secondaryText)
+            tile(30, 47, 35, 2, p.separator)
+            tile(30, 47, 15, 2, p.accent)
+            val inks = listOf(p.gold, p.success, p.accent, p.danger)
+            repeat(2) { row ->
+                val top = 61 + row * 31
+                tile(6, top, 15, 2, p.text)
+                repeat(4) { index ->
+                    tile(6 + index * 17, top + 5, 14, 21, inks[(index + row * 2) % 4])
+                }
+            }
         }
         return
     }

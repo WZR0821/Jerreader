@@ -931,8 +931,45 @@ class LearningUiParityTest {
                 reveal("原生")
                 assertTrue(isOn(waitFor("原生")))
                 assertNull(find("背景质感"))
+                recordThemeLaunch("before", JerreaderAccent.NATIVE)
             }
-        } finally { settings.updateTheme(original) }
+        } finally {
+            if (settings.preferences.value.theme != original) settings.updateTheme(original)
+        }
+    }
+
+    // Request this method after nativeThemeChoicesPersist as a separate instrumentation
+    // process on a clean AVD. The two receipts also work independently on an older store.
+    @Test fun savedThemeOnProcessStart() {
+        val context = instrumentation.targetContext
+        val settings = (context.applicationContext as com.jerreader.android.JerreaderApplication).graph.appSettings
+        val onLaunch = settings.preferences.value.theme
+        val persisted = com.jerreader.android.settings.AndroidAppSettingsStore(context).preferences.value.theme
+        assertEquals(persisted, onLaunch)
+        ActivityScenario.launch<com.jerreader.android.MainActivity>(
+            Intent(context, com.jerreader.android.MainActivity::class.java)).use {
+            tap("设置", last = true)
+            tap("界面主题")
+            waitFor("外观模式")
+            reveal(onLaunch.title)
+            assertTrue(isOn(waitFor(onLaunch.title)))
+            if (onLaunch == JerreaderAccent.NATIVE) {
+                assertNull(find("背景质感"))
+                capture("u4-native-cold-themes")
+            }
+            recordThemeLaunch("after", onLaunch)
+        }
+    }
+
+    private fun recordThemeLaunch(stage: String, selected: JerreaderAccent) {
+        val context = instrumentation.targetContext
+        val stored = context.getSharedPreferences("jerreader_app_settings", android.content.Context.MODE_PRIVATE)
+            .getString("app.theme", null)
+        assertEquals(selected, JerreaderAccent.fromStorage(stored))
+        val directory = File(context.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }
+        File(directory, "u4-theme-" + stage + ".txt").writeText(
+            "pid=" + android.os.Process.myPid() + "\nstored=" + (stored ?: "absent") +
+                "\nselected=" + selected.storageValue + "\n")
     }
 
     @Test fun studyGlassLight() = studyPages(JerreaderAccent.OCEAN, false)
