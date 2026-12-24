@@ -610,17 +610,14 @@ internal fun <T> ReaderSheetPillRow(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     detail: String? = null,
-    enabled: Boolean = true,
-    /** The title in body text, 8 over the picker, as iOS `ReaderEdgeModePicker`. */
-    plainTitle: Boolean = false
+    enabled: Boolean = true
 ) {
     val strength by animateFloatAsState(if (enabled) 1f else 0.45f, JerreaderMotion.stateChange(), label = "pillRowStrength")
     Column(
         modifier.readerSheetRow().graphicsLayer { alpha = strength },
-        verticalArrangement = Arrangement.spacedBy(if (plainTitle) 8.dp else 10.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (plainTitle) Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-        else ReaderSheetControlTitle(title)
+        ReaderSheetControlTitle(title)
         Box {
             JerreaderPillPicker(options = options, selected = selected, onSelect = { if (enabled) onSelect(it) })
             if (!enabled) {
