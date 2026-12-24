@@ -722,7 +722,12 @@ final class JerreaderParityShotsUITests: XCTestCase {
         try press(element("today-manual-review"), "自己选")
         try press(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "按书")).firstMatch, "按书")
         try press(app.buttons["中日阅读练习"].firstMatch, "中日阅读练习")
-        XCTAssertTrue(element("review-manual-start").waitForExistence(timeout: 8))
+        let start = element("review-manual-start")
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        if app.frame.width < 600 {
+            // Dock height 62, lower edge 21 from the screen bottom, then a 12 pt gap.
+            XCTAssertLessThanOrEqual(start.frame.maxY, app.frame.maxY - 95 + 0.5)
+        }
         attach("u4-replay-picker")
         try press(element("review-manual-start"), "开始复习")
         try press(element("review-reveal"), "显示释义")

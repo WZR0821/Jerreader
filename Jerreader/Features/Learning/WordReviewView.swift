@@ -864,6 +864,7 @@ private struct ReviewGradeEvent: Equatable {
 
 /// A manual group uses the same card and grade path as the daily queue, without the daily due cutoff.
 struct ReviewPickerView: View {
+    @Environment(\.phoneDockInset) private var dockInset
     @Environment(\.modelContext) private var context
     @Query(sort: \BookRecord.title) private var shelf: [BookRecord]
     @State private var rows: [Pick] = []
@@ -949,6 +950,9 @@ struct ReviewPickerView: View {
                     .accessibilityIdentifier("review-manual-start")
             }.padding(.horizontal, 16).padding(.vertical, 12)
                 .frame(maxWidth: .infinity).background(.regularMaterial)
+                // Pushed destinations lay out this inset above the home indicator,
+                // inside the tab's reserved space. Keep the action above the dock.
+                .padding(.bottom, dockInset)
         }
         .onAppear { load() }
     }
