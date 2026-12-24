@@ -3283,9 +3283,10 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         for removed in Self.entriesTakenOutOfTheCardMenu + ["重新翻译", "翻译设置"] {
             XCTAssertFalse(app.buttons[removed].exists, "更多 still offers \(removed)")
         }
-        for kept in ["复制译文", "AI 解读", "窗口不透明度…"] {
+        for kept in ["复制译文", "AI 解读"] {
             XCTAssertTrue(app.buttons[kept].exists, "更多 no longer offers \(kept)")
         }
+        XCTAssertTrue(app.sliders["window-opacity-popover-slider"].exists, "更多 no longer offers 透明度")
         checkNoPractice("main")
         secondary.tap()
         let retry = app.buttons["重新翻译"].firstMatch
@@ -3297,7 +3298,7 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         XCTAssertFalse(app.buttons["快速划线"].exists)
         assertSecondaryMenuSource("translation", mentions: ["Mock"])
         checkNoPractice("other")
-        // Dismiss the native submenu with a tap away from its panel.
+        // Dismiss 更多 with a tap away from its panel.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.12)).tap()
         waitUntilGone(retry, timeout: 5, "其他操作 closes")
         if secondary.exists && secondary.isHittable {

@@ -32,12 +32,27 @@ struct ReaderPaperProvider: ViewModifier {
     }
 }
 
-struct ReaderWindowOpacityPopover: View {
+/// The small floating layer of 更多 (3.0.0): the transparency slider first,
+/// then whatever rows the window has. The word window has the slider only.
+struct ReaderWindowOpacityPopover<Items: View>: View {
+    private let showsSlider: Bool
+    private let items: Items
+
+    init(showsSlider: Bool = true, @ViewBuilder items: () -> Items) {
+        self.showsSlider = showsSlider
+        self.items = items()
+    }
+
     var body: some View {
         ScrollView {
-            ReaderPaperControls(quick: true)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+            VStack(alignment: .leading, spacing: 0) {
+                if showsSlider {
+                    ReaderPaperControls(quick: true)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                }
+                items
+            }
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
@@ -47,15 +62,67 @@ struct ReaderWindowOpacityPopover: View {
     }
 }
 
+extension ReaderWindowOpacityPopover where Items == EmptyView {
+    init() {
+        self.init { EmptyView() }
+    }
+}
+
+/// One row of 更多 in place of a system menu item: it acts, then `close`.
+struct ReaderWindowMenuButtonStyle: PrimitiveButtonStyle {
+    var close: () -> Void = {}
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button(role: configuration.role) {
+            configuration.trigger()
+            close()
+        } label: {
+            configuration.label
+                .foregroundStyle(configuration.role == .destructive ? Color.red : Color.primary)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal, 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// A checked row of 更多, as the system menu drew a toggle.
+struct ReaderWindowMenuToggleStyle: ToggleStyle {
+    var close: () -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+            close()
+        } label: {
+            HStack {
+                configuration.label
+                Spacer(minLength: 8)
+                if configuration.isOn {
+                    Image(systemName: "checkmark").accessibilityHidden(true)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
+    }
+}
+
+/// 透明度 (3.0.0 规格 9.9): 100 minus the stored opacity, to the right is clearer.
 struct ReaderPaperControls: View {
     @Environment(\.readerPaper) private var preference
     @Environment(\.accessibilityReduceTransparency) private var reduced
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.layoutDirection) private var direction
     @State private var dragStart: Int?
     @GestureState private var touching = false
     let quick: Bool
+
+    private var transparency: Int { 100 - preference.wrappedValue.percent }
 
     // The system thumb expands while held. Keep one travel range and one
     // starting value throughout the stroke, including the release event.
@@ -64,13 +131,13 @@ struct ReaderPaperControls: View {
         if #available(iOS 26.0, *) { inset = 18 } else { inset = 14 }
         func apply(_ movement: CGSize) {
             guard dragStart != nil || abs(movement.width) > abs(movement.height) else { return }
-            let start = dragStart ?? preference.wrappedValue.percent
+            let start = dragStart ?? transparency
             if dragStart == nil { dragStart = start }
             let next = ReaderPaperPreference.dragPercent(
                 start: start, distance: direction == .rightToLeft ? -movement.width : movement.width,
                 track: width - 2 * inset
             )
-            preference.wrappedValue.percent = next
+            preference.wrappedValue.percent = 100 - next
         }
         return DragGesture(minimumDistance: 2)
             .updating($touching) { _, state, _ in state = true }
@@ -83,11 +150,11 @@ struct ReaderPaperControls: View {
 
     var body: some View {
         let solid = reduced || contrast == .increased
-        let value = solid ? 1.0 : Double(preference.wrappedValue.percent) / 100
+        let value = solid ? 0.0 : Double(transparency) / 100
         let text = value.formatted(.percent.precision(.fractionLength(0)))
         VStack(alignment: .leading, spacing: quick ? 6 : 10) {
             HStack {
-                Text("窗口不透明度")
+                Text("透明度")
                     .font(.subheadline.weight(.semibold))
                 Spacer(minLength: 12)
                 Text(text)
@@ -97,7 +164,7 @@ struct ReaderPaperControls: View {
                     .accessibilityIdentifier(quick ? "window-opacity-popover-value" : "reader-window-opacity-value")
             }
             Slider(
-                value: Binding(get: { value }, set: { preference.wrappedValue.percent = Int(($0 * 100).rounded()) }),
+                value: Binding(get: { value }, set: { preference.wrappedValue.percent = 100 - Int(($0 * 100).rounded()) }),
                 in: 0...1, step: 0.01
             )
             .overlay {
@@ -113,62 +180,19 @@ struct ReaderPaperControls: View {
                 if !active { dragStart = nil }
             }
             .disabled(solid)
-            .accessibilityLabel("窗口不透明度")
+            .accessibilityLabel("透明度")
             .accessibilityValue(text)
             .accessibilityIdentifier(quick ? "window-opacity-popover-slider" : "reader-window-opacity")
-            HStack {
-                Text("背景模糊")
-                Spacer()
-                Button("重置") { preference.wrappedValue = ReaderPaperPreference() }
+            if solid {
+                Text("系统设置了降低透明度")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if !quick {
+                Button("恢复默认") { preference.wrappedValue = ReaderPaperPreference() }
                     .buttonStyle(.borderless)
                     .disabled(solid)
             }
-            Picker("背景模糊", selection: solid ? .constant(0) : preference.level) {
-                Text("关").tag(0)
-                Text("轻").tag(1)
-                Text("中").tag(2)
-                Text("强").tag(3)
-            }
-            .disabled(solid || value >= 1)
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("reader-blur")
-            Text(solid ? "系统辅助设置已启用实底。" : value >= 1 ? "降低不透明度后可调节模糊。" : "文字始终不透明。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            ZStack {
-                Text("雨がやんだ。窓から光が差し込んでいた。").font(.caption)
-                Text("雨停了。").padding(6).jerreaderGlassCardSurface(
-                    in: RoundedRectangle(cornerRadius: 8),
-                    paper: scheme == .dark ? JerreaderTheme.raisedPaper : JerreaderTheme.paper,
-                    dark: scheme == .dark, hasShadow: false, paperOpacity: value,
-                    contribution: preference.wrappedValue.contribution
-                )
-            }.accessibilityHidden(true)
         }
-    }
-}
-
-/// The system menu can cover the headword and give PDFKit keyboard focus.
-/// Keep this single action in the same layout as the word and its adjustment.
-struct ReaderWindowMoreMenu: View {
-    let adjust: () -> Void
-
-    var body: some View {
-        ScrollView {
-            Button(action: adjust) {
-                Label("窗口不透明度…", systemImage: "circle.lefthalf.filled")
-                    .font(.body)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("word-window-menu-opacity")
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .accessibilityAddTraits(.isModal)
     }
 }

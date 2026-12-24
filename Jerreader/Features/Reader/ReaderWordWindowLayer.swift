@@ -26,8 +26,8 @@ struct ReaderWordWindowLayer: View {
     @State private var resizeStart: CGRect?
     @GestureState private var dragState = ReaderWordWindowDragState.inactive
     @State private var layoutState = ReaderWindowLayoutState()
-    private enum Panel { case menu, opacity }
-    @State private var panel: Panel?
+    /// 更多 is open: the word window has the transparency slider only.
+    @State private var panelOpen = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -43,9 +43,9 @@ struct ReaderWordWindowLayer: View {
             let canvas = placementInput(in: geometry, selection: selection, focus: focus, vertical: vertical)
             let base = ReaderWindowSpace.avoiding(keyboardFrame, in: canvas)
             ZStack {
-                if panel != nil {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { panel = nil }
-                        .accessibilityLabel(panel == .menu ? "关闭更多操作" : "关闭窗口调节")
+                if panelOpen {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { panelOpen = false }
+                        .accessibilityLabel("关闭更多操作")
                         .accessibilityAddTraits(.isButton)
                 }
                 ReaderWindowLayout(
@@ -57,7 +57,7 @@ struct ReaderWordWindowLayer: View {
                     avoidsKeyboard: base.safe != canvas.safe,
                     maximumHeightOverride: nil,
                     prefersTop: false,
-                    compactMenu: panel == .menu,
+                    compactMenu: true,
                     userSize: userSize
                 ) {
                     ReaderWordWindowCard(
@@ -66,7 +66,7 @@ struct ReaderWordWindowLayer: View {
                         isDragging: dragState.isActive || resizeStart != nil,
                         isResized: userSize != nil,
                         handleGesture: dragGesture(),
-                        onMore: { panel = .menu },
+                        onMore: { panelOpen = true },
                         revealOffset: selection.map {
                             layoutState.lastFrame.midY < $0.midY ? 12 : -12
                         } ?? 12
@@ -81,13 +81,10 @@ struct ReaderWordWindowLayer: View {
                         userOrigin: $manualOrigin,
                         start: $resizeStart
                     ))
-                    .allowsHitTesting(panel == nil)
-                    if panel == .menu {
-                        ReaderWindowMoreMenu { panel = .opacity }
-                            .accessibilityAction(.escape) { panel = nil }
-                    } else if panel == .opacity {
+                    .allowsHitTesting(!panelOpen)
+                    if panelOpen {
                         ReaderWindowOpacityPopover()
-                            .accessibilityAction(.escape) { panel = nil }
+                            .accessibilityAction(.escape) { panelOpen = false }
                     }
                 }
                 .transaction { transaction in

@@ -555,8 +555,8 @@ struct ReaderSettingsView: View {
         }
     }
 
-    /// 窗口不透明度: the paper's share over the glass or blur; the text is
-    /// always opaque. Default 25% on glass, 92% without it.
+    /// 透明度: the same slider as 更多, with 恢复默认. The text is always
+    /// opaque; the default is 75%.
     private var windowOpacityRow: some View { ReaderPaperControls(quick: false) }
 
     private var pageMarginLabel: String {

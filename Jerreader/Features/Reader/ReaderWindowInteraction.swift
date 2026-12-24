@@ -32,18 +32,13 @@ struct ReaderPaperPreference: Codable, Equatable, Sendable {
         return Int(min(100, max(0, value)).rounded())
     }
 
-    var contribution: Double {
-        switch level {
-        case 1: return 0.35
-        case 2: return 0.68
-        case 3: return 1
-        default: return 0
-        }
-    }
+    /// The blur is always 中 (3.0.0 规格 9.9). A stored `level` only says which
+    /// of the two numbers was in use, so an old setting looks as it did.
+    var contribution: Double { 0.68 }
 }
 
 enum ReaderWindowSettings {
-    /// 窗口不透明度: how much of the window's paper colour lies over the glass
+    /// 透明度 as stored: how much of the window's paper colour lies over the glass
     /// or blur, 0...1. The text is always opaque. A nil stored value is the
     /// default of the material in use.
     static let opacityKey = "reader.window.opacity"

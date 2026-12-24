@@ -29,7 +29,8 @@ final class ReaderWindowInteractionTests: XCTestCase {
         XCTAssertEqual(paper.percent, 37)
         let data = try JSONEncoder().encode(paper)
         XCTAssertEqual(try JSONDecoder().decode(ReaderPaperPreference.self, from: data), paper)
-        XCTAssertEqual((0...3).map { ReaderPaperPreference(legacyLevel: $0).contribution }, [0, 0.35, 0.68, 1])
+        XCTAssertEqual((0...3).map { ReaderPaperPreference(legacyLevel: $0).contribution }, [0.68, 0.68, 0.68, 0.68])
+        XCTAssertEqual((0...3).map { ReaderPaperPreference(legacyLevel: $0, legacyOpacity: 0.37).percent }, [37, 37, 37, 37])
     }
 
     func testOpacityDefaultsFollowTheMaterial() {

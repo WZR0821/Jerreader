@@ -5,7 +5,7 @@ import XCTest
 /// A tapped word opens the word card window and not the whole panel; 详细
 /// opens the panel; a tap outside an open window only closes it; a long press
 /// opens the window directly with 划线 and 拷贝; the window's own text still
-/// selects part of itself; 窗口不透明度 sits in 更多; the grabber flings the
+/// selects part of itself; 透明度 heads 更多; the grabber flings the
 /// window away; 关闭 has a 44 point hit area.
 ///
 /// Uses generated text, PDF and comic fixtures with Mock translation.
@@ -613,7 +613,7 @@ final class JerreaderWindowUITests: XCTestCase {
     // testCardTextSelectsPartOfItself in JerreaderSelectionUITests holds the
     // translation window's long press; the word window's is above.
 
-    // MARK: 5. Opacity in 更多
+    // MARK: 5. 透明度 in 更多
 
     func testOpacityInMoreIsTheSliderOfTheReadingSettings() {
         executionTimeAllowance = 180
@@ -622,14 +622,10 @@ final class JerreaderWindowUITests: XCTestCase {
         let more = app.buttons["更多翻译操作"]
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        let item = app.buttons["窗口不透明度…"].firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 3), "更多 offers 窗口不透明度…")
-        attach("window-more-menu")
-        item.tap()
-        let slider = app.sliders.matching(NSPredicate(format: "label == %@", "窗口不透明度")).firstMatch
+        let slider = app.sliders.matching(NSPredicate(format: "label == %@", "透明度")).firstMatch
         let shown = slider.waitForExistence(timeout: 6)
-        attach("window-opacity-popover-opened")
-        XCTAssertTrue(shown, "窗口不透明度… shows its slider")
+        attach("window-more-menu")
+        XCTAssertTrue(shown, "更多 starts with the transparency slider")
         let panel = element("window-opacity-popover")
         let card = element("translation-card-diagnostic")
         XCTAssertTrue(panel.exists && card.exists)
@@ -644,8 +640,8 @@ final class JerreaderWindowUITests: XCTestCase {
             let width = slider.frame.width
             let inset: CGFloat = 18
             let x = inset + CGFloat(value) * (width - 2 * inset) / 100
-            // A long drag from 92% can still land at 2% just outside
-            // the track. Continue toward the screen edge, inside the window.
+            // A long drag can still land just outside the track. Continue
+            // toward the screen edge, inside the window.
             let padding = min(40, max(0, min(slider.frame.minX,
                 app.windows.firstMatch.frame.maxX - slider.frame.maxX) - 8))
             let end: CGFloat = target == 100 ? width + padding : -padding
@@ -656,45 +652,20 @@ final class JerreaderWindowUITests: XCTestCase {
             if actual != target { attach("slider-expected-\(target)-actual-\(actual)") }
             XCTAssertEqual(actual, target)
         }
-        // Compare at exactly 25% before resetting both saved values. A gesture
-        // uses its actual lifted value, never a nominal XCUI slider position.
-        for (index, label) in ["关", "轻", "中", "强"].enumerated() {
-            app.buttons[label].firstMatch.tap()
-            XCTAssertEqual(percent(slider), 25)
-            Thread.sleep(forTimeInterval: 0.5)
-            attach("paper-25-level-\(index)")
-            attach("paper-25-repeat-\(index)")
-        }
-        attach("window-opacity-blurred")
-
-        // Start from the reset values. Require the exact percentage after lift.
-        app.buttons["重置"].firstMatch.tap()
-        XCTAssertEqual(percent(slider), 25)
+        // A stored opacity of 25% shows as 75% transparency.
+        XCTAssertEqual(percent(slider), 75)
         dragToEnd(0)
         Thread.sleep(forTimeInterval: 0.6)
         let low = percent(slider)
-        app.buttons["关"].firstMatch.tap()
-        XCTAssertEqual(percent(slider), 92)
-        dragToEnd(0)
-        attach("paper-0-level-0")
-        attach("paper-0-repeat-0")
-        for (index, label) in ["轻", "中", "强"].enumerated() {
-            app.buttons[label].firstMatch.tap()
-            XCTAssertEqual(percent(slider), low)
-            Thread.sleep(forTimeInterval: 0.5)
-            attach("paper-0-level-\(index + 1)")
-            attach("paper-0-repeat-\(index + 1)")
-        }
-        app.buttons["重置"].firstMatch.tap()
+        attach("paper-0")
         dragToEnd(100)
         Thread.sleep(forTimeInterval: 0.6)
         let high = percent(slider)
         XCTAssertEqual(heldPanelFrame, panel.frame)
         XCTAssertEqual(low, 0)
         XCTAssertEqual(high, 100)
-        let after = slider.value as? String
+        let chosen = slider.value as? String ?? ""
         attach("window-opacity-popover-max")
-        let chosen = after ?? ""
         XCTAssertTrue(element("window-opacity-popover-value").exists, "the popover's value text keeps its id")
 
         // Away from the popover: it closes, the window stays.
@@ -709,9 +680,9 @@ final class JerreaderWindowUITests: XCTestCase {
         XCTAssertTrue(sheet.waitForExistence(timeout: 5))
         let settingsValue = element("reader-window-opacity-value")
         for _ in 0 ..< 6 where !settingsValue.exists || !settingsValue.isHittable { app.swipeUp() }
-        XCTAssertTrue(settingsValue.exists, "阅读设置 has 窗口不透明度")
+        XCTAssertTrue(settingsValue.exists, "阅读设置 has 透明度")
         XCTAssertEqual(settingsValue.label, chosen, "the two sliders are one setting")
-        let restore = app.buttons["重置"].firstMatch
+        let restore = app.buttons["恢复默认"].firstMatch
         if restore.isHittable { restore.tap() }
         app.terminate()
     }
@@ -817,9 +788,6 @@ final class JerreaderWindowUITests: XCTestCase {
         let card = settledFrame(of: mockTranslation)
         let more = app.buttons["更多翻译操作"].firstMatch
         more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        let item = app.buttons["窗口不透明度…"].firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 5))
-        item.tap()
         let panel = element("window-opacity-popover")
         XCTAssertTrue(panel.waitForExistence(timeout: 5))
         XCTAssertFalse(settledFrame(of: panel).intersects(card))
@@ -833,7 +801,7 @@ final class JerreaderWindowUITests: XCTestCase {
     }
 
     func testComicPaperPreferenceAcrossThemesAndRelaunch() throws {
-        try checkPaperRelaunch("comic", target: 75)
+        try checkPaperRelaunch("comic", target: 30)
     }
 
     func testPDFPaperPreferenceAcrossThemesAndRelaunch() throws {
@@ -860,20 +828,15 @@ final class JerreaderWindowUITests: XCTestCase {
             try openPaperSample(kind, theme: theme, reuseNovel: reuse)
             let slider = app.sliders["window-opacity-popover-slider"].firstMatch
             XCTAssertTrue(slider.waitForExistence(timeout: 5))
-            let reset = app.buttons["重置"].firstMatch
             if theme == "light" {
-                reset.tap()
-                app.buttons["关"].firstMatch.tap()
-                try dragPaper(slider, from: 92, to: target)
+                let raw = try XCTUnwrap(slider.value as? String)
+                try dragPaper(slider, from: try XCTUnwrap(Int(raw.dropLast())), to: target)
             }
             XCTAssertEqual(slider.value as? String, "\(target)%")
-            XCTAssertTrue(app.buttons["关"].firstMatch.isSelected, "Expected plain paper in \(kind) under \(theme)")
             attach("theme-\(kind)-\(theme)-\(target)")
             if theme == "sepia" {
-                reset.tap()
-                XCTAssertEqual(slider.value as? String, "25%")
-                XCTAssertTrue(app.buttons["中"].firstMatch.isSelected)
-                attach("theme-\(kind)-reset")
+                // Leave the default behind for the next run.
+                try dragPaper(slider, from: target, to: 75)
             }
         }
     }
@@ -900,9 +863,6 @@ final class JerreaderWindowUITests: XCTestCase {
         }
         func open() {
             more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            let item = app.buttons["窗口不透明度…"].firstMatch
-            XCTAssertTrue(item.waitForExistence(timeout: 5))
-            item.tap()
             XCTAssertTrue(slider.waitForExistence(timeout: 5))
             XCTAssertFalse(settledFrame(of: panel).intersects(bounds))
         }
@@ -917,38 +877,21 @@ final class JerreaderWindowUITests: XCTestCase {
         attach(kind + "-original")
         open()
         attach(kind + "-initial")
-        app.buttons["重置"].firstMatch.tap()
-        XCTAssertEqual(try value(), 25)
-        attach(kind + "-reset-default")
-        app.buttons["关"].firstMatch.tap()
-        XCTAssertEqual(try value(), 92)
-        attach(kind + "-plain-default")
         for target in [0, 50, 10, 75, 20, 85, 25, 100] {
             try dragPaper(slider, from: value(), to: target)
             let actual = try value()
-            let name = "\(kind)-plain-\(target)-read-\(actual)"
+            let name = "\(kind)-\(target)-read-\(actual)"
             attach(name + "-open")
             XCTAssertEqual(try value(), target)
-            if target == 0 || target == 25 {
-                for (level, title) in ["轻", "中", "强", "关"].enumerated() {
-                    app.buttons[title].firstMatch.tap()
-                    if level == 0 && target == 0 { try dragPaper(slider, from: value(), to: 0) }
-                    if level == 0 && target == 25 { try dragPaper(slider, from: value(), to: 25) }
-                    XCTAssertEqual(try value(), target)
-                    attach("\(kind)-\(target)-blur-\((level + 1) % 4)")
-                    attach("\(kind)-\(target)-repeat-\((level + 1) % 4)")
-                }
-            }
             close()
             attach(name + "-closed")
             attach(name + "-repeat")
             open()
             XCTAssertEqual(try value(), target)
         }
-        app.buttons["重置"].firstMatch.tap()
-        XCTAssertEqual(try value(), 25)
+        try dragPaper(slider, from: value(), to: 75)
         close()
-        attach(kind + "-reset-closed")
+        attach(kind + "-default-closed")
     }
 
     func testNovelOpacityAfterClosingAndReopeningThePanel() throws {
@@ -963,9 +906,6 @@ final class JerreaderWindowUITests: XCTestCase {
         let bounds = settledFrame(of: card)
         func openPanel() {
             app.buttons["更多翻译操作"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            let item = app.buttons["窗口不透明度…"].firstMatch
-            XCTAssertTrue(item.waitForExistence(timeout: 4))
-            item.tap()
             XCTAssertTrue(slider.waitForExistence(timeout: 5))
             XCTAssertFalse(settledFrame(of: panel).intersects(card.frame))
         }
@@ -976,12 +916,7 @@ final class JerreaderWindowUITests: XCTestCase {
             return percent
         }
         openPanel()
-        app.buttons["重置"].firstMatch.tap()
-        XCTAssertEqual(try value(), 25)
-        attach("novel-reset-default")
-        app.buttons["关"].firstMatch.tap()
-        XCTAssertEqual(try value(), 92)
-        attach("novel-plain-default")
+        attach("novel-initial")
         for target in [0, 50, 10, 75, 20, 85, 25, 100] {
             let start = try value()
             try dragPaper(slider, from: start, to: target)
@@ -998,10 +933,9 @@ final class JerreaderWindowUITests: XCTestCase {
             openPanel()
             XCTAssertEqual(try value(), actual)
         }
-        app.buttons["重置"].firstMatch.tap()
-        XCTAssertEqual(try value(), 25)
+        try dragPaper(slider, from: value(), to: 75)
         tapScreen(at: CGPoint(x: 20, y: app.windows.firstMatch.frame.height * 0.9))
-        waitUntilGone(slider, timeout: 5, "close after reset")
+        waitUntilGone(slider, timeout: 5, "close at the default")
         app.buttons["关闭翻译"].firstMatch.tap()
         waitUntilGone(mockTranslation, timeout: 5, "dismiss translation")
         XCTAssertEqual(progress(), original)
@@ -1180,17 +1114,13 @@ final class JerreaderWindowUITests: XCTestCase {
             print("WORD_LOCATION \(name) tap=\(point) card=\(rect) progress=\(before)")
             if index == indices.first {
                 element("word-window-more").tap()
-                let item = app.buttons["窗口不透明度…"].firstMatch
-                XCTAssertTrue(item.waitForExistence(timeout: 5))
-                let menuItem = settledFrame(of: item)
-                attach(name + "-more")
-                XCTAssertFalse(menuItem.intersects(rect), "More must leave the word readable")
-                XCTAssertTrue(app.frame.contains(menuItem))
-                XCTAssertFalse(app.keyboards.firstMatch.exists, "More must not start keyboard input")
-                item.tap()
                 let slider = element("window-opacity-popover-slider")
                 XCTAssertTrue(slider.waitForExistence(timeout: 5))
                 let panel = settledFrame(of: element("window-opacity-popover"))
+                attach(name + "-more")
+                XCTAssertFalse(panel.intersects(rect), "More must leave the word readable")
+                XCTAssertTrue(app.frame.contains(panel))
+                XCTAssertFalse(app.keyboards.firstMatch.exists, "More must not start keyboard input")
                 let adjusted = settledFrame(of: window)
                 attach(name + "-adjust")
                 XCTAssertFalse(adjusted.intersects(panel))

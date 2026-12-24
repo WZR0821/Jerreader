@@ -1342,6 +1342,10 @@ private struct ReaderTranslationLayer: View {
     /// The side the window settled on and where it sits (`ReaderWindowLayout`).
     @State private var layoutState = ReaderWindowLayoutState()
     @State private var panelOpen = false
+    /// What 更多 opens over the card: held here, the panel closes with the tap.
+    @State private var enlargedComicImage: ReaderComicBlockImage?
+    /// The word 上次见 opened (2.7.0): its lookup key.
+    @State private var previousEncounterWord: String?
 
     init(
         model: EPUBReaderViewModel,
@@ -1354,6 +1358,24 @@ private struct ReaderTranslationLayer: View {
         self.bottomChromeHeight = bottomChromeHeight
         self.onOpenSettings = onOpenSettings
         _settings = ObservedObject(wrappedValue: model.translationSettings)
+    }
+
+    /// 更多 over the card: a second copy of the card view that draws its rows.
+    private func morePanel(cardWidth: CGFloat, maximumCardHeight: CGFloat) -> some View {
+        ReaderTranslationOverlay(
+            model: model,
+            maximumCardHeight: maximumCardHeight,
+            usesCompactHeader: cardWidth < ReaderCardHeaderMetrics.sourceToggleLeastCardWidth,
+            hasFavoriteSpace: cardWidth >= 288,
+            isDragging: false,
+            onOpenSettings: onOpenSettings,
+            handleGesture: dragGesture(),
+            revealOffset: 0,
+            isMorePanel: true,
+            enlargedComicImage: $enlargedComicImage,
+            previousEncounterWord: $previousEncounterWord
+        )
+        .accessibilityAction(.escape) { panelOpen = false }
     }
 
     var body: some View {
@@ -1417,7 +1439,7 @@ private struct ReaderTranslationLayer: View {
             }
             if panelOpen {
                 Color.clear.contentShape(Rectangle()).onTapGesture { panelOpen = false }
-                    .accessibilityLabel("关闭窗口调节")
+                    .accessibilityLabel("关闭更多操作")
             }
             ReaderWindowLayout(
                 base: base,
@@ -1428,6 +1450,7 @@ private struct ReaderTranslationLayer: View {
                 avoidsKeyboard: avoidsKeyboard,
                 maximumHeightOverride: cap,
                 prefersTop: settings.displayMode == .topBanner,
+                compactMenu: true,
                 userSize: userSize
             ) {
                 ReaderTranslationOverlay(
@@ -1442,7 +1465,9 @@ private struct ReaderTranslationLayer: View {
                     // when it sits above it, dropping when it sits below.
                     revealOffset: localSelectionFrame(in: geometry).map {
                         layoutState.lastFrame.midY < $0.midY ? 12 : -12
-                    } ?? 12
+                    } ?? 12,
+                    enlargedComicImage: $enlargedComicImage,
+                    previousEncounterWord: $previousEncounterWord
                 )
 #if DEBUG
                 .background {
@@ -1471,7 +1496,7 @@ private struct ReaderTranslationLayer: View {
                 .opacity(isSelectionMoving ? 0.16 : 1)
                 .scaleEffect(isSelectionMoving ? 0.97 : 1)
                 .allowsHitTesting(!isSelectionMoving && !panelOpen)
-                if panelOpen { ReaderWindowOpacityPopover() }
+                if panelOpen { morePanel(cardWidth: cardWidth, maximumCardHeight: maximumCardHeight) }
             }
             .environment(\.readerPanelOpen, $panelOpen)
             .animation(
@@ -1855,6 +1880,11 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     /// Where the card rises from as it appears: +12 below it when it sits
     /// above the text, −12 when below (2.6.0).
     let revealOffset: CGFloat
+    /// This copy draws 更多's floating layer instead of the card.
+    var isMorePanel = false
+    @Binding var enlargedComicImage: ReaderComicBlockImage?
+    /// The word 上次见 opened (2.7.0): its lookup key.
+    @Binding var previousEncounterWord: String?
     /// 原文修订 in the system dialog (2.6.0 §5.3: accessibility text sizes,
     /// or no room above the keyboard). The dialog and its draft live on the
     /// card, so a translation arriving does not close them.
@@ -1862,11 +1892,10 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     @State private var sourceDialogDraft = ""
     @State private var sourceDialogNote = ""
     @State private var sourceDialogDraftKey: String?
-    @State private var enlargedComicImage: ReaderComicBlockImage?
-    /// The word 上次见 opened (2.7.0): its lookup key.
-    @State private var previousEncounterWord: String?
-    /// 更多 › 窗口不透明度…: the small popover with the slider.
+    /// 更多 is open: the small floating layer with the slider and the rows.
     @Environment(\.readerPanelOpen) private var paperPanel
+    /// 更多 › 其他操作 is showing in place of the first rows.
+    @State private var showsOtherActions = false
 
     /// The header (原文, the grabber, 更多 and 关闭), reserved above the
     /// scrolling text.
@@ -1887,6 +1916,15 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     //
     // 2.8.0: the header is 原文 | grabber | 更多 关闭; the caption heads 更多.
     var body: some View {
+        if isMorePanel {
+            morePanel
+        } else {
+            card
+        }
+    }
+
+    @ViewBuilder
+    private var card: some View {
         let shape = RoundedRectangle(cornerRadius: JerreaderRadius.card, style: .continuous)
         let dark = colorScheme == .dark
         VStack(spacing: 0) {
@@ -2315,9 +2353,14 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     private var cardCaptionMenuSection: some View {
         let parts = captionParts.filter { $0.systemImage != "translate" || !offersSourceSection }
         if !parts.isEmpty {
+            Divider()
             Section {
                 ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
                     Label(part.text, systemImage: part.systemImage)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                         .accessibilityLabel(part.spoken)
                 }
             }
@@ -2353,78 +2396,96 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     }
 
     private var translationActionsMenu: some View {
-        Menu {
-            // 2.6.1: a card too narrow for 原文 in the header has it here.
-            if usesCompactHeader, offersSourceSection, model.cardSourceText != nil {
-                Section {
-                    Button {
-                        model.toggleComicSourceExpanded()
-                    } label: {
-                        Label(
-                            model.isComicSourceExpanded ? "收起原文" : "展开原文",
-                            systemImage: "quote.opening"
-                        )
-                    }
-                    .accessibilityHint("展开或收起原文，可加注音、修订")
-                    .accessibilityIdentifier("translation-menu-source-toggle")
-                }
-            }
-
-            if !hasFavoriteSpace && showsFavorite { favoriteAction }
-            Section {
-                if case let .success(_, result, _) = model.translationState {
-                    if let displayText = TranslationOutputPolicy.displayText(result.translatedText) {
-                        Button {
-                            UIPasteboard.general.string = displayText
-                            model.cardAI.showToast("已复制译文")
-                        } label: {
-                            Label("复制译文", systemImage: "doc.on.doc")
-                        }
-                    }
-                }
-
-                if case .success = model.translationState, !model.isComicSoundCard {
-                    Button {
-                        // Without an AI model, 先接入一个 AI 模型 first (2.5.0).
-                        model.requestAIReadingFromCard()
-                    } label: {
-                        Label("AI 解读", systemImage: "sparkle.magnifyingglass")
-                    }
-                    .accessibilityIdentifier("translation-menu-ai-reading")
-                }
-
-                if model.offersDictionaryLookup {
-                    Button {
-                        model.openContextualLookupFromCard()
-                    } label: {
-                        Label("查词典", systemImage: "character.book.closed")
-                    }
-                    .accessibilityIdentifier("translation-menu-dictionary")
-                }
-
-                // 2.7.0: 加入生词本 sits on the card itself; only a card too
-                // narrow for it keeps it in 更多.
-                if !model.offersDictionaryLookup { annotationAction }
-            }
-            Section {
-                Button {
-                    paperPanel.wrappedValue = true
-                } label: {
-                    Label("窗口不透明度…", systemImage: "circle.lefthalf.filled")
-                }
-                .accessibilityIdentifier("translation-menu-opacity")
-            }
-
-            Menu("其他操作") {
-                secondaryActions
-            }
-            .accessibilityIdentifier("translation-menu-other")
+        Button {
+            paperPanel.wrappedValue = true
         } label: {
-            ReaderCardIconLabel(systemImage: "ellipsis", size: 15, circle: 28)
+            JerreaderSymbol(name: "ellipsis", size: 15)
         }
-        .menuOrder(.fixed)
+        .buttonStyle(ReaderCardIconButtonStyle(circle: 28))
         .accessibilityLabel("更多翻译操作")
         .accessibilityIdentifier("translation-card-more")
+    }
+
+    /// 更多 (3.0.0 规格 9.9): the slider, then what the system menu held, in
+    /// the same order, with the same conditions and identifiers.
+    private var morePanel: some View {
+        ReaderWindowOpacityPopover(showsSlider: !showsOtherActions) {
+            Group {
+                if showsOtherActions {
+                    Button("返回", systemImage: "chevron.backward") { showsOtherActions = false }
+                        .buttonStyle(ReaderWindowMenuButtonStyle())
+                    Divider()
+                    secondaryActions
+                } else {
+                    primaryActions
+                    Button {
+                        showsOtherActions = true
+                    } label: {
+                        HStack {
+                            Text("其他操作")
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.forward").accessibilityHidden(true)
+                        }
+                    }
+                    .buttonStyle(ReaderWindowMenuButtonStyle())
+                    .accessibilityIdentifier("translation-menu-other")
+                }
+            }
+            .buttonStyle(ReaderWindowMenuButtonStyle { paperPanel.wrappedValue = false })
+            .toggleStyle(ReaderWindowMenuToggleStyle { paperPanel.wrappedValue = false })
+        }
+    }
+
+    @ViewBuilder
+    private var primaryActions: some View {
+        // 2.6.1: a card too narrow for 原文 in the header has it here.
+        if usesCompactHeader, offersSourceSection, model.cardSourceText != nil {
+            Button {
+                model.toggleComicSourceExpanded()
+            } label: {
+                Label(
+                    model.isComicSourceExpanded ? "收起原文" : "展开原文",
+                    systemImage: "quote.opening"
+                )
+            }
+            .accessibilityHint("展开或收起原文，可加注音、修订")
+            .accessibilityIdentifier("translation-menu-source-toggle")
+        }
+
+        if !hasFavoriteSpace && showsFavorite { favoriteAction }
+        if case let .success(_, result, _) = model.translationState {
+            if let displayText = TranslationOutputPolicy.displayText(result.translatedText) {
+                Button {
+                    UIPasteboard.general.string = displayText
+                    model.cardAI.showToast("已复制译文")
+                } label: {
+                    Label("复制译文", systemImage: "doc.on.doc")
+                }
+            }
+        }
+
+        if case .success = model.translationState, !model.isComicSoundCard {
+            Button {
+                // Without an AI model, 先接入一个 AI 模型 first (2.5.0).
+                model.requestAIReadingFromCard()
+            } label: {
+                Label("AI 解读", systemImage: "sparkle.magnifyingglass")
+            }
+            .accessibilityIdentifier("translation-menu-ai-reading")
+        }
+
+        if model.offersDictionaryLookup {
+            Button {
+                model.openContextualLookupFromCard()
+            } label: {
+                Label("查词典", systemImage: "character.book.closed")
+            }
+            .accessibilityIdentifier("translation-menu-dictionary")
+        }
+
+        // 2.7.0: 加入生词本 sits on the card itself; only a card too
+        // narrow for it keeps it in 更多.
+        if !model.offersDictionaryLookup { annotationAction }
     }
 
     @ViewBuilder
@@ -2493,6 +2554,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 .disabled(!model.canExpandTranslationAcrossPage)
             }
         }
+        Divider()
         Section {
             if model.translationState.request?.targetLanguage == .japanese && !model.isComicSoundCard {
                 Toggle("译文注音", isOn: $japaneseFuriganaEnabled)
@@ -2528,7 +2590,10 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             }
             .disabled(!model.canRetryTranslation)
         }
-        if let source = model.comicCardSourceText { comicMenuSection(source: source) }
+        if let source = model.comicCardSourceText {
+            Divider()
+            comicMenuSection(source: source)
+        }
         cardCaptionMenuSection
     }
 
@@ -2537,6 +2602,10 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         Section {
             if model.comicCardIsPartial {
                 Text("只读到部分")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
 
                 Button {
                     if let image = model.comicCardBlockImage() {
@@ -2909,7 +2978,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(previousEncounterText(previous))
         .accessibilityHint("打开这个词的详情")
         .accessibilityIdentifier("card-previous-encounter")
@@ -2929,18 +2997,11 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         return Button {
             model.addCurrentSelectionToVocabulary()
         } label: {
-            HStack(spacing: 6) {
-                JerreaderSymbol(name: isIn ? "bookmark.fill" : "bookmark", size: 14)
-                Text(isAdding ? "正在查询词形…" : isIn ? "已加入生词本" : "加入生词本")
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(JerreaderTheme.accent)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 36)
-            .background(JerreaderTheme.accentFill, in: Capsule())
-            .contentShape(Capsule())
+            Label(
+                isAdding ? "正在查询词形…" : isIn ? "已加入生词本" : "加入生词本",
+                systemImage: isIn ? "bookmark.fill" : "bookmark"
+            )
         }
-        .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.96))
         .disabled(isIn || isAdding)
         .accessibilityIdentifier("card-add-to-vocabulary")
     }

@@ -308,29 +308,28 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         swatch.tap()
         XCTAssertTrue(swatch.isSelected, "\(title) must become the paper")
 
-        // Glass cards now use a separate, persistent opacity for each reader.
-        // Move the real control instead of assuming the previous test reset it.
+        // Each reader keeps its own transparency. Move the real control
+        // instead of assuming the previous test restored it.
         let slider = app.sliders["reader-window-opacity"]
-        let reset = app.buttons["重置"].firstMatch
-        let medium = app.buttons["中"].firstMatch
+        let reset = app.buttons["恢复默认"].firstMatch
         for _ in 0 ..< 5 {
-            if slider.isHittable && reset.isHittable && medium.isHittable { break }
+            if slider.isHittable && reset.isHittable { break }
             nudgeSheetUp()
         }
-        XCTAssertTrue(slider.isHittable && reset.isHittable && medium.isHittable)
-        if !medium.isSelected || (slider.value as? String) != (clearPaper ? "0%" : "25%") {
+        XCTAssertTrue(slider.isHittable && reset.isHittable)
+        // clearPaper: 100% transparency (an opacity of 0).
+        if (slider.value as? String) != (clearPaper ? "100%" : "75%") {
             reset.tap()
-            XCTAssertEqual(slider.value as? String, "25%")
+            XCTAssertEqual(slider.value as? String, "75%")
             if clearPaper {
                 let width = slider.frame.width
                 let origin = slider.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-                let thumb = origin.withOffset(CGVector(dx: 18 + (width - 36) / 4, dy: 0))
-                let left = origin.withOffset(CGVector(dx: -max(0, slider.frame.minX - 6), dy: 0))
-                thumb.press(forDuration: 0.15, thenDragTo: left, withVelocity: .slow, thenHoldForDuration: 0.2)
+                let thumb = origin.withOffset(CGVector(dx: 18 + (width - 36) * 3 / 4, dy: 0))
+                let right = origin.withOffset(CGVector(dx: width + 8, dy: 0))
+                thumb.press(forDuration: 0.15, thenDragTo: right, withVelocity: .slow, thenHoldForDuration: 0.2)
             }
         }
-        XCTAssertTrue(medium.isSelected)
-        XCTAssertEqual(slider.value as? String, clearPaper ? "0%" : "25%")
+        XCTAssertEqual(slider.value as? String, clearPaper ? "100%" : "75%")
         attach("reader-paper-\(title)-\(clearPaper ? 0 : 25)")
         sheet.buttons["完成"].tap()
         waitUntilGone(sheet, timeout: 5, "the settings sheet closes")

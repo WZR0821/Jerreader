@@ -486,23 +486,6 @@ struct ReaderCardSkeleton: View {
     }
 }
 
-/// The look of a card icon that is not a Button (the 更多翻译操作 menu's
-/// label), matching `ReaderCardIconButtonStyle` at rest.
-struct ReaderCardIconLabel: View {
-    let systemImage: String
-    var size: CGFloat = 18
-    var circle: CGFloat = 32
-
-    var body: some View {
-        JerreaderSymbol(name: systemImage, size: size)
-            .foregroundStyle(Color.primary)
-            .frame(width: circle, height: circle)
-            .background(Color.primary.opacity(0.06), in: Circle())
-            .frame(width: ReaderChromeMetrics.hitSize, height: ReaderChromeMetrics.hitSize)
-            .contentShape(Rectangle())
-    }
-}
-
 // MARK: - 阅读设置 sheet
 
 /// A titled group of settings on paper, the 2.0 replacement for a Form
