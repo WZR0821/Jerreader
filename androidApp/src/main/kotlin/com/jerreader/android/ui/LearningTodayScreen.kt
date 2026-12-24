@@ -74,6 +74,7 @@ fun LearningTodayScreen(
     graph: AppGraph,
     onStartReview: (bookId: String?, bookTitle: String?) -> Unit,
     onPickReview: () -> Unit = {},
+    onGuide: () -> Unit = {},
     onOpenWord: (lookupKey: String) -> Unit,
     onOpenNotebook: () -> Unit,
     onGoLibrary: () -> Unit,
@@ -155,7 +156,7 @@ fun LearningTodayScreen(
                     if (group?.status == "ready") TodayResumeRow(group) { onOpenQuiz(group.id) }
                     val sizes = totals
                     if (data.isEmpty && sizes == (0 to 0) && group == null) {
-                        TodayGuideCard(onGoLibrary)
+                        TodayGuideCard(onGoLibrary, onGuide)
                     } else if (sizes != null || !data.isEmpty) {
                         val detail = when {
                             sizes == null -> "正在核对材料…"
@@ -497,7 +498,7 @@ private fun TodayNotebookRow(overview: LearningOverview, onOpen: () -> Unit) {
 // MARK: 空状态
 
 @Composable
-private fun TodayGuideCard(onGoLibrary: () -> Unit) {
+private fun TodayGuideCard(onGoLibrary: () -> Unit, onGuide: () -> Unit) {
     LearningCard {
         Text(
             "点译后可从翻译缓存出题。收藏词句后，在这里复习。",
@@ -510,6 +511,9 @@ private fun TodayGuideCard(onGoLibrary: () -> Unit) {
             kind = LearningButtonKind.FILLED,
             fullWidth = true
         ) { Text("去书架") }
+        androidx.compose.material3.TextButton(onClick = onGuide, modifier = Modifier.testTag("today-learning-guide")) {
+            Text("学习怎么用", style = JerreaderLearningType.footnote)
+        }
     }
 }
 

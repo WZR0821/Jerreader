@@ -76,7 +76,7 @@ private fun ReadSentenceEntity.practiceLine(): PracticeLine? {
 }
 
 @Composable
-internal fun RecentPracticePanel(graph: AppGraph) {
+internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
     val dao = remember(graph) { graph.database.learningAiDao() }
     val rows by remember(dao) { dao.recentTranslations() }.collectAsStateWithLifecycle(emptyList())
     val cached by remember(dao) { dao.practiceCache() }.collectAsStateWithLifecycle(emptyList())
@@ -85,7 +85,6 @@ internal fun RecentPracticePanel(graph: AppGraph) {
     var playing by remember { mutableStateOf<List<PracticeLine>>(emptyList()) }
     var reviewing by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var help by remember { mutableStateOf(false) }
     var listing by remember { mutableStateOf(false) }
     val reports by remember(graph) { graph.database.sessionDao().observeBlockedSources() }
         .collectAsStateWithLifecycle(initialValue = null)
@@ -133,7 +132,10 @@ internal fun RecentPracticePanel(graph: AppGraph) {
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(colors = sceneColors, onClick = { start(filtered.take(5)) }, enabled = filtered.isNotEmpty(), modifier = Modifier.testTag("practice-recent")) { Text("练最近译句") }
-            TextButton(colors = sceneColors, onClick = { help = true }, modifier = Modifier.testTag("practice-help")) { Text("使用说明", textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline) }
+            TextButton(colors = sceneColors, onClick = {
+                start(listOf(PracticeLine("雨がやんだ。", TranslationResult("雨停了。", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "demo"))))
+            }, modifier = Modifier.testTag("practice-try")) { Text("试一题") }
+            TextButton(colors = sceneColors, onClick = onGuide, modifier = Modifier.testTag("practice-help")) { Text("使用说明", textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline) }
         }
         if (cacheLines.isNotEmpty()) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             TextButton(colors = sceneColors, onClick = {
@@ -175,13 +177,7 @@ internal fun RecentPracticePanel(graph: AppGraph) {
             }
         }
     }
-    if (help) AlertDialog(onDismissRequest = { help = false }, title = { Text("使用说明") },
-        text = { Text("每次点译都会更新缓存顺序。缓存出题每组最多五句，按译文补全原句，留在本机。清空已译句后，仍可手动从独立的翻译缓存出题。收藏后自动安排复习。普通练习不改复习间隔。AI 换一道只发送这句和译文，可能计费。") },
-        confirmButton = { TextButton({
-            help = false
-            start(listOf(PracticeLine("雨がやんだ。", TranslationResult("雨停了。", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "demo"))))
-        }) { Text("试一题") } }, dismissButton = { TextButton({ help = false }) { Text("完成") } })
-    if (playing.isNotEmpty()) PracticeDialog(graph, playing, reviewing, locations) { playing = emptyList() }
+
 }
 
 @Composable

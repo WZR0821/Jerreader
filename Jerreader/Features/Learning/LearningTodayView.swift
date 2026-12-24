@@ -496,6 +496,8 @@ struct LearningTodayView: View {
             }
             .buttonStyle(LearningActionStyle(kind: .filled))
             .accessibilityIdentifier("today-go-library")
+            NavigationLink("学习怎么用") { AppGuideView(learning: true) }
+                .font(.footnote).accessibilityIdentifier("today-learning-guide")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .jerreaderPaperCard(padding: JerreaderSpacing.md, radius: JerreaderRadius.card)
@@ -580,7 +582,6 @@ struct PracticeLaunch: Identifiable {
 struct RecentPracticePanel: View {
     @Environment(\.modelContext) private var context
     @State private var cacheOffset = 0
-    @State private var demoRequested = false
     @State private var alternatives: [String: [ReadSentenceInput]] = [:]
     @State private var playable = Set<String>()
     @State private var cacheLines: [ReadSentenceInput] = []
@@ -588,7 +589,6 @@ struct RecentPracticePanel: View {
     @State private var due: [ReadSentenceInput] = []
     @State private var launch: PracticeLaunch?
     @State private var book: UUID?
-    @State private var help = false
     @State private var list = false
     private var listed: [ReadSentenceInput] { recent.filter { book == nil || $0.bookID == book } }
     private var filtered: [ReadSentenceInput] { listed.filter { playable.contains($0.practiceKey) } }
@@ -605,7 +605,11 @@ struct RecentPracticePanel: View {
                 Button("练最近译句") { launch = PracticeLaunch(sentences: Array(filtered.prefix(5))) }
                     .disabled(filtered.isEmpty).accessibilityIdentifier("practice-recent")
                 Spacer()
-                Button { help = true } label: { Text("使用说明").underline() }
+                Button("试一题") {
+                    launch = PracticeLaunch(sentences: [.init(sourceText: "雨がやんだ。", translatedText: "雨停了。",
+                        sourceLanguage: "ja", targetLanguage: "zh-Hans", providerIdentifier: "demo")])
+                }.accessibilityIdentifier("practice-try")
+                NavigationLink { AppGuideView(learning: true) } label: { Text("使用说明").underline() }
                     .accessibilityIdentifier("practice-help")
             }
             if !cacheLines.isEmpty {
@@ -645,24 +649,6 @@ struct RecentPracticePanel: View {
         .buttonStyle(.borderless).padding(.horizontal, 12).padding(.vertical, 4)
         .task(id: book) { refresh() }
         .onReceive(NotificationCenter.default.publisher(for: .learningDataChanged)) { _ in refresh() }
-        .sheet(isPresented: $help, onDismiss: {
-            if demoRequested {
-                demoRequested = false
-                launch = PracticeLaunch(sentences: [.init(sourceText: "雨がやんだ。", translatedText: "雨停了。",
-                    sourceLanguage: "ja", targetLanguage: "zh-Hans", providerIdentifier: "demo")])
-            }
-        }) {
-            NavigationStack {
-                List {
-                    Text("每次点译都会更新缓存顺序。缓存出题每组最多五句，按译文补全原句，留在本机。清空已译句后，仍可手动从独立的翻译缓存出题。收藏后自动安排复习。普通练习不改复习间隔。")
-                    Text("AI 换一道会发送本句和译文，可能计费。没有可用模型时仍可在本机练习。")
-                    Button("试一题 · 雨がやんだ。") {
-                        demoRequested = true
-                        help = false
-                    }
-                }.navigationTitle("使用说明").toolbar { Button("完成") { help = false } }
-            }
-        }
         .sheet(isPresented: $list) {
             NavigationStack {
                 List(Array(listed.enumerated()), id: \.offset) { _, row in

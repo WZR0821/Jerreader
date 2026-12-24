@@ -186,6 +186,8 @@ class FirstGroupUiTest {
             tap("返回")
             tap("完成")
             tap("使用说明")
+            waitFor("学习怎么用")
+            automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
             tap("试一题")
             tap("看答案")
             check(find("加入复习") == null)

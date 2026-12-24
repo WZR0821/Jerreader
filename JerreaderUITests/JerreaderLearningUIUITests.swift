@@ -414,6 +414,8 @@ extension JerreaderLearningUIUITests {
         app.buttons["返回"].firstMatch.tap()
         app.buttons["完成"].firstMatch.tap()
         element("practice-help").tap()
+        XCTAssertTrue(app.staticTexts["读的时候收"].firstMatch.waitForExistence(timeout: 8))
+        app.navigationBars.buttons.firstMatch.tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "试一题")).firstMatch.tap()
         XCTAssertTrue(element("practice-reveal").waitForExistence(timeout: 10))
         element("practice-reveal").tap()

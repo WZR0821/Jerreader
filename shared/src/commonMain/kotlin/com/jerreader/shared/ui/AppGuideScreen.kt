@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun AppGuideScreen(
     onBack: () -> Unit,
+    learning: Boolean = false,
     bottomBar: @Composable () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -55,7 +56,7 @@ fun AppGuideScreen(
         modifier = modifier.fillMaxSize().jerreaderCanvasBackground(),
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
-        topBar = { JerreaderNavigationBar("操作指南", "设置", onBack) },
+        topBar = { JerreaderNavigationBar("操作指南", if (learning) "学习" else "设置", onBack) },
         bottomBar = bottomBar
     ) { padding ->
         // The iOS guide is a grouped list spaced like the settings forms, with
@@ -65,6 +66,7 @@ fun AppGuideScreen(
             LocalSettingsHeader provides true
         ) {
         LazyColumn(
+            state = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = if (learning) 1 else 0),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
@@ -73,6 +75,7 @@ fun AppGuideScreen(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp)
         ) {
             item { QuickStartSection() }
+            item(key = "guide-learning") { LearningGuideSection() }
             item { ImportSection() }
             item { ReadingSection() }
             item { FeatureSection() }
@@ -118,14 +121,35 @@ private object GuideTint {
 }
 
 @Composable
+private fun LearningGuideSection() {
+    GuideSection("学习怎么用") {
+        // BEGIN learning_guide.json
+        GuideStepRow(1, "读的时候收", "在书或漫画里点一句看译文，长按一个词查意思。想记住的词点“加入生词本”，句子点“收藏”，它们会自动排进复习。")
+        GuideStepRow(2, "每天到“今天”", "点“开始复习”做到期的，或者点“自己选”挑想复习的。先自己想，再看答案，按“不认识、模糊、认识”，下次什么时候出现由这一步决定。")
+        GuideStepRow(3, "有空做一组题", "“练习”里的本机练习不花钱；AI 出题会用你填的密钥，从读过的句子里挑词和语法来考。")
+        GuideStepRow(4, "错的自己挑", "做完会列出错题，勾上想再记的，加进今天的复习。做题本身不改变复习间隔。")
+        GuideStepRow(5, "回到书里", "每张卡都能点“回到原文”。收下的词又查了一次，说明还没记牢，它会排回今天。")
+        GuideItem("四页各管什么", "今天：到期的复习、没做完的题、在读的书。词句本：收下的词、句子、语法和笔记，可以按书看，也能导出。练习：做题、挖空和阅读报告。翻译：不开书也能查词、译句子。", JerreaderIcon.DICTIONARY, GuideTint.learning)
+        GuideItem("为什么题目比选的少", "太短、认错字的句子不适合出题，会自动跳过。", JerreaderIcon.DICTIONARY, GuideTint.learning)
+        GuideItem("题目不对怎么办", "点“题有问题”，这道题会移出成绩，这句以后也不再出题。", JerreaderIcon.DICTIONARY, GuideTint.learning)
+        GuideItem("今天的进度", "打开学习先到今天。进度按今天已复习的张数占已复习、到期和今天还能新学的总数计算。这里还能看最近收下的词，在读的书和漫画可以点“继续读”或“练这本”。", JerreaderIcon.DICTIONARY, GuideTint.learning)
+        GuideItem("按书找词句", "在词句本选一本书，只看这本书里的词语、句子与台词、语法和笔记。词语分新词、学习中、熟悉、已掌握。筛选里还有已忽略、最近查过和拟声词。", JerreaderIcon.DICTIONARY, GuideTint.learning)
+        GuideItem("词典和出处", "在翻译页查日语或英语单词，可以看词典形、读音、词性、释义和例句。查过的词会留在历史里，点“加入生词本”就能收藏。词语详情会列出它出现过的书，可以标为已掌握、忽略，或左滑删除识错的出处。", JerreaderIcon.DICTIONARY, GuideTint.learning)
+        GuideItem("复习和原文", "练习里可以按书复习词语、句子与台词，也有原句挖空、阅读成长报告和困惑地图。卡片会展示原句或漫画那一格。看过答案后，点“回到原文”可以回到书中，有位置记录的漫画会框出气泡。", JerreaderIcon.DICTIONARY, GuideTint.learning)
+        GuideItem("本机练习和缓存", "每次点译都会更新缓存顺序。从翻译缓存出题每组最多五句，看译文补全原句。清空已译句后，仍可手动使用独立缓存。没有可用模型时也能在本机练习。普通练习的自评不改变复习间隔。", JerreaderIcon.DICTIONARY, GuideTint.learning)
+        GuideItem("哪些内容会发送", "AI 可以从缓存和收藏出题。手动换题、译后自动出题会发送原句和译文，可能计费。自动出题默认关闭，与自动整理分开设置。漫画整页翻译只发送识别出的文字，另选看图才会请求图片授权。", JerreaderIcon.DICTIONARY, GuideTint.learning)
+        GuideItem("导出词句和笔记", "在词句本点搜索框旁的导出按钮，选 CSV、Markdown 或 Anki TSV，保存到文件或分享给其他应用。", JerreaderIcon.DICTIONARY, GuideTint.learning, showDivider = false)
+        // END learning_guide.json
+    }
+}
+
+@Composable
 private fun QuickStartSection(modifier: Modifier = Modifier) {
     GuideSection("快速开始", modifier) {
         GuideStepRow(1, "导入书籍", "先在书架上方选“小说”或“漫画”，再点右上角“＋”、选格式和文件；小说支持 EPUB、PDF、DOCX、TXT，漫画支持 $JERREADER_COMIC_FORMATS。单选成功后会打开书籍。多选时逐本校验和去重，完成后在书架汇总成功、重复和失败的数量，不自动打开书籍。")
         GuideStepRow(2, "打开阅读", "轻点封面进入阅读器；应用会自动保存每本书的阅读位置和排版偏好。")
         GuideStepRow(3, "选择翻译", "在设置的“翻译与 AI”中选择“句子”或“段落”，再轻点正文即可一次翻译一个句子或段落；长按选词或选一段会直接出窗口，拖动手柄可调整范围，窗口跟着更新。")
-        GuideStepRow(4, "从翻译缓存出题", "在「学习」里用翻译缓存做本机练习，或选翻译缓存、收藏让 AI 出题。收藏后自动排入复习。自评不改复习时间，在「今天复习」里评级才会调整。", showDivider = true)
-        GuideStepRow(5, "管理学习隐私", "缓存出题在本机完成。手动换题和译后自动用 AI 出题会发送原句与译文，可能计费。自动出题默认关闭，与自动整理分开设置。漫画整页翻译只发送识别出的文字，另选看图时才会请求图片授权。", showDivider = true)
-        GuideStepRow(6, "编辑页面", "在书架切到「漫画」，点「＋」选「拍照扫描」，拍照或从相册选择书页。在「校对照片」里检查方向，必要时点「调整边框」拖动四角，再点「继续」。截图和照片都能在成册确认页点「编辑页面」，调整明暗、涂抹消除或恢复。要拼两页，先排在一起，再选「和下一页拼合」。可以交换左右、调整重叠和高度。点「应用」后仍能撤销。", showDivider = false)
+        GuideStepRow(4, "编辑页面", "在书架切到「漫画」，点「＋」选「拍照扫描」，拍照或从相册选择书页。在「校对照片」里检查方向，必要时点「调整边框」拖动四角，再点「继续」。截图和照片都能在成册确认页点「编辑页面」，调整明暗、涂抹消除或恢复。要拼两页，先排在一起，再选「和下一页拼合」。可以交换左右、调整重叠和高度。点「应用」后仍能撤销。", showDivider = false)
     }
 }
 
@@ -220,16 +244,6 @@ private fun FeatureSection(modifier: Modifier = Modifier) {
             JerreaderIcon.TRANSLATION_BUBBLE_FILLED, GuideTint.translation
         )
         GuideItem(
-            "学习页的四个页签",
-            "“学习”分今天、词句本、练习、翻译四页，打开先到“今天”。今天：一个“开始复习”按钮，环形进度是今天已复习 ÷（已复习＋到期＋今天还能新学的），下面列出在读的书和漫画，可“继续读”或“练这本”，也能看到最近收下的词。词句本：分词语、句子与台词、语法三段，顶部的书架条点一本书就只看那本书；词语按新词、学习中、熟悉、已掌握分组，右侧筛选里有已忽略、最近查过（原来的“历史”）和拟声词；每个词记着它在哪几本书里出现过，详情里可标为已掌握、忽略，也能左滑删掉识错的出处。练习：词语复习、句子与台词复习（范围可选全部或某本书）、原句挖空、阅读成长报告和困惑地图。翻译：独立翻译页，用法不变。复习卡的正面是你读到那个词的原句或漫画那一格，翻面后点“回到原文”回到书里，漫画会翻到那一页并框出那个气泡。",
-            JerreaderIcon.DICTIONARY, GuideTint.learning
-        )
-        GuideItem(
-            "词典与生词本",
-            "“学习 → 翻译”的词语模式已合并词典功能。翻译日语或英语词语后，会继续显示词典形、读音、词性、释义和例句，自动记入历史，并可直接收藏到生词本。阅读正文中长按完整词语，翻译后也可直接加入。",
-            JerreaderIcon.DICTIONARY, GuideTint.learning
-        )
-        GuideItem(
             "独立翻译",
             "“学习 → 翻译”提供词语和句子两种模式。原文可自动识别或手动选择中文、英语、日语，译文也可在三种语言间选择；页面顶部可单独选择本机翻译、AI 大模型或 AI 代理，不会改动阅读器的翻译设置。词语模式会补充词典详情；日语原文或译文可开启“日语注音”，读音在本机生成，不改写原书。",
             JerreaderIcon.SPEECH_BUBBLE_FILLED, GuideTint.translation
@@ -244,7 +258,6 @@ private fun FeatureSection(modifier: Modifier = Modifier) {
             "译文浮窗“更多 → AI 解读”打开解读面板，先回答“读懂这段”，也可切换“语境词义”“省略与指代”“日语语法”，分析句意、关键词在此处的含义、省略的主语与指代，以及句子主干、助词和活用等语法点；需要先设置 AI 大模型或 AI 代理。",
             JerreaderIcon.SEARCH, GuideTint.models
         )
-        GuideItem("学习内容导出", "在“学习 → 词句本”页的导出按钮里选择 CSV、Markdown 或 Anki TSV，分享导出到其他应用。", JerreaderIcon.SHARE, GuideTint.learning)
         GuideItem(
             "书籍管理与统计",
             "书架上的“继续阅读”卡片一点即可回到上次打开的书；“阅读统计”汇总累计阅读时长、已开始的书和平均进度。每本书的更多菜单可更换封面，修改书名、作者、语言、系列、文件夹和标签。顶部批量整理可一次处理多本书，文件夹卡片可快速筛选。",

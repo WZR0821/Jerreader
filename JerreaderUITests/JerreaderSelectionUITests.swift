@@ -996,7 +996,7 @@ final class JerreaderLearningUITests: XCTestCase {
                 capture("ios-settings-reader-lower")
             }
             if name == "guide" {
-                let item = element(containing: "学习页的四个页签")
+                let item = element(containing: "学习怎么用")
                 for _ in 0..<14 {
                     if item.exists && item.isHittable { break }
                     app.swipeUp()

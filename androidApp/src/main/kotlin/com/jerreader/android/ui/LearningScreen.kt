@@ -271,6 +271,11 @@ fun LearningScreen(
         onDispose { dock?.reviewing = false }
     }
     val shownReviewMode = reviewMode
+    if (studyTool == "guide") {
+        androidx.activity.compose.BackHandler { studyTool = null }
+        com.jerreader.shared.ui.AppGuideScreen(onBack = { studyTool = null }, learning = true, bottomBar = bottomBar)
+        return
+    }
     if (studyTool == "settings") {
         androidx.activity.compose.BackHandler { studyTool = null }
         LearningAISettingsPage(graph, backTitle = "学习", onBack = { studyTool = null }, bottomBar = bottomBar,
@@ -406,6 +411,7 @@ fun LearningScreen(
                                     tab = LearningTab.NOTEBOOK
                                 },
                                 onGoLibrary = onGoLibrary,
+                                onGuide = { studyTool = "guide" },
                                 onPickReview = { studyTool = "pick" },
                                 onOpenQuiz = { id -> historySet = id; quizAutoStart = false; studyTool = "quiz" },
                                 onOpenPractice = { tab = LearningTab.PRACTICE },
@@ -424,6 +430,7 @@ fun LearningScreen(
                                 confusion = confusion,
                                 favorites = words.filter { it.isFavorite }.map { it.lookupKey }.toSet(),
                                 openWord = { openWord(it) },
+                                onGuide = { studyTool = "guide" },
                                 onOpen = { tool ->
                                     when (tool) {
                                         LearningPracticeTool.REVIEW_WORDS -> openReview(ReviewMode.WORDS, null, null, true)

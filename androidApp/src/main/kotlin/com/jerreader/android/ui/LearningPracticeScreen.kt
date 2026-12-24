@@ -78,6 +78,7 @@ fun LearningPracticeScreen(
     confusion: ReadingConfusionMap? = null,
     favorites: Set<String> = emptySet(),
     openWord: (String) -> Unit = {},
+    onGuide: () -> Unit = {},
     onOpen: (String) -> Unit
 ) {
     val palette = jerreaderPalette
@@ -85,7 +86,7 @@ fun LearningPracticeScreen(
         item(key = "local") {
             Column {
                 Text(LearningLoop.LOCAL, style = JerreaderLearningType.headline)
-                RecentPracticePanel(graph)
+                RecentPracticePanel(graph, onGuide)
                 PracticeToolRow(
                     "原句挖空", "用收藏的原句回忆词语与表达", JerreaderIcon.NOTE, palette.vermilion,
                     { onOpen(LearningPracticeTool.CLOZE) }, Modifier.testTag("practice-cloze")
