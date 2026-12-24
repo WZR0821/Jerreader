@@ -565,8 +565,6 @@ class ReaderActivity : AppCompatActivity() {
     private var windowTrigger by mutableStateOf<ReaderWindowTrigger?>(null)
     /** The tapped line or column (layer px), for a window to clear it; null when only the selection is known. */
     private var focusRectPx by mutableStateOf<RectF?>(null)
-    /** 更多 › 窗口不透明度…: the small panel with the slider is open. */
-    private var showWindowOpacityPanel by mutableStateOf(false)
     // Both the card shadow and PDF remapping follow the same gesture.
     private var floatingCardDragging by mutableStateOf(false)
     private var cardDragX by mutableFloatStateOf(0f)
@@ -3384,8 +3382,8 @@ class ReaderActivity : AppCompatActivity() {
                 mutableStateOf(false)
             }
             val panelArea = rememberPanelArea(
-                showWindowOpacityPanel || wordMenuOpen, windowLayout, layerWidthPx, safeTopPx, safeBottomPx,
-                selectionFrame.takeIf { hasSelectionAnchor }, compactMenu = wordMenuOpen
+                wordMenuOpen, windowLayout, layerWidthPx, safeTopPx, safeBottomPx,
+                selectionFrame.takeIf { hasSelectionAnchor }
             )
             val cardModifier = Modifier.readerWindowPlacement(
                 state = windowLayout,
@@ -3648,14 +3646,8 @@ class ReaderActivity : AppCompatActivity() {
                         onDrag = ::dragFloatingCard,
                         onDraggingChange = { floatingCardDragging = it },
                         onDragEnd = ::finishFloatingCardDrag,
-                        // 更多 › 窗口不透明度… (2.10.0, first group, as iOS): the same slider as the reading settings.
-                        subjectMenuEntries = listOf(
-                            com.jerreader.shared.ui.TranslationMenuEntry.Action(
-                                title = "窗口不透明度…",
-                                icon = com.jerreader.shared.ui.JerreaderIcon.SLIDERS,
-                                identifier = "translation-menu-opacity"
-                            ) { showWindowOpacityPanel = true }
-                        ),
+                        // 更多's first row (3.0.0, as iOS): the same slider as the reading settings.
+                        menuHeader = { ReaderPaperControls(paperState, quick = true) },
                         selectionEntries = buildList {
                             if (offersActionRow) {
                                 if (canAnnotate) add(com.jerreader.shared.ui.TranslationMenuEntry.Action(
@@ -3676,12 +3668,6 @@ class ReaderActivity : AppCompatActivity() {
                         // rest, 上次见 and, on a card wide enough, 加入生词本 (2.7.0).
                         lookupHint = translatedWordTally?.hint,
                         previousEncounterRow = previousEncounterRowOf(translatedWordTally)
-                    )
-                }
-                if (showWindowOpacityPanel) {
-                    ReaderWindowOpacityPanel(
-                        state = paperState, area = panelArea,
-                        onDismiss = { showWindowOpacityPanel = false }
                     )
                 }
             } else if (lookup != null) {
@@ -3710,16 +3696,11 @@ class ReaderActivity : AppCompatActivity() {
                         scrollProbe = scrollProbe
                     )
                 }
+                // The word window's 更多 is the slider alone, clear of the window and the word.
                 if (wordMenuOpen) {
                     ReaderWindowOpacityPanel(
                         state = paperState, area = panelArea,
-                        onAdjustOpacity = { showWindowOpacityPanel = true },
                         onDismiss = { wordMenuOpen = false }
-                    )
-                } else if (showWindowOpacityPanel) {
-                    ReaderWindowOpacityPanel(
-                        state = paperState, area = panelArea,
-                        onDismiss = { showWindowOpacityPanel = false }
                     )
                 }
             }
@@ -3972,7 +3953,6 @@ class ReaderActivity : AppCompatActivity() {
     /** Clears cards without touching the always-visible PDF highlight layer. */
     private fun clearTransientCardPresentation() {
         windowTrigger = null
-        showWindowOpacityPanel = false
         currentTranslationState = null
         currentTranslationLocatorJson = null
         currentWordLookupState = null
@@ -3991,7 +3971,6 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun dismissTranslation() {
         windowTrigger = null
-        showWindowOpacityPanel = false
         if (currentTranslationState != null) readerTapGate?.noteWindowClosed()
         graph.speechService.stop()
         selectionRects = emptyList()
@@ -4114,7 +4093,6 @@ class ReaderActivity : AppCompatActivity() {
             wordWindowCountedKey = null
             wordWindowInVocabulary = false
             resetWordWindowExtras()
-            showWindowOpacityPanel = false
             // Another word starts with the automatic window.
             forgetWindowSize()
         }
@@ -5311,7 +5289,6 @@ class ReaderActivity : AppCompatActivity() {
         if (pdfPublicationOpen) pdfTranslationController?.clearSelection()
         currentWordLookupState = null
         resetWordWindowExtras()
-        showWindowOpacityPanel = false
         if (currentTranslationState == null) {
             userWindow.clear()
             cardDragX = 0f

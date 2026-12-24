@@ -84,7 +84,7 @@ UI_CLASSES = [
     # touches): a tap on a word opens the word window and only 详细 opens the panel; a tap away
     # only closes (the page stays); the back gesture closes the window first; a long press opens
     # the window at once with no system menu, 划线 and 拷贝; text in the window still selects a
-    # part of itself; 更多 › 窗口不透明度… writes the shared setting; a flick of the header throws
+    # part of itself; the slider in 更多 writes the shared setting; a flick of the header throws
     # the window away; the edge strips turn pages by the reading direction (vertical reversed).
     "reader.ReaderWindowTest",
     # 2026-12-07, 2.7.0 学习页 (SPEC §5): the four tabs on the learning seed, one task per

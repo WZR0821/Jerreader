@@ -18,12 +18,8 @@ import androidx.compose.ui.unit.IntOffset
 import com.jerreader.shared.library.ReaderPaper
 import com.jerreader.shared.ui.GlassLevel
 import com.jerreader.shared.ui.currentGlassLevel
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -43,7 +39,8 @@ internal class ReaderPaperState(
 ) {
     val percent = if (solid) 100 else paper.percent(available)
     val opacity = percent / 100.0
-    val level = if (available && !solid) paper.level else 0
+    /** The blur is always 中 (3.0.0 规格 9.9); a stored level only says which number was in use. */
+    val level = if (available && !solid) 2 else 0
 }
 
 @Composable
@@ -83,16 +80,16 @@ internal class ReaderPanelArea(val card: RectF, val panel: RectF?)
 @Composable
 internal fun rememberPanelArea(
     open: Boolean, layout: ReaderWindowLayoutState, width: Float, top: Float, bottom: Float,
-    selection: RectF?, compactMenu: Boolean = false
+    selection: RectF?
 ): ReaderPanelArea {
     val d = LocalDensity.current.density
     // Snapshot the free side when opening. Slider updates must not move it.
-    return remember(open, layout, width, top, bottom, d, selection, compactMenu) {
+    return remember(open, layout, width, top, bottom, d, selection) {
         val safe = RectF(0f, top, width, bottom)
         if (!open || bottom <= top) return@remember ReaderPanelArea(safe, null)
         val gap = 8 * d
-        val panelWidth = minOf((if (compactMenu) 216 else 320) * d, width - 2 * gap).coerceAtLeast(1f)
-        var panelHeight = minOf((if (compactMenu) 64 else 224) * d, (bottom - top - 108 * d - gap)).coerceAtLeast(1f)
+        val panelWidth = minOf(320 * d, width - 2 * gap).coerceAtLeast(1f)
+        var panelHeight = minOf(108 * d, (bottom - top - 108 * d - gap)).coerceAtLeast(1f)
         val x = (width - panelWidth) / 2
         val cardBottom = layout.placedY + layout.placedHeightPx
         var onTop = layout.placedY - top > bottom - cardBottom
@@ -102,7 +99,7 @@ internal fun rememberPanelArea(
             selection.right > x && selection.left < x + panelWidth) {
             val above = minOf(layout.placedY, selection.top) - top - gap
             val below = bottom - maxOf(cardBottom, selection.bottom) - gap
-            if (maxOf(above, below) >= (if (compactMenu) 64 else 108) * d) {
+            if (maxOf(above, below) >= 84 * d) {
                 onTop = above >= below
                 panelHeight = minOf(panelHeight, maxOf(above, below))
             }
@@ -127,12 +124,10 @@ internal fun rememberPanelArea(
 internal fun ReaderWindowOpacityPanel(
     state: ReaderPaperState,
     area: ReaderPanelArea,
-    onAdjustOpacity: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val panel = area.panel ?: return
     val density = LocalDensity.current
-    val menu = onAdjustOpacity != null
     Popup(
         alignment = Alignment.TopStart,
         offset = IntOffset(panel.left.roundToInt(), panel.top.roundToInt()),
@@ -141,13 +136,11 @@ internal fun ReaderWindowOpacityPanel(
     ) {
         com.jerreader.shared.ui.TranslationCardSurface(
             modifier = Modifier.width(with(density) { panel.width().toDp() })
-                .heightIn(max = with(density) { panel.height().toDp() }).testTag(if (menu) "word-window-menu" else "window-opacity-panel"),
+                .heightIn(max = with(density) { panel.height().toDp() }).testTag("window-opacity-panel"),
             windowOpacity = 1.0, blurLevel = 0
         ) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (onAdjustOpacity != null) {
-                    com.jerreader.shared.ui.ReaderWordWindowMenu(onAdjustOpacity, onDismiss)
-                } else ReaderPaperControls(state, true)
+                ReaderPaperControls(state, true)
             }
         }
     }
@@ -175,37 +168,26 @@ object ReaderWindowFollow {
         previous == ReaderWindowTrigger.SELECTION && next == ReaderWindowTrigger.SELECTION
 }
 
+/** 透明度 (3.0.0 规格 9.9): 100 minus the stored opacity, to the right is clearer. The settings add 恢复默认. */
 @Composable
 internal fun ReaderPaperControls(state: ReaderPaperState, quick: Boolean) {
+    val transparency = 100 - state.percent
     ReaderSheetSliderRow(
-        title = "窗口不透明度",
-        valueText = "${state.percent}%",
-        value = state.opacity.toFloat(),
+        title = "透明度",
+        valueText = "$transparency%",
+        value = transparency / 100f,
         range = 0f..1f,
         steps = 0,
         enabled = !state.solid,
-        onValueChange = { state.save(state.paper.changed(state.available, (it * 100).roundToInt())) },
-        modifier = Modifier.testTag(if (quick) "window-opacity-slider" else "reader-window-opacity")
+        onValueChange = { state.save(state.paper.changed(state.available, 100 - (it * 100).roundToInt())) },
+        modifier = Modifier.testTag(if (quick) "window-opacity-slider" else "reader-window-opacity"),
+        detail = if (state.solid) "系统设置了降低透明度" else null
     )
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (state.available) "背景模糊" else "窗口外观", Modifier.weight(1f))
-            androidx.compose.material3.TextButton({ state.save(ReaderPaper()) }, enabled = !state.solid) { Text("重置") }
-        }
-        if (state.available) Row(Modifier.fillMaxWidth().testTag("reader-blur")) {
-            listOf("关", "轻", "中", "强").forEachIndexed { i, label ->
-                androidx.compose.material3.FilterChip(selected = state.level == i,
-                    enabled = !state.solid && state.percent < 100,
-                    onClick = { state.save(state.paper.copy(level = i)) },
-                    label = { Text(label) }, modifier = Modifier.weight(1f))
-            }
-        }
-        val detail = when {
-            state.solid -> "系统辅助设置已启用实底。"
-            !state.available -> "当前页面不支持背景模糊，文字始终不透明。"
-            state.percent == 100 -> "降低不透明度后可调节模糊。"
-            else -> "文字始终不透明。"
-        }
-        Text(detail, style = androidx.compose.material3.MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 12.dp))
+    if (!quick) {
+        androidx.compose.material3.TextButton(
+            onClick = { state.save(ReaderPaper()) },
+            modifier = Modifier.padding(horizontal = 4.dp),
+            enabled = !state.solid
+        ) { Text("恢复默认") }
     }
 }

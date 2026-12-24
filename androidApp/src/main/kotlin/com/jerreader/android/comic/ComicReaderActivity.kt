@@ -139,8 +139,7 @@ import com.jerreader.android.reader.ReaderWindowCorners
 import com.jerreader.android.reader.ReaderWindowLayoutRequest
 import com.jerreader.android.reader.ReaderWindowUserSize
 import com.jerreader.android.reader.ReaderWindowLayoutState
-import com.jerreader.android.reader.ReaderWindowOpacityPanel
-import com.jerreader.android.reader.rememberPanelArea
+import com.jerreader.android.reader.ReaderPaperControls
 import com.jerreader.android.reader.rememberReaderPaper
 import com.jerreader.android.reader.readerWindowPlacement
 import com.jerreader.android.reader.toNavigationItem
@@ -1710,8 +1709,6 @@ private fun ComicFloatingTranslationLayer(
     // 2.10.0: the card's size as last placed (px), for the throw-to-dismiss rule's "four tenths of the window".
     val floatingCardSizePx = remember { IntArray(2) }
     val dragDensity = LocalDensity.current.density
-    // 更多 › 窗口不透明度…: the small panel with the slider is open.
-    var showsOpacityPanel by remember(cardState?.id) { mutableStateOf(false) }
 
     /**
      * The finger let go of the header after a drag: a fast enough throw, or a drag past 40% of the
@@ -2019,9 +2016,6 @@ private fun ComicFloatingTranslationLayer(
         }
         val raisedLimit = if (aiResultUnfolded) with(density) { preferredCardHeight.toPx() } / density.density else null
         val paperState = rememberReaderPaper("comic", com.jerreader.shared.ui.surfaceHasBlur(), translationPreferences.windowOpacity)
-        val panelArea = rememberPanelArea(
-            showsOpacityPanel, windowLayout, layerWidthPx, safeTopPx, safeBottomPx, anchorBounds
-        )
         val cardModifier = Modifier.readerWindowPlacement(
             state = windowLayout,
             request = {
@@ -2030,8 +2024,7 @@ private fun ComicFloatingTranslationLayer(
                     density = density.density,
                     layerWidthPx = layerWidthPx,
                     layerHeightPx = layerHeightPx,
-                    safe = panelArea.card,
-                    panelOpen = panelArea.panel != null,
+                    safe = RectF(0f, safeTopPx, layerWidthPx, safeBottomPx),
                     focus = block,
                     selection = block,
                     vertical = false,
@@ -2055,8 +2048,8 @@ private fun ComicFloatingTranslationLayer(
                 floatingCardSizePx[1] = height
                 // Expansion can nudge a dragged card clear of the balloon. Use that
                 // settled position on the next resize and at the start of a new drag.
-                // The keyboard and the adjustment panel only move it temporarily.
-                if (userWindow.size == null && !floatingCardDragging && !aiInputFocused && panelArea.panel == null) {
+                // The keyboard only moves it temporarily.
+                if (userWindow.size == null && !floatingCardDragging && !aiInputFocused) {
                     placement.originX = x - cardDragX
                     placement.originY = y - cardDragY
                 }
@@ -2211,14 +2204,9 @@ private fun ComicFloatingTranslationLayer(
                 },
                 // What can be done about the reading, in 更多 since 2.2.3 (it
                 // was the card's first layer in 2.2.3 §6.6).
-                subjectMenuEntries = listOf<TranslationMenuEntry>(
-                    // 更多 › 窗口不透明度… (2.10.0, first, as the book's window).
-                    TranslationMenuEntry.Action(
-                        title = "窗口不透明度…",
-                        icon = com.jerreader.shared.ui.JerreaderIcon.SLIDERS,
-                        identifier = "translation-menu-opacity"
-                    ) { showsOpacityPanel = true }
-                ) + comicReadingMenuEntries(
+                // 更多's first row (3.0.0, as the book's window).
+                menuHeader = { ReaderPaperControls(paperState, quick = true) },
+                subjectMenuEntries = comicReadingMenuEntries(
                     session = session,
                     card = cardState,
                     onShowBlockPicture = { showsBlockPicture = true }
@@ -2329,12 +2317,6 @@ private fun ComicFloatingTranslationLayer(
                 onDrag = ::dragFloatingCard,
                 onDraggingChange = { floatingCardDragging = it },
                 onDragEnd = ::finishFloatingCardDrag
-            )
-        }
-        if (showsOpacityPanel) {
-            ReaderWindowOpacityPanel(
-                state = paperState, area = panelArea,
-                onDismiss = { showsOpacityPanel = false }
             )
         }
     }

@@ -455,28 +455,26 @@ class ReaderWindowTest {
     // MARK: opacity, flick
 
     /**
-     * 更多 › 窗口不透明度… opens the small panel; its slider writes the same
-     * setting the reading settings read.
+     * The first row of 更多 is the 透明度 slider; it writes the same setting
+     * the reading settings read, as 100 minus what it shows.
      */
     @Test
     fun theOpacityPanelInMoreChangesTheSharedSetting() = withReader(filler = 30) { activity ->
         tapElement(activity, "english-word")
         waitForTranslation(activity)
         click(activity, "更多翻译操作")
-        click(activity, "窗口不透明度…")
-        val slider = waitForNode("the opacity slider", activity) { it.rangeInfo != null }
+        val slider = waitForNode("the transparency slider", activity) { it.rangeInfo != null }
         val prefs = instrumentation.targetContext.getSharedPreferences("reader.surface", 0)
         fun otherReaders() = prefs.all.filterKeys { it.startsWith("pdf.") || it.startsWith("comic.") }
         val baseline = otherReaders()
         capture("android-window-opacity-panel")
-        val target = 0.55f
+        val target = 0.45f
         val arguments = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, target) }
         check(slider.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, arguments)) {
             "The slider took no progress"
         }
         waitUntil("novel opacity", activity) { prefs.getInt("novel.plain", -1) == 55 }
-        waitForNode("55% in the panel", activity) { it.mentions("55%") }
-        waitForNode("no backdrop in WebView", activity) { it.mentions("当前页面不支持背景模糊") }
+        waitForNode("45% in 更多", activity) { it.mentions("45%") }
         capture("android-window-opacity-55")
         val card = RectF(checkNotNull(activity.translationCardFrameForTesting))
         val panel = Rect().also(slider::getBoundsInScreen)
@@ -486,7 +484,7 @@ class ReaderWindowTest {
                 putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, percent / 100f)
             }
             check(control.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args))
-            waitUntil("novel opacity $percent", activity) { prefs.getInt("novel.plain", -1) == percent }
+            waitUntil("novel transparency $percent", activity) { prefs.getInt("novel.plain", -1) == 100 - percent }
             waitForNode("$percent% reported", activity) { it.says("$percent%") }
             delay(350)
             val after = waitForNode("opacity control", activity) { it.rangeInfo != null }
@@ -494,15 +492,14 @@ class ReaderWindowTest {
             assertEquals(card, activity.translationCardFrameForTesting)
             capture("android-window-opacity-$percent")
             back()
-            waitUntilOffMain("opacity panel dismissed with card intact") {
-                findNode { it.rangeInfo != null && it.mentions("窗口不透明度") } == null &&
+            waitUntilOffMain("更多 dismissed with card intact") {
+                findNode { it.rangeInfo != null && it.mentions("透明度") } == null &&
                     findNode { it.says("更多翻译操作") } != null
             }
             delay(400)
             capture("android-paper-closed-$percent")
-            assertEquals(percent, prefs.getInt("novel.plain", -1))
+            assertEquals(100 - percent, prefs.getInt("novel.plain", -1))
             click(activity, "更多翻译操作")
-            click(activity, "窗口不透明度…")
             waitForNode("restored $percent%", activity) { it.says("$percent%") }
         }
         // Physical drag both ways after re-opening at 100%. Confirm that
@@ -517,7 +514,7 @@ class ReaderWindowTest {
         } finally {
             send(MotionEvent.ACTION_UP, thumb, down, SystemClock.uptimeMillis())
         }
-        assertEquals(100, afterDown)
+        assertEquals(0, afterDown)
         val left = PointF(panel.left + density, y)
         drag(thumb, left, 950)
         waitForNode("drag to zero", activity) { it.says("0%") }
@@ -528,9 +525,11 @@ class ReaderWindowTest {
         delay(800)
         assertEquals(released, prefs.getInt("novel.plain", -1))
         capture("android-paper-drag-back")
-        click(activity, "重置")
-        waitUntil("novel paper reset", activity) { prefs.getInt("novel.plain", -1) == 92 }
-        waitForNode("92% after reset", activity) { it.mentions("92%") }
+        val atDefault = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, 0.08f) }
+        val control = waitForNode("slider for the default", activity) { it.rangeInfo != null }
+        check(control.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, atDefault))
+        waitUntil("novel paper at the default", activity) { prefs.getInt("novel.plain", -1) == 92 }
+        waitForNode("8% at the default", activity) { it.mentions("8%") }
         capture("android-window-opacity-reset")
         assertEquals(baseline, otherReaders())
     }
@@ -812,23 +811,13 @@ class ReaderWindowTest {
             when (index) {
                 0 -> {
                     click(activity, "更多词卡操作")
-                    val menu = waitForNode("word menu", activity) { it.says("窗口不透明度…") }
-                    val menuRect = RectF(Rect().also(menu::getBoundsInScreen))
-                    val menuCard = settledFrame(activity)
-                    capture("word-location-menu")
-                    assertFalse(menuRect.isEmpty)
-                    assertFalse("menu covers word card", RectF.intersects(menuRect, menuCard))
-                    assertFalse("menu covers selection", RectF.intersects(menuRect, anchor))
-                    back()
-                    waitUntil("word menu closed", activity) { findNode { it.says("窗口不透明度…") } == null }
-                    assertTrue(activity.isReaderWindowOpen())
-                    click(activity, "更多词卡操作")
-                    click(activity, "窗口不透明度…")
                     val slider = waitForNode("paper slider", activity) { it.rangeInfo != null }
-                    val sliderBox = Rect().also(slider::getBoundsInScreen)
+                    val sliderBox = RectF(Rect().also(slider::getBoundsInScreen))
                     val cardAfter = settledFrame(activity)
                     capture("word-location-paper")
-                    check(!RectF.intersects(RectF(sliderBox), cardAfter))
+                    assertFalse(sliderBox.isEmpty)
+                    assertFalse("更多 covers word card", RectF.intersects(sliderBox, cardAfter))
+                    assertFalse("更多 covers selection", RectF.intersects(sliderBox, anchor))
                     check(!RectF.intersects(anchor, cardAfter))
                     back()
                     waitForNode("word retained", activity) { it.says("关闭词卡") }

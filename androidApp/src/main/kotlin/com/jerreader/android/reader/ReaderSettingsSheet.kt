@@ -1418,8 +1418,8 @@ private fun TranslationSection(graph: AppGraph, kind: String, hasBlur: Boolean, 
             JerreaderGlyph(JerreaderIcon.CHEVRON_FORWARD, MaterialTheme.colorScheme.plainTertiary, Modifier.size(14.dp))
         }
         ReaderSheetDivider()
-        // 窗口不透明度 (2.10.0, as iOS): the paper's share over the blur, or over the page where
-        // nothing blurs; the text stays opaque. 25% on blur, 92% without, 0–100% for both.
+        // 透明度 (3.0.0, as iOS): the same slider as 更多, with 恢复默认; the text stays opaque.
+        // 100 minus the stored opacity: 75% over blur, 8% where nothing blurs, 0–100% for both.
         ReaderPaperControls(rememberReaderPaper(kind, hasBlur, preferences.windowOpacity), quick = false)
         ReaderSheetDivider()
         ReaderSheetMenuRow(

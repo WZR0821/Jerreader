@@ -291,17 +291,6 @@ private fun ReaderWordWindowHeader(
 }
 
 @Composable
-fun ReaderWordWindowMenu(onAdjustOpacity: () -> Unit, onDismiss: () -> Unit) {
-    val opacity = TranslationMenuEntry.Action(
-        title = "窗口不透明度…",
-        icon = JerreaderIcon.SLIDERS,
-        identifier = "word-window-menu-opacity",
-        run = onAdjustOpacity
-    )
-    TranslationCardMenu(listOf(TranslationMenuGroup(listOf(opacity))), onDone = onDismiss)
-}
-
-@Composable
 private fun WordWindowHeadword(word: String, modifier: Modifier = Modifier) {
     Text(
         text = word,

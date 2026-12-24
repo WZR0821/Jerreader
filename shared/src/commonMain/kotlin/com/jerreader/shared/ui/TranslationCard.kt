@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -251,6 +252,8 @@ fun TranslationCard(
      * (原文修订, or 输入原文 for 手输, which has no translation to show yet).
      */
     sourceEditor: TranslationSourceEditorState? = null,
+    /** The first row of 更多, above its entries (3.0.0: the 透明度 slider). */
+    menuHeader: (@Composable () -> Unit)? = null,
     /** The card's own group of 更多, first (a comic's 原文修订, 让 AI 看图, 这不是字…). */
     subjectMenuEntries: List<TranslationMenuEntry> = emptyList(),
     /** 快速划线 and 拷贝原文 of a long press's window, in 其他操作 before 加入生词本, as on iOS. */
@@ -397,6 +400,7 @@ fun TranslationCard(
         ) {
             TranslationCardHeader(
                 menuGroups = menuGroups,
+                menuHeader = menuHeader,
                 favorite = favorite.takeIf { favoriteInHeader },
                 favorited = favorited,
                 captionParts = caption,
@@ -490,6 +494,7 @@ internal fun bandColor(tone: CardBandTone, palette: JerreaderColors): Color {
 @Composable
 private fun TranslationCardHeader(
     menuGroups: List<TranslationMenuGroup>,
+    menuHeader: (@Composable () -> Unit)?,
     favorite: (() -> Unit)?,
     favorited: Boolean,
     captionParts: List<CardCaptionPart>,
@@ -595,6 +600,8 @@ private fun TranslationCardHeader(
                                 DropdownMenuItem(text = { Text("返回") }, onClick = { more = false })
                                 TranslationCardMenu(secondary) { menuExpanded = false }
                             } else {
+                                // A fixed width: a menu sizes itself to its widest row, and a slider has none.
+                                if (menuHeader != null) Box(Modifier.width(260.dp)) { menuHeader() }
                                 TranslationCardMenu(listOf(TranslationMenuGroup(main))) { menuExpanded = false }
                                 if (secondary.isNotEmpty()) {
                                     DropdownMenuItem(
@@ -1149,10 +1156,10 @@ private fun translationMenuGroups(
     fun TranslationMenuEntry.id() = (this as? TranslationMenuEntry.Action)?.identifier
     val main = translation + passage.filterNot {
         it.id() == "translation-menu-annotate" && onLookUpWord != null
-    } + subjectEntries.filter { it.id() == "translation-menu-opacity" }
+    }
     // 其他操作 in iOS's order (`secondaryActions`).
     val extra = passage.filterNot { it in main } + selectionEntries + learning + speech + expansion + request +
-        subjectEntries.filterNot { it in main }
+        subjectEntries
     return listOf(TranslationMenuGroup(main), TranslationMenuGroup(extra))
 }
 
