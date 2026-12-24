@@ -299,7 +299,7 @@ class FirstGroupUiTest {
             tap("下一题")
             tap("看提示")
             tap("約束")
-            waitFor("答对了（看过提示）")
+            waitFor("答对了（使用了提示）")
             tap("下一题")
             tap("雨が降っているにも")
             tap("かかわらず、")

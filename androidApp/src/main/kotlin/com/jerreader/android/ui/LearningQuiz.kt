@@ -774,7 +774,7 @@ private fun QuizQuestionPage(
                 val right = given.correct
                 LearningCard(Modifier.testTag("quiz-feedback")) {
                     Text(
-                        if (right) (if (hinted) "答对了（看过提示）" else "答对了") else "答错了",
+                        if (right) (if (hinted) "答对了（使用了提示）" else "答对了") else "答错了",
                         style = JerreaderLearningType.headline, color = if (right) jerreaderPalette.jade else jerreaderPalette.vermilion
                     )
                     if (feedback != null && view is QuizQuestionView.Order) Text("我的回答：" + QuizRepository.chosenText(given))
@@ -801,7 +801,8 @@ private fun QuizQuestionPage(
                             Text(if (reason == null) "讲一下需要 AI。" else "详细讲解需要 AI。", style = JerreaderLearningType.subheadline, color = secondary)
                             LearningButton(onClick = onOpenAISettings, kind = LearningButtonKind.TINTED, compact = true) { Text("去配置 AI") }
                         } else if (configured) {
-                            Text("发送本题、答案和所选项给 AI，联网可能产生费用。", style = JerreaderLearningType.subheadline, color = secondary)
+                            Text(if (shown != null) "重讲会再次发送本题、答案和所选项，可能产生费用。原笔记保留。" else "发送本题、答案和所选项给 AI，可能产生费用。",
+                                style = JerreaderLearningType.subheadline, color = secondary)
                             if (explainFailed) Text("没讲成，再试一次。", style = JerreaderLearningType.subheadline, color = jerreaderPalette.vermilion)
                             LearningButton(
                                 onClick = {
@@ -817,7 +818,7 @@ private fun QuizQuestionPage(
                                     }
                                 },
                                 enabled = !explaining, kind = LearningButtonKind.TINTED, compact = true, modifier = Modifier.testTag("quiz-explain")
-                            ) { Text(if (explaining) "正在讲…" else if (shown != null) "重新讲解" else if (reason != null) "讲细一点" else "讲一下") }
+                            ) { Text(if (explaining) "正在讲……" else if (shown != null) "重新讲解" else if (reason != null) "讲细一点" else "讲一下") }
                         }
                     }
                 }
@@ -825,7 +826,7 @@ private fun QuizQuestionPage(
             item(key = "answer-origin") {
                 detail?.let { AnswerOrigin(graph, it) }
                 if (noteSaved) LearningButton(onClick = { editing = true }, kind = LearningButtonKind.PLAIN) {
-                    Text("查看已保存的笔记")
+                    Text("查看笔记")
                 }
             }
             transitionFailure?.let { message -> item(key = "transition-error") { Text(message, color = jerreaderPalette.vermilion) } }
