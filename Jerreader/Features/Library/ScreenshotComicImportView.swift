@@ -207,6 +207,8 @@ final class ScreenshotComicImportModel {
     }
 
     var phase: Phase = .loading
+    /// 生成失败的原因, said over the confirmation page.
+    var writeError: String?
     var loaded = 0
     var total = 0
     var unreadable = 0
@@ -606,12 +608,12 @@ final class ScreenshotComicImportModel {
     }
 
     private func writeFailed(_ error: Error) {
-        if error is CancellationError {
-            // 取消: back to the page as it was; nothing was kept.
-            phase = .confirming
-            return
+        // Back to the page as it was, in the order it was set out; only a
+        // failure (not 取消) has something to say.
+        phase = .confirming
+        if !(error is CancellationError) {
+            writeError = ScreenshotComicLibrary.message(for: error)
         }
-        phase = .failed(ScreenshotComicLibrary.message(for: error))
     }
 
     /// 取消 while writing: the archive being written is removed.
@@ -799,6 +801,14 @@ struct ScreenshotComicImportView: View {
         .tint(JerreaderTheme.accent)
         .interactiveDismissDisabled(isBusy)
         .sheet(isPresented: $editingPages) { PageEditorSheet(model: model) }
+        .alert(
+            isPhoto ? "拍照导入" : "截图成册",
+            isPresented: Binding(get: { model.writeError != nil }, set: { if !$0 { model.writeError = nil } })
+        ) {
+            Button("好") {}
+        } message: {
+            Text(model.writeError ?? "")
+        }
         .onAppear {
             bookDetails = Self.details(of: screenshotBooks)
             model.start(request.source, asksForTarget: !screenshotBooks.isEmpty)
