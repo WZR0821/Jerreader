@@ -2,6 +2,11 @@ package com.jerreader.android.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
@@ -118,16 +123,22 @@ internal fun ReviewPickerScreen(graph: AppGraph, start: (String?, List<ReviewCan
                 val radius = palette.radii.panel.dp
                 val top = if (row.key == visible.first().key) radius else 0.dp
                 val foot = if (row.key == visible.last().key) radius else 0.dp
-                TextButton(modifier = Modifier.fillMaxWidth().background(palette.homePaper, RoundedCornerShape(top, top, foot, foot)),
-                    colors = ButtonDefaults.textButtonColors(contentColor = palette.paperText),
-                    onClick = { chosen = if (row.key in chosen) chosen - row.key else chosen + row.key }) {
-                    Checkbox(checked = row.key in chosen, onCheckedChange = null)
-                    Text(row.title, maxLines = 3, modifier = Modifier.weight(1f).padding(12.dp))
-                    if (row.due) Text("到期")
+                val checked = row.key in chosen
+                // iOS: a round mark, the text and a caption 到期, hairlines between the rows.
+                Column(Modifier.fillMaxWidth().background(palette.homePaper, RoundedCornerShape(top, top, foot, foot))
+                    .toggleable(value = checked, role = Role.Checkbox) { chosen = if (checked) chosen - row.key else chosen + row.key }) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (checked) JerreaderGlyph(JerreaderIcon.CHECK_CIRCLE_FILLED, palette.paperText, Modifier.size(20.dp))
+                        else Box(Modifier.padding(1.dp).size(18.dp).border(1.5.dp, palette.paperText, CircleShape))
+                        Text(row.title, Modifier.weight(1f), color = palette.paperText, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        if (row.due) Text("到期", style = MaterialTheme.typography.labelMedium, color = palette.paperText)
+                    }
+                    if (row.key != visible.last().key) com.jerreader.shared.ui.JerreaderRowSeparator(start = 12.dp)
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (chosen.isNotEmpty()) TextButton({ chosen = emptyList() }) { Text("清空勾选") }
             LearningButton(onClick = { start(book.ifBlank { null }, selected.take(LearningLoop.batchSize(selected.size)).map { it.candidate }) }, enabled = selected.isNotEmpty(),
                 kind = LearningButtonKind.FILLED, fullWidth = true, modifier = Modifier.weight(1f).testTag("review-manual-start")) {
