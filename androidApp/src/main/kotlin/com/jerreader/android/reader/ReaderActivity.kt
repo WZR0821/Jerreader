@@ -2684,7 +2684,10 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun toggleBookmark() {
-        val locator = latestLocator ?: return
+        val locator = latestLocator ?: run {
+            readerAlertMessage = "当前位置还没有准备好，请翻一页后再添加书签。"
+            return
+        }
         val libraryBook = book ?: return
         val key = bookmarkAt(locator)?.bookmarkKey ?: bookmarkKey(locator)
         lifecycleScope.launch {
@@ -2997,29 +3000,27 @@ class ReaderActivity : AppCompatActivity() {
                     dialog.dismiss()
                 },
                 onSelectBookmark = { id ->
-                    bookmarks.firstOrNull { it.id == id }
-                        ?.locatorJson
-                        ?.let(::parseLocator)
-                        ?.let { locator ->
-                            navigateToLocator(locator)
-                        }
+                    bookmarks.firstOrNull { it.id == id }?.let { record ->
+                        val locator = parseLocator(record.locatorJson)
+                        if (locator != null) navigateToLocator(locator)
+                        else readerAlertMessage = "这个书签的位置已经无法读取。"
+                    }
                     dialog.dismiss()
                 },
                 onDeleteBookmark = { id ->
                     lifecycleScope.launch { graph.readerRecords.deleteBookmark(id) }
                 },
                 onSelectAnnotation = { id ->
-                    annotations.firstOrNull { it.id == id }
-                        ?.locatorJson
-                        ?.let(::parseLocator)
-                        ?.let { locator ->
-                            navigateToLocator(locator)
-                        }
+                    annotations.firstOrNull { it.id == id }?.let { record ->
+                        val locator = parseLocator(record.locatorJson)
+                        if (locator != null) navigateToLocator(locator)
+                        else readerAlertMessage = "这个批注的位置已经无法读取。"
+                    }
                     dialog.dismiss()
                 },
                 onEditAnnotation = { id ->
+                    // iOS: the editor comes up over 阅读导航 and closing it returns to the list.
                     annotations.firstOrNull { it.id == id }?.let { record ->
-                        dialog.dismiss()
                         parseLocator(record.locatorJson)?.let { locator ->
                             showAnnotationEditor(
                                 PendingAnnotation(
