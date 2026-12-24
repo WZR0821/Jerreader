@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -247,7 +248,7 @@ private fun ReaderWordWindowHeader(
         ) {
             if (onDrag != null) {
                 WindowDragZone(
-                    label = "移动词卡浮窗",
+                    label = "移动查词浮窗",
                     onDrag = onDrag,
                     onDraggingChange = onDraggingChange,
                     onDragEnd = onDragEnd,
@@ -275,14 +276,14 @@ private fun ReaderWordWindowHeader(
                 if (onShowMenu != null) {
                     TranslationCardIconButton(
                         icon = JerreaderIcon.MORE,
-                        label = "更多词卡操作",
+                        label = "更多操作",
                         onClick = onShowMenu,
                         tag = "word-window-more"
                     )
                 }
                 TranslationCardIconButton(
                     icon = JerreaderIcon.CLOSE,
-                    label = "关闭词卡",
+                    label = "关闭查词",
                     onClick = onDismiss,
                     tag = "word-window-close",
                     circle = metrics.closeCircle
@@ -309,14 +310,13 @@ private fun WordWindowHeadword(word: String, modifier: Modifier = Modifier) {
 @Composable
 private fun WordWindowLoading(word: String) {
     WordWindowHeadword(word)
-    Row(
-        modifier = Modifier.testTag("word-window-loading"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(JerreaderSpacing.sm)
-    ) {
-        ReaderChromeLoadingGlyph(JerreaderIcon.DICTIONARY, 28.dp)
-        Text("正在查词…", style = JerreaderLearningType.subheadline, color = jerreaderPalette.secondaryText)
-    }
+    // iOS: a small spinner alone, read as 正在查词.
+    CircularProgressIndicator(
+        modifier = Modifier.size(16.dp).testTag("word-window-loading")
+            .semantics { contentDescription = "正在查词" },
+        color = jerreaderPalette.secondaryText,
+        strokeWidth = 2.dp
+    )
 }
 
 @Composable
@@ -383,7 +383,7 @@ private fun WordWindowEntry(
         text = content.meaningsText,
         // The meanings are the dictionary's Chinese.
         language = LanguageCode.CHINESE_SIMPLIFIED,
-        accessibilityText = "释义：${content.meaningsText}",
+        accessibilityText = "词义：${content.meaningsText}",
         modifier = Modifier.testTag("word-window-meanings")
     )
     // 本句里：… arrives about a second later; nothing is drawn while it has not (the window shows no empty row).

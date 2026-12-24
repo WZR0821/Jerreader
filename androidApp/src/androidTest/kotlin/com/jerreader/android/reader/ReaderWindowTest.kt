@@ -1067,7 +1067,7 @@ class ReaderWindowTest {
             assertFalse("word covered at $index", RectF.intersects(card, anchor))
             when (index) {
                 0 -> {
-                    click(activity, "更多词卡操作")
+                    click(activity, "更多操作")
                     val slider = waitForNode("paper slider", activity) { it.rangeInfo != null }
                     val sliderBox = RectF(Rect().also(slider::getBoundsInScreen))
                     val cardAfter = settledFrame(activity)
@@ -1077,16 +1077,16 @@ class ReaderWindowTest {
                     assertFalse("更多 covers selection", RectF.intersects(sliderBox, anchor))
                     check(!RectF.intersects(anchor, cardAfter))
                     back()
-                    waitForNode("word retained", activity) { it.says("关闭词卡") }
+                    waitForNode("word retained", activity) { it.says("关闭查词") }
                     capture("word-location-paper-closed")
-                    click(activity, "关闭词卡")
+                    click(activity, "关闭查词")
                 }
                 1 -> back()
                 2 -> {
                     click(activity, "加入生词本")
                     waitForNode("word saved", activity) { it.says("已加入生词本") || it.says("已加入") }
                     capture("word-location-added")
-                    click(activity, "关闭词卡")
+                    click(activity, "关闭查词")
                 }
                 else -> {
                     assertTrue(findNode { it.says("加入生词本") } == null)
