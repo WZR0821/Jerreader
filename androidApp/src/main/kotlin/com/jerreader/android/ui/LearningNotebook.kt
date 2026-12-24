@@ -244,19 +244,23 @@ fun LearningNotebookScreen(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val palette = jerreaderPalette
-    var notice by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<Pair<String, String>?>(null) }
     var confirmingClear by remember { mutableStateOf(false) }
 
     val openSource: (String, String?, String?, Int?) -> Unit = { id, locator, region, page ->
         scope.launch {
-            if (!openLearningSource(context, graph, id, locator, region, page)) notice = "这本书已不在书架上。"
+            if (!openLearningSource(context, graph, id, locator, region, page)) notice = "无法打开" to "这本书已不在书架上。"
         }
     }
     val onExport: (NotebookExportFormat) -> Unit = { format ->
         val contexts = encounters.groupBy { it.lookupKey }.mapValues { (_, list) -> EncounterSummary.of(list).best?.sentence }
         val text = NotebookExport.text(words.filterNot { it.lookupKey.startsWith("demo|") },
             contexts, favorites.filterNot { it.favoriteKey.startsWith("demo|") }, format)
-        scope.launch { shareNotebookExport(context, text, format) }
+        scope.launch {
+            try { shareNotebookExport(context, text, format) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { notice = "无法导出" to "文件没有保存成功，请重新选择位置。" }
+        }
     }
     val canExport = data.words.any { it.isFavorite && !it.lookupKey.startsWith("demo|") } ||
         data.sentences.any { !it.favoriteKey.startsWith("demo|") }
@@ -346,14 +350,7 @@ fun LearningNotebookScreen(
                 }
             }
         }
-        notice?.let { message ->
-            com.jerreader.shared.ui.JerreaderAlertDialog(
-                onDismissRequest = { notice = null },
-                title = { Text("无法打开") },
-                text = { Text(message) },
-                confirmButton = { TextButton(onClick = { notice = null }) { Text("好") } }
-            )
-        }
+        notice?.let { (title, message) -> NotebookFailureAlert(title, message) { notice = null } }
         if (confirmingClear) {
             com.jerreader.shared.ui.JerreaderAlertDialog(
                 onDismissRequest = { confirmingClear = false },
@@ -362,7 +359,11 @@ fun LearningNotebookScreen(
                 confirmButton = {
                     TextButton(onClick = {
                         confirmingClear = false
-                        graph.applicationScope.launch { graph.learningRecords.clearHistory() }
+                        graph.applicationScope.launch {
+                            try { graph.learningRecords.clearHistory() }
+                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { notice = "无法清空历史" to "请稍后重试。" }
+                        }
                     }) { Text("清空历史", color = palette.vermilion) }
                 },
                 dismissButton = { TextButton(onClick = { confirmingClear = false }) { Text("取消") } }
@@ -372,6 +373,16 @@ fun LearningNotebookScreen(
 }
 
 // region 词语
+
+@Composable
+private fun NotebookFailureAlert(title: String, message: String, onDismiss: () -> Unit) {
+    com.jerreader.shared.ui.JerreaderAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("好") } }
+    )
+}
 
 @Composable
 private fun NotebookWordsList(
@@ -631,13 +642,23 @@ private fun NotebookWordCard(
     val secondary = MaterialTheme.colorScheme.plainSecondary
     val large = com.jerreader.shared.ui.largeInterfaceLayout
     // The swipe buttons and the long-press menu hold the same entries (iOS has both).
+    // A card whose change failed is still on the list, so it says so itself (iOS's alerts).
+    var failure by remember(item.lookupKey) { mutableStateOf<String?>(null) }
+    failure?.let { title -> NotebookFailureAlert(title, "请稍后重试。") { failure = null } }
     val toggle: () -> Unit = {
-        graph.applicationScope.launch { graph.learningRecords.setWordFavorite(item.lookupKey, !item.isFavorite) }
+        graph.applicationScope.launch {
+            try { graph.learningRecords.setWordFavorite(item.lookupKey, !item.isFavorite) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { failure = "无法更新收藏" }
+        }
     }
     val delete: () -> Unit = {
         graph.applicationScope.launch {
-            if (recent) graph.learningRecords.removeFromHistory(item.lookupKey)
-            else graph.learningRecords.setWordFavorite(item.lookupKey, false)
+            try {
+                if (recent) graph.learningRecords.removeFromHistory(item.lookupKey)
+                else graph.learningRecords.setWordFavorite(item.lookupKey, false)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { failure = if (recent) "无法删除记录" else "无法取消收藏" }
         }
     }
     val toggleTitle = if (item.isFavorite) "取消收藏" else "收藏"
@@ -809,8 +830,14 @@ private fun NotebookSentenceCard(
     var expanded by remember(item.favoriteKey) { mutableStateOf(false) }
     var sourceClipped by remember(item.sourceText) { mutableStateOf(false) }
     var translationClipped by remember(item.translatedText) { mutableStateOf(false) }
+    var failed by remember(item.favoriteKey) { mutableStateOf(false) }
+    if (failed) NotebookFailureAlert("无法取消收藏", "译文收藏暂时无法更新，请稍后重试。") { failed = false }
     val delete: () -> Unit = {
-        graph.applicationScope.launch { graph.learningRecords.deleteTranslationFavorite(item.favoriteKey) }
+        graph.applicationScope.launch {
+            try { graph.learningRecords.deleteTranslationFavorite(item.favoriteKey) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { failed = true }
+        }
     }
     Box(Modifier.testTag("notebook-sentence-${item.favoriteKey}")) {
         SwipeActionRow(leading = null, trailing = SwipeAction("取消收藏", JerreaderIcon.STAR_SLASH, jerreaderPalette.vermilion, delete)) {

@@ -284,12 +284,12 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
             LaunchedEffect(line.key) {
                 favorite = graph.learningRecords.isTranslationFavorited(line.source, line.result, line.bookId, line.page)
             }
-            fun save(action: suspend () -> Unit) {
+            fun save(failed: String = "操作未完成，请重试。", action: suspend () -> Unit) {
                 if (busy) return
                 busy = true
                 scope.launch {
                     try { action() } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { note = "操作未完成，请重试。" } finally { busy = false }
+                    catch (_: Exception) { note = failed } finally { busy = false }
                 }
             }
             Surface(Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface) {
@@ -374,7 +374,7 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("不认识" to ReviewGrade.Unknown, "模糊" to ReviewGrade.Fuzzy, "认识" to ReviewGrade.Known).forEach { (label, value) ->
                                     PracticeButton(label, {
-                                        save {
+                                        save("保存失败，请重试。") {
                                             if ((canSave || review) && !line.grade(graph.database, value, review, hint > 0, right, attempt)) {
                                                 graded = true
                                                 note = "本句已评过或已移出复习，已跳过。"
@@ -390,7 +390,7 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                             }
                         }
                         if (!review && line.result.providerIdentifier != "demo") {
-                            PracticeButton(if (favorite == true) "取消收藏" else "收藏译文", { save {
+                            PracticeButton(if (favorite == true) "取消收藏" else "收藏译文", { save("未能收藏，请重试。") {
                                 if (favorite == true) {
                                     graph.learningRecords.deleteTranslationFavorite(line.source, line.result, line.bookId, line.page)
                                     favorite = false
