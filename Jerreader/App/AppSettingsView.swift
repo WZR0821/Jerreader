@@ -1446,10 +1446,16 @@ private struct StoreFontLicenses: View {
                         Text(verbatim: license).textSelection(.enabled).padding()
                     }
                 }
+                .background(JerreaderCanvasBackground())
                 .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .settingsSubpage()
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(JerreaderCanvasBackground())
         .navigationTitle("招牌字体开源许可")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
