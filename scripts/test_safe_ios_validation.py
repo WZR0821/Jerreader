@@ -1220,6 +1220,23 @@ class AndroidDeviceSafetyTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             clean_temporary_test_apps(lambda args: "package:com.jerreader.android" if args[0] == "shell" else "Failure")
 
+    def test_first_screenshot_review_is_local_to_this_job_and_fails_closed(self):
+        from android_device_validation import review_first_screenshots
+        with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(None):
+            job = Path(root)
+            with self.assertRaisesRegex(RuntimeError, "no screenshots"):
+                review_first_screenshots(job, timeout=0)
+            pictures = job / "screenshots"
+            pictures.mkdir()
+            (pictures / "home.png").touch()
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                review_first_screenshots(job, timeout=0)
+            approval = job / "screenshots-approved"
+            with patch("android_device_validation.time.sleep", side_effect=lambda _: approval.touch()):
+                review_first_screenshots(job, timeout=3)
+            with self.assertRaisesRegex(RuntimeError, "Stale"):
+                review_first_screenshots(job, timeout=0)
+
     def test_android_ui_scope_is_reviewed_and_cannot_apply_to_other_modes(self):
         env = {"JERREADER_ALLOW_SIMULATOR": "1", "JERREADER_SIMULATOR_DESTINATION": "platform=Android,serial=emulator-5580,avd=QA",
                "JERREADER_ANDROID_VALIDATION_SCOPE": "ui"}

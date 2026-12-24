@@ -213,6 +213,30 @@ final class LearningFoundationStoreTests: XCTestCase {
 
     // MARK: task queue
 
+    func testReopeningAQueuedOrRunningManualActionDoesNotSubmitItAgain() async throws {
+        let context = try makeContext()
+        let queue = LearningTaskQueue(context: context, settings: { LearningSettings() }, onWiFi: { true })
+        for kind in [LearningTaskKind.organize, .quizPrepare] {
+            let key = kind.rawValue + "|same-selection"
+            func request() -> LearningTaskRecord? {
+                queue.enqueue(kind: kind, dedupeKey: key, auto: false, requeueFinished: true)
+            }
+            let original = try XCTUnwrap(request())
+            XCTAssertTrue(request() === original)
+            var calls = 0
+            let result = await queue.runNext { running in
+                calls += 1
+                XCTAssertTrue(running === original)
+                XCTAssertTrue(request() === original)
+                XCTAssertEqual(running.state, "running")
+            }
+            XCTAssertEqual(result, .ran(kind: kind.rawValue, state: .succeeded))
+            let next = await queue.runNext { _ in calls += 1 }
+            XCTAssertEqual(next, .nothingQueued)
+            XCTAssertEqual(calls, 1)
+        }
+    }
+
     func testQueueWaitsForExplicitRetryAfterAFailure() async throws {
         let context = try makeContext()
         var settings = LearningSettings()

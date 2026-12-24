@@ -86,6 +86,37 @@ class LearningUiFixtureActivity : ComponentActivity() {
         if (night) enableEdgeToEdge(navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         else enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Keep the production dialog layers and gestures. An absent synthetic provider
+        // exercises the recoverable browser error without requesting access to user files.
+        if (intent.hasExtra("sheetProbe")) {
+            val folder = androidx.lifecycle.ViewModelProvider(this,
+                com.jerreader.android.library.ImportFolderViewModel.factory(contentResolver))[
+                com.jerreader.android.library.ImportFolderViewModel::class.java]
+            setContent {
+                JerreaderTheme(accent = JerreaderAccent.NATIVE, dark = false, backdropGlow = false) {
+                    if (intent.getStringExtra("sheetProbe") == "saving") {
+                        com.jerreader.shared.ui.JerreaderSheetDialog(
+                            title = "编辑页面", onDismiss = { finish() }, allowMedium = false,
+                            leadingLabel = "取消", actionLabel = "应用", onAction = { finish() },
+                            actionEnabled = false, canDismiss = false
+                        ) {
+                            androidx.compose.material3.Text("正在处理副本…", androidx.compose.ui.Modifier.fillMaxSize())
+                        }
+                    } else {
+                        com.jerreader.shared.ui.BookImportOptionsSheet(
+                            shelf = com.jerreader.shared.library.LibraryShelfKind.BOOKS,
+                            isImporting = false, onDismiss = { finish() }, onChooseFile = { _, _ -> },
+                            initialDirectoryMode = { true },
+                            onChooseFolder = { request ->
+                                folder.open(android.net.Uri.parse("content://com.jerreader.fixture.invalid/tree/offline"), request)
+                            }
+                        )
+                        com.jerreader.android.library.ImportFolderScreen(folder, onChangeFolder = {}, onPick = {})
+                    }
+                }
+            }
+            return
+        }
         // The application's background warmup also installs a process-wide usage sink.
         // Finish that one first, so the fixture retains the in-memory sink it installs.
         (application as com.jerreader.android.JerreaderApplication).graph

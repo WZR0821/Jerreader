@@ -850,12 +850,19 @@ final class JerreaderParityShotsUITests: XCTestCase {
             XCUIDevice.shared.orientation = dark ? .landscapeLeft : .portrait
         }
         let prefix = "u5-native-" + (dark ? "dark-" : "light-")
-        shelfLaunch("native", motionFixture: ["--jerreader-store-comics"])
+        shelfLaunch("native", motionFixture: ["--jerreader-store-comics", "--jerreader-touch-only"])
         // 原生 keeps the shared home: spines on both shelves and the book on the desk.
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@", "银河铁道之夜，还没读")).firstMatch
             .waitForExistence(timeout: 8))
         XCTAssertTrue(element("home-primary").exists)
         attach(prefix + "home")
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let bead = element("home-bead")
+            XCTAssertTrue(bead.waitForExistence(timeout: 12))
+            bead.tap()
+            XCTAssertTrue(element("dock-设置").waitForExistence(timeout: 5))
+            XCTAssertTrue(element("home-primary").exists)
+        }
         storeLaunch("native", "today", touchOnly: true)
         XCTAssertTrue(element("today-ring").waitForExistence(timeout: 8))
         attach(prefix + "today")

@@ -613,6 +613,69 @@ final class JerreaderWindowUITests: XCTestCase {
     // testCardTextSelectsPartOfItself in JerreaderSelectionUITests holds the
     // translation window's long press; the word window's is above.
 
+    // The gesture starts outside the visible paper. Taking coordinates from the
+    // screen avoids XCTest moving them back inside the element's hit rectangle.
+    func testTranslationAndWordCornerTouches() throws {
+        executionTimeAllowance = 300
+        continueAfterFailure = false
+        for word in [false, true] {
+            launch(quickTranslation: !word)
+            if word { tapWord() } else { translateASentence() }
+            let card = element(word ? "word-window" : "translation-card-diagnostic")
+            XCTAssertTrue(card.waitForExistence(timeout: 10))
+            let original = settledFrame(of: card)
+            let before = progress()
+            let window = app.windows.firstMatch
+            let topLeft = window.coordinate(withNormalizedOffset: .zero)
+            let screen = window.frame
+            for left in [false, true] {
+                func corner(_ frame: CGRect) -> XCUICoordinate {
+                    let x = left ? frame.minX - 7 : frame.maxX + 7
+                    let y = min(screen.maxY - 6, frame.maxY + 6)
+                    return topLeft.withOffset(CGVector(dx: min(screen.width - 3, max(3, x - screen.minX)),
+                                                       dy: y - screen.minY))
+                }
+                let from = corner(original)
+                let dx: CGFloat = (left ? 1 : -1) * (original.width > 230 ? 62 : -35)
+                let dy: CGFloat = original.height > 145 ? -31 : 35
+                from.press(forDuration: 0.15, thenDragTo: from.withOffset(CGVector(dx: dx, dy: dy)),
+                           withVelocity: .slow, thenHoldForDuration: 0.15)
+                let changed = settledFrame(of: card)
+                attach("u5-" + (word ? "word" : "novel") + (left ? "-left" : "-right"))
+                XCTAssertGreaterThan(abs(changed.width - original.width), 8)
+                XCTAssertEqual(changed.minY, original.minY, accuracy: 2)
+                XCTAssertEqual(left ? changed.maxX : changed.minX, left ? original.maxX : original.minX, accuracy: 2)
+                XCTAssertEqual(progress(), before)
+                corner(changed).doubleTap()
+                let reset = settledFrame(of: card)
+                XCTAssertEqual(reset.width, original.width, accuracy: 2)
+                XCTAssertEqual(reset.height, original.height, accuracy: 2)
+                XCTAssertEqual(reset.minX, original.minX, accuracy: 2)
+                XCTAssertEqual(reset.minY, original.minY, accuracy: 2)
+            }
+            app.terminate()
+        }
+    }
+
+    private func checkPaperCorner(_ kind: String) {
+        let handle = element("window-resize-handle")
+        guard handle.waitForExistence(timeout: 8) else { return XCTFail("No resize handle in " + kind) }
+        let start = settledFrame(of: handle)
+        let middle = settledFrame(of: mockTranslation).midX
+        let sign: CGFloat = start.midX < middle ? 1 : -1
+        let origin = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        origin.press(forDuration: 0.15, thenDragTo: origin.withOffset(CGVector(dx: sign * 60, dy: -20)),
+                     withVelocity: .slow, thenHoldForDuration: 0.15)
+        let moved = settledFrame(of: handle)
+        attach("u5-" + kind + "-resized")
+        XCTAssertTrue(mockTranslation.exists)
+        XCTAssertGreaterThan(abs(start.midX - moved.midX), 6)
+        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        let restored = settledFrame(of: handle)
+        XCTAssertEqual(restored.midX, start.midX, accuracy: 2)
+        XCTAssertEqual(restored.midY, start.midY, accuracy: 2)
+    }
+
     // MARK: 5. 透明度 in 更多
 
     func testOpacityInMoreIsTheSliderOfTheReadingSettings() {
@@ -892,6 +955,7 @@ final class JerreaderWindowUITests: XCTestCase {
         try dragPaper(slider, from: value(), to: 75)
         close()
         attach(kind + "-default-closed")
+        checkPaperCorner(kind)
     }
 
     func testNovelOpacityAfterClosingAndReopeningThePanel() throws {

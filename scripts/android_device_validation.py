@@ -86,6 +86,14 @@ UI_CLASSES = [
     # the window at once with no system menu, 划线 and 拷贝; text in the window still selects a
     # part of itself; the slider in 更多 writes the shared setting; a flick of the header throws
     # the window away; the edge strips turn pages by the reading direction (vertical reversed).
+    # U5 synthetic home first, theme settings read back by a separate process.
+    "learning.LearningUiParityTest#nativeHomeBothAppearances",
+    "learning.LearningUiParityTest#nativeStudyBothAppearances",
+    "learning.LearningUiParityTest#nativeThemeChoicesPersist",
+    "learning.LearningUiParityTest#savedThemeOnProcessStart",
+    "learning.FirstGroupUiTest#suggestionsWaitForReleaseInBothDirections",
+    "learning.LearningUiParityTest#savingSheetResistsBackPullAndScrim",
+    "learning.LearningUiParityTest#folderBrowserKeepsTheImportSheetUnderIt",
     "reader.ReaderWindowTest",
     # 2026-12-07, 2.7.0 学习页 (SPEC §5): the four tabs on the learning seed, one task per
     # test as the other UI tasks; the same data and numbers as iOS JerreaderLearningUITests.

@@ -2147,6 +2147,56 @@ class LearningUiParityTest {
         }
     }
 
+    @Test fun savingSheetResistsBackPullAndScrim() {
+        val target = Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
+            .putExtra("sheetProbe", "saving")
+        ActivityScenario.launch<LearningUiFixtureActivity>(target).use {
+            fun editor(): android.graphics.Rect {
+                waitFor("正在处理副本…")
+                return android.graphics.Rect().also(waitFor("编辑页面")::getBoundsInScreen)
+            }
+            val before = editor()
+            back()
+            settleScreen()
+            check(editor() == before)
+            val screen = android.graphics.Rect().also(checkNotNull(instrumentation.uiAutomation.rootInActiveWindow)::getBoundsInScreen)
+            drag(before.exactCenterX(), before.exactCenterY(), before.exactCenterX(), screen.bottom * 0.91f)
+            check(editor() == before)
+            val top = (before.top - instrumentation.targetContext.resources.displayMetrics.density * 18).coerceAtLeast(1f)
+            drag(screen.exactCenterX(), top, screen.exactCenterX(), top)
+            check(editor() == before)
+            capture("u5-editor-saving")
+        }
+    }
+
+    @Test fun folderBrowserKeepsTheImportSheetUnderIt() {
+        val target = Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
+            .putExtra("sheetProbe", "folder")
+        ActivityScenario.launch<LearningUiFixtureActivity>(target).use { scenario ->
+            fun showBrowser() {
+                waitFor("选择文档的传输方式")
+                reveal("浏览文件夹")
+                tap("浏览文件夹")
+                waitFor("忘记授权")
+            }
+            showBrowser()
+            tap("取消")
+            showBrowser()
+            try {
+                scenario.onActivity { it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+                settleScreen()
+                waitFor("忘记授权")
+                capture("u5-import-landscape")
+                back()
+                waitFor("选择文档的传输方式")
+            } finally {
+                scenario.onActivity { it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+                settleScreen()
+            }
+            waitFor("选择文档的传输方式")
+        }
+    }
+
     @Test fun libraryListsTheFixtureBooksAndEditsOne() {
         launch().use {
             tap("书架"); tap("全部小说"); waitFor("返回书架")

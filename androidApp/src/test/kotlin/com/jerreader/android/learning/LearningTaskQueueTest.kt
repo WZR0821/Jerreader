@@ -30,6 +30,25 @@ class LearningTaskQueueTest {
 
     private suspend fun status(id: String) = LearningTaskStore(dao).find(id)!!.status
 
+    @Test fun reopeningAManualActionKeepsTheQueuedOrRunningJob() = runBlocking<Unit> {
+        for (kind in listOf("organize", "quiz_prepare")) {
+            val key = "$kind|same-selection"
+            val original = queue.enqueue(kind, key)
+            assertEquals(original.id, queue.enqueue(kind, key).id)
+            var calls = 0
+            queue.register(kind) {
+                calls++
+                val running = queue.enqueue(kind, key)
+                assertEquals(original.id, running.id)
+                assertEquals(AITaskStatus.Running, running.status)
+                LearningTaskOutcome.Success
+            }
+            queue.drain()
+            assertEquals(AITaskStatus.Succeeded, status(original.id))
+            assertEquals(1, calls)
+        }
+    }
+
     @Test fun aTaskRunsOnceAndSucceeds() = runBlocking<Unit> {
         val seen = mutableListOf<String>()
         queue.register("organize") { task -> seen += task.payload; LearningTaskOutcome.Success }
