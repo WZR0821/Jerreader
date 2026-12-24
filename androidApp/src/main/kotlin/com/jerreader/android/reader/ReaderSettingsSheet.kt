@@ -710,18 +710,23 @@ internal fun ReaderSheetSliderRow(
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    detail: String? = null
+    detail: String? = null,
+    /** A smaller, heavier title and value (透明度, iOS subheadline). */
+    compact: Boolean = false,
+    /** The row's own padding, in place of the card row's. */
+    rowModifier: Modifier = Modifier.readerSheetRow()
 ) {
-    Column(modifier.readerSheetRow(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val text = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge
+    Column(modifier.then(rowModifier), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 title,
                 modifier = Modifier.weight(1f).padding(end = JerreaderSpacing.sm),
-                style = MaterialTheme.typography.bodyLarge
+                style = if (compact) MaterialTheme.typography.titleSmall else text
             )
             Text(
                 valueText,
-                style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+                style = text.copy(fontFeatureSettings = "tnum"),
                 color = jerreaderPalette.secondaryText
             )
         }

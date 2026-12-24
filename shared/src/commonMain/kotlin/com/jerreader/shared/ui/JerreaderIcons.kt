@@ -7,7 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 
-enum class JerreaderIcon { CLOSE, TABLE_OF_CONTENTS, BOOKMARK_OUTLINE, BOOKMARK_FILLED, TEXT_FORMAT, CHEVRON_LEFT, CHEVRON_RIGHT, CHEVRON_FORWARD, CHEVRON_DOWN, CHEVRON_UP_DOWN, CHEVRON_DOUBLE_LEFT, CHEVRON_DOUBLE_RIGHT, SPEECH_BUBBLE, SPEECH_BUBBLE_FILLED, MORE, MORE_CIRCLE, TREND, GRID, CLOCK, PLUS, SORT, CHECKLIST, SEARCH, INFO, SLIDERS, PALETTE, QUESTION, SHIELD, EXTERNAL_DRIVE, HAND, BOOKS, DICTIONARY, GEAR, STAR_OUTLINE, STAR_FILLED, DOWNLOAD, RESTORE, LOCK, SWAP, COPY, WARNING, CHECK_CIRCLE, TRASH, SHARE, REVIEW, SENTENCES, NOTE, CHART, CHECK, FOLDER, PHOTO, PHOTO_FILLED, PENCIL, CLOSE_CIRCLE, EYE, BOOK_CLOSED, TRANSLATION_BUBBLE_FILLED, DOC_PDF, DOC_WORD, DOC_PLAIN, PALETTE_FILLED, SPARKLES, EXTERNAL_DRIVE_FILLED, HAND_FILLED, SPEAKER, STOP, CHEVRON_UP, ARROW_CLOCKWISE, ARROW_TRIANGLE_CIRCLEPATH, STAR_SLASH, HIGHLIGHTER, PENCIL_LINE, NOTE_BADGE_PLUS, RECTANGLE_SPLIT, TEXT_LINE_MAGNIFY, LIGHTBULB, ARROW_UTURN_LEFT, TEXT_ALIGN_LEFT, SPARKLE_MAGNIFYINGGLASS, CROP, BUBBLE_LEFT_AND_RIGHT, HOURGLASS, QUOTE_OPENING, EYE_SLASH, ARROW_RIGHT, ARROW_UP, ARROW_UP_RIGHT, CIRCLE_LEFTHALF_FILLED, TEXTFORMAT_SIZE_SMALLER, SUN_MAX, TIMER, FUNNEL, BOLT_HORIZONTAL_CIRCLE, PERSON_CROP_CIRCLE_BADGE_CHECKMARK, ARROW_FORWARD_CIRCLE, GEAR_OUTLINE, BOOKS_OUTLINE, CHECK_CIRCLE_FILLED, CLOSE_CIRCLE_FILLED, ARROW_CLOCKWISE_CIRCLE, PLAY_FILLED }
+enum class JerreaderIcon { CLOSE, TABLE_OF_CONTENTS, BOOKMARK_OUTLINE, BOOKMARK_FILLED, TEXT_FORMAT, CHEVRON_LEFT, CHEVRON_RIGHT, CHEVRON_FORWARD, CHEVRON_DOWN, CHEVRON_UP_DOWN, CHEVRON_DOUBLE_LEFT, CHEVRON_DOUBLE_RIGHT, SPEECH_BUBBLE, SPEECH_BUBBLE_FILLED, MORE, MORE_CIRCLE, TREND, GRID, CLOCK, PLUS, SORT, CHECKLIST, SEARCH, INFO, SLIDERS, PALETTE, QUESTION, SHIELD, EXTERNAL_DRIVE, HAND, BOOKS, DICTIONARY, GEAR, STAR_OUTLINE, STAR_FILLED, DOWNLOAD, RESTORE, LOCK, SWAP, COPY, WARNING, CHECK_CIRCLE, TRASH, SHARE, REVIEW, SENTENCES, NOTE, CHART, CHECK, FOLDER, PHOTO, PHOTO_FILLED, PENCIL, CLOSE_CIRCLE, EYE, BOOK_CLOSED, TRANSLATION_BUBBLE_FILLED, DOC_PDF, DOC_WORD, DOC_PLAIN, PALETTE_FILLED, SPARKLES, EXTERNAL_DRIVE_FILLED, HAND_FILLED, SPEAKER, STOP, CHEVRON_UP, ARROW_CLOCKWISE, ARROW_TRIANGLE_CIRCLEPATH, STAR_SLASH, HIGHLIGHTER, PENCIL_LINE, NOTE_BADGE_PLUS, RECTANGLE_SPLIT, TEXT_LINE_MAGNIFY, LIGHTBULB, ARROW_UTURN_LEFT, TEXT_ALIGN_LEFT, SPARKLE_MAGNIFYINGGLASS, CROP, BUBBLE_LEFT_AND_RIGHT, HOURGLASS, QUOTE_OPENING, EYE_SLASH, ARROW_RIGHT, ARROW_UP, ARROW_UP_RIGHT, CIRCLE_LEFTHALF_FILLED, TEXTFORMAT_SIZE_SMALLER, SUN_MAX, TIMER, FUNNEL, BOLT_HORIZONTAL_CIRCLE, PERSON_CROP_CIRCLE_BADGE_CHECKMARK, ARROW_FORWARD_CIRCLE, GEAR_OUTLINE, BOOKS_OUTLINE, CHECK_CIRCLE_FILLED, CLOSE_CIRCLE_FILLED, ARROW_CLOCKWISE_CIRCLE, PLAY_FILLED, TRANSLATE, CPU, WAVEFORM, KEYBOARD, EXCLAMATION_CIRCLE }
 
 private data class IconPath(val path: Path, val filled: Boolean)
 private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
@@ -1991,6 +1991,127 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             lineTo(10.269f, 7.448f)
             lineTo(9.048f, 5.992f)
             fillType = PathFillType.EvenOdd
+        }, false),
+    ),
+    JerreaderIcon.TRANSLATE to listOf(
+        IconPath(Path().apply {
+            moveTo(7f, 2.5f)
+            lineTo(7f, 4.5f)
+            moveTo(2f, 4.5f)
+            lineTo(12f, 4.5f)
+            moveTo(10f, 4.5f)
+            quadraticTo(8.5f, 11f, 2.5f, 14f)
+            moveTo(4.5f, 8f)
+            quadraticTo(6.5f, 11.5f, 11f, 13.5f)
+            moveTo(12f, 21.5f)
+            lineTo(17f, 10f)
+            lineTo(22f, 21.5f)
+            moveTo(13.8f, 17.5f)
+            lineTo(20.2f, 17.5f)
+        }, false),
+    ),
+    JerreaderIcon.CPU to listOf(
+        IconPath(Path().apply {
+            moveTo(7f, 5f)
+            lineTo(17f, 5f)
+            quadraticTo(19f, 5f, 19f, 7f)
+            lineTo(19f, 17f)
+            quadraticTo(19f, 19f, 17f, 19f)
+            lineTo(7f, 19f)
+            quadraticTo(5f, 19f, 5f, 17f)
+            lineTo(5f, 7f)
+            quadraticTo(5f, 5f, 7f, 5f)
+            close()
+            moveTo(10f, 9f)
+            lineTo(14f, 9f)
+            quadraticTo(15f, 9f, 15f, 10f)
+            lineTo(15f, 14f)
+            quadraticTo(15f, 15f, 14f, 15f)
+            lineTo(10f, 15f)
+            quadraticTo(9f, 15f, 9f, 14f)
+            lineTo(9f, 10f)
+            quadraticTo(9f, 9f, 10f, 9f)
+            close()
+            moveTo(9f, 2f)
+            lineTo(9f, 5f)
+            moveTo(9f, 19f)
+            lineTo(9f, 22f)
+            moveTo(2f, 9f)
+            lineTo(5f, 9f)
+            moveTo(19f, 9f)
+            lineTo(22f, 9f)
+            moveTo(12f, 2f)
+            lineTo(12f, 5f)
+            moveTo(12f, 19f)
+            lineTo(12f, 22f)
+            moveTo(2f, 12f)
+            lineTo(5f, 12f)
+            moveTo(19f, 12f)
+            lineTo(22f, 12f)
+            moveTo(15f, 2f)
+            lineTo(15f, 5f)
+            moveTo(15f, 19f)
+            lineTo(15f, 22f)
+            moveTo(2f, 15f)
+            lineTo(5f, 15f)
+            moveTo(19f, 15f)
+            lineTo(22f, 15f)
+        }, false),
+    ),
+    JerreaderIcon.WAVEFORM to listOf(
+        IconPath(Path().apply {
+            moveTo(3f, 11.0f)
+            lineTo(3f, 13.0f)
+            moveTo(6f, 9.0f)
+            lineTo(6f, 15.0f)
+            moveTo(9f, 6.0f)
+            lineTo(9f, 18.0f)
+            moveTo(12f, 3.0f)
+            lineTo(12f, 21.0f)
+            moveTo(15f, 7.5f)
+            lineTo(15f, 16.5f)
+            moveTo(18f, 5.5f)
+            lineTo(18f, 18.5f)
+            moveTo(21f, 10.5f)
+            lineTo(21f, 13.5f)
+        }, false),
+    ),
+    JerreaderIcon.KEYBOARD to listOf(
+        IconPath(Path().apply {
+            moveTo(4.5f, 5.5f)
+            lineTo(19.5f, 5.5f)
+            quadraticTo(22f, 5.5f, 22f, 8.0f)
+            lineTo(22f, 16.0f)
+            quadraticTo(22f, 18.5f, 19.5f, 18.5f)
+            lineTo(4.5f, 18.5f)
+            quadraticTo(2f, 18.5f, 2f, 16.0f)
+            lineTo(2f, 8.0f)
+            quadraticTo(2f, 5.5f, 4.5f, 5.5f)
+            close()
+            moveTo(6f, 10f)
+            lineTo(6.1f, 10f)
+            moveTo(10f, 10f)
+            lineTo(10.1f, 10f)
+            moveTo(14f, 10f)
+            lineTo(14.1f, 10f)
+            moveTo(18f, 10f)
+            lineTo(18.1f, 10f)
+            moveTo(7f, 14.5f)
+            lineTo(17f, 14.5f)
+        }, false),
+    ),
+    JerreaderIcon.EXCLAMATION_CIRCLE to listOf(
+        IconPath(Path().apply {
+            moveTo(22f, 12f)
+            cubicTo(22f, 17.523f, 17.523f, 22f, 12f, 22f)
+            cubicTo(6.477f, 22f, 2f, 17.523f, 2f, 12f)
+            cubicTo(2f, 6.477f, 6.477f, 2f, 12f, 2f)
+            cubicTo(17.523f, 2f, 22f, 6.477f, 22f, 12f)
+            close()
+            moveTo(12f, 7f)
+            lineTo(12f, 13f)
+            moveTo(12f, 16.5f)
+            lineTo(12f, 16.6f)
         }, false),
     ),
 )

@@ -101,9 +101,9 @@ object TranslationCardHeaderMetrics {
     const val ERROR_BAND_ALPHA_DARK: Float = 0.12f
 
     /** The grabber is the text colour at this opacity on light paper… */
-    const val GRABBER_LIGHT_ALPHA: Float = 0.20f
+    const val GRABBER_LIGHT_ALPHA: Float = 0.22f
 
-    /** …and at this one on dark paper, where 20% would all but vanish. */
+    /** …and at this one on dark paper, where that would all but vanish. */
     const val GRABBER_DARK_ALPHA: Float = 0.40f
 
     /** The button circles' wash: the text colour at 6%, 12% while pressed. */

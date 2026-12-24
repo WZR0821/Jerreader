@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Surface
@@ -37,7 +38,6 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.layout.offset
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -129,7 +129,12 @@ sealed interface TranslationMenuEntry {
      * cut at [maxLines]; [spokenText] is what TalkBack reads instead, when
      * the line does not read well aloud.
      */
-    data class Note(val text: String, val maxLines: Int = 1, val spokenText: String? = null) : TranslationMenuEntry
+    data class Note(
+        val text: String,
+        val maxLines: Int = 1,
+        val spokenText: String? = null,
+        val icon: JerreaderIcon? = null
+    ) : TranslationMenuEntry
 
     /**
      * [checked] makes it a toggle (日语注音), drawn as an iOS menu Toggle: no
@@ -528,7 +533,8 @@ private fun CardActions(
     val card = coordinates.boundsInWindow()
     val root = coordinates.findRootCoordinates().boundsInWindow()
     val density = LocalDensity.current
-    val gap = with(density) { 8.dp.roundToPx() }
+    // iOS `ReaderWindowLayout` compact menu: 248 wide, 10 clear of the window, 18 corners.
+    val gap = with(density) { 10.dp.roundToPx() }
     val inset = with(density) { 48.dp.roundToPx() }
     val above = card.top - root.top - inset - gap
     val below = root.bottom - inset - card.bottom - gap
@@ -552,9 +558,13 @@ private fun CardActions(
     }
     Popup(popupPositionProvider = position, onDismissRequest = dismiss,
         properties = PopupProperties(focusable = true)) {
-        Surface(shape = MaterialTheme.shapes.medium, shadowElevation = 6.dp,
-            modifier = Modifier.width(260.dp).heightIn(max = height)) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) { content() }
+        // A popup is a window of its own, which would take the system's density
+        // back (see JerreaderDialog); keep the one the card is drawn with.
+        CompositionLocalProvider(LocalDensity provides density) {
+            Surface(shape = RoundedCornerShape(18.dp), shadowElevation = 6.dp,
+                modifier = Modifier.width(248.dp).heightIn(max = height)) {
+                Column(Modifier.verticalScroll(rememberScrollState())) { content() }
+            }
         }
     }
 }
@@ -666,17 +676,22 @@ private fun TranslationCardHeader(
                         CardActions(menuAnchor, menuExpanded, { menuExpanded = false }) {
                             var more by remember { mutableStateOf(false) }
                             if (more) {
-                                DropdownMenuItem(text = { Text("返回") }, onClick = { more = false })
+                                TranslationCardMenuRow(
+                                    title = "返回",
+                                    icon = JerreaderIcon.CHEVRON_LEFT,
+                                    onClick = { more = false }
+                                )
                                 JerreaderDivider(color = palette.line)
                                 TranslationCardMenu(secondary) { menuExpanded = false }
                             } else {
                                 // A fixed width: a menu sizes itself to its widest row, and a slider has none.
-                                if (menuHeader != null) Box(Modifier.width(260.dp)) { menuHeader() }
+                                if (menuHeader != null) Box(Modifier.width(248.dp)) { menuHeader() }
                                 TranslationCardMenu(listOf(TranslationMenuGroup(main))) { menuExpanded = false }
                                 if (secondary.isNotEmpty()) {
-                                    DropdownMenuItem(
-                                        text = { Text("其他操作") },
-                                        trailingIcon = { JerreaderGlyph(JerreaderIcon.CHEVRON_RIGHT, palette.secondaryText, Modifier.size(16.dp)) },
+                                    TranslationCardMenuRow(
+                                        title = "其他操作",
+                                        icon = null,
+                                        trailing = JerreaderIcon.CHEVRON_FORWARD,
                                         modifier = Modifier.testTag("translation-menu-other"),
                                         onClick = { more = true }
                                     )
@@ -699,7 +714,9 @@ private fun TranslationCardHeader(
                             icon = if (favorited) JerreaderIcon.STAR_FILLED else JerreaderIcon.STAR_OUTLINE,
                             label = if (favorited) "取消收藏译文" else "收藏译文",
                             onClick = favorite,
-                            tag = "translation-favorite"
+                            tag = "translation-favorite",
+                            // iOS: the symbol at body size, the others at 15.
+                            glyph = 18.dp
                         )
                     }
                     moreButton()
@@ -847,7 +864,9 @@ internal class CardCaptionPart(
     val text: String,
     val spoken: String,
     /** The language direction, which 更多 leaves out on a card with a reading (iOS `translate`). */
-    val isDirection: Boolean = false
+    val isDirection: Boolean = false,
+    /** The row's icon, iOS `CaptionPart.systemImage`. */
+    val icon: JerreaderIcon? = null
 )
 
 /**
@@ -865,20 +884,25 @@ internal fun cardCaptionParts(
     directionOverride: String?,
     isTypedEntry: Boolean = false
 ): List<CardCaptionPart> {
-    if (isTypedEntry) return listOf(CardCaptionPart("输入原文", "输入原文"))
+    if (isTypedEntry) return listOf(CardCaptionPart("输入原文", "输入原文", icon = JerreaderIcon.KEYBOARD))
     return buildList {
         if (directionOverride != null) {
             // 「拟声词 · 词典」: one row each, and nothing else (as iOS: the
             // sound card says only what it is).
             directionOverride.split(" · ").map(String::trim).filter(String::isNotEmpty).forEach { piece ->
-                add(CardCaptionPart(piece, piece))
+                val icon = when (piece) {
+                    "拟声词" -> JerreaderIcon.WAVEFORM
+                    "词典" -> JerreaderIcon.DICTIONARY
+                    else -> JerreaderIcon.TRANSLATE
+                }
+                add(CardCaptionPart(piece, piece, icon = icon))
             }
             return@buildList
         } else {
             directionPart(state, requestSource, requestTarget)?.let { add(it) }
             val finished = (state as? TranslationCardState.Success)?.takeUnless { it.isStreaming }
             finished?.result?.answerSource?.modelName?.trim()?.takeIf(String::isNotEmpty)?.let { name ->
-                add(CardCaptionPart("来源：$name", "来源：$name"))
+                add(CardCaptionPart("来源：$name", "来源：$name", icon = JerreaderIcon.CPU))
             }
         }
     }
@@ -893,7 +917,7 @@ internal fun captionSpoken(parts: List<CardCaptionPart>): String = parts.joinToS
  */
 private fun captionGroup(parts: List<CardCaptionPart>): TranslationMenuGroup? =
     parts.takeIf { it.isNotEmpty() }?.let { shown ->
-        TranslationMenuGroup(shown.map { TranslationMenuEntry.Note(it.text, maxLines = 2, spokenText = it.spoken) })
+        TranslationMenuGroup(shown.map { TranslationMenuEntry.Note(it.text, maxLines = 2, spokenText = it.spoken, icon = it.icon) })
     }
 
 /**
@@ -920,7 +944,8 @@ internal fun TranslationCardIconButton(
     modifier: Modifier = Modifier,
     /** The test tag, the same as the iOS accessibility identifier (2.6.0). */
     tag: String? = null,
-    circle: Dp = TranslationCardHeaderMetrics.buttonCircle
+    circle: Dp = TranslationCardHeaderMetrics.buttonCircle,
+    glyph: Dp = TranslationCardHeaderMetrics.buttonGlyph
 ) {
     val metrics = TranslationCardHeaderMetrics
     val wash = MaterialTheme.colorScheme.onSurface
@@ -946,8 +971,8 @@ internal fun TranslationCardIconButton(
                 .drawBehind { drawCircle(fill) },
             contentAlignment = Alignment.Center
         ) {
-            val ink = if (icon == JerreaderIcon.STAR_FILLED) jerreaderPalette.accent else MaterialTheme.colorScheme.onSurface
-            JerreaderGlyph(icon, ink, Modifier.size(metrics.buttonGlyph))
+            // iOS keeps the saved star in the text colour, like the other header buttons.
+            JerreaderGlyph(icon, MaterialTheme.colorScheme.onSurface, Modifier.size(glyph))
         }
     }
 }
@@ -983,56 +1008,80 @@ private fun TranslationCardMenuHeading(title: String) {
     )
 }
 
-/** A line that only says something, in secondary text, no wider than a menu item. */
+/** A line that only says something: footnote, secondary, its icon first (iOS `cardCaptionMenuSection`). */
 @Composable
 private fun TranslationCardMenuNote(note: TranslationMenuEntry.Note) {
-    Text(
-        text = note.text,
+    Row(
         modifier = Modifier
+            .fillMaxWidth()
             .widthIn(max = 280.dp)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .then(
-                note.spokenText?.let { spoken -> Modifier.semantics { contentDescription = spoken } } ?: Modifier
-            ),
-        style = MaterialTheme.typography.labelMedium,
-        color = jerreaderPalette.secondaryText,
-        maxLines = note.maxLines,
-        overflow = TextOverflow.Ellipsis
-    )
+            .heightIn(min = 28.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        note.icon?.let { JerreaderGlyph(it, jerreaderPalette.secondaryText, Modifier.size(16.dp)) }
+        Text(
+            text = note.text,
+            modifier = note.spokenText?.let { spoken -> Modifier.semantics { contentDescription = spoken } } ?: Modifier,
+            style = MaterialTheme.typography.bodySmall,
+            color = jerreaderPalette.secondaryText,
+            maxLines = note.maxLines,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * One row of 更多 (iOS `ReaderWindowMenuButtonStyle`): 44 high, 16 in from the
+ * sides, the icon (when there is one) and the title in body text; [trailing]
+ * sits at the far end.
+ */
+@Composable
+private fun TranslationCardMenuRow(
+    title: String,
+    icon: JerreaderIcon?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    trailing: JerreaderIcon? = null
+) {
+    val ink = if (enabled) tint else MaterialTheme.colorScheme.plainTertiary
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        icon?.let { JerreaderGlyph(it, ink, Modifier.size(20.dp)) }
+        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = ink)
+        trailing?.let { JerreaderGlyph(it, ink, Modifier.size(16.dp)) }
+    }
 }
 
 @Composable
 private fun TranslationCardMenuItem(action: TranslationMenuEntry.Action, onDone: () -> Unit, modifier: Modifier = Modifier) {
-    val palette = jerreaderPalette
-    val danger = action.destructive && action.enabled
-    val iconTint = when {
-        !action.enabled -> MaterialTheme.colorScheme.plainTertiary
-        danger -> palette.vermilion
-        else -> MaterialTheme.colorScheme.onSurface
+    val tagged = (action.identifier?.let { modifier.testTag(it) } ?: modifier).let { tagged ->
+        action.checked?.let { checked ->
+            tagged.semantics { toggleableState = ToggleableState(checked) }
+        } ?: tagged
     }
-    DropdownMenuItem(
-        text = { Text(action.title, color = if (danger) palette.vermilion else Color.Unspecified) },
+    TranslationCardMenuRow(
+        title = action.title,
+        // A toggle has no icon, as an iOS menu Toggle; it gets a check while it is on.
+        icon = action.icon,
         onClick = {
             onDone()
             action.run()
         },
-        modifier = (action.identifier?.let { modifier.testTag(it) } ?: modifier).let { tagged ->
-            action.checked?.let { checked ->
-                tagged.semantics { toggleableState = ToggleableState(checked) }
-            } ?: tagged
-        },
-        leadingIcon = {
-            // A toggle has no icon, as an iOS menu Toggle; the empty slot
-            // keeps its title in line with the others.
-            action.icon?.let { icon -> JerreaderGlyph(icon, iconTint, Modifier.size(18.dp)) }
-                ?: Spacer(Modifier.size(18.dp))
-        },
-        trailingIcon = if (action.checked == true) {
-            { JerreaderGlyph(JerreaderIcon.CHECK, palette.accent, Modifier.size(16.dp)) }
-        } else {
-            null
-        },
-        enabled = action.enabled
+        modifier = tagged,
+        enabled = action.enabled,
+        tint = if (action.destructive) jerreaderPalette.vermilion else MaterialTheme.colorScheme.onSurface,
+        trailing = if (action.checked == true) JerreaderIcon.CHECK else null
     )
 }
 
@@ -1089,8 +1138,8 @@ private fun translationMenuGroups(
                 add(
                     TranslationMenuEntry.Action(
                         title = if (favorited) "取消收藏译文" else "收藏译文",
-                        // iOS `star.slash` / `star`.
-                        icon = if (favorited) JerreaderIcon.STAR_SLASH else JerreaderIcon.STAR_OUTLINE,
+                        // iOS `star.fill` / `star`.
+                        icon = if (favorited) JerreaderIcon.STAR_FILLED else JerreaderIcon.STAR_OUTLINE,
                         run = toggle
                     )
                 )
@@ -1254,14 +1303,15 @@ private fun directionPart(
     requestTarget: LanguageCode?
 ): CardCaptionPart? = when (state) {
     is TranslationCardState.Loading -> requestTarget?.let { target ->
-        CardCaptionPart(directionText(requestSource, target), spokenDirection(requestSource, target), true)
+        CardCaptionPart(directionText(requestSource, target), spokenDirection(requestSource, target), true, JerreaderIcon.TRANSLATE)
     }
     is TranslationCardState.Success -> CardCaptionPart(
         directionText(state.result.sourceLanguage, state.result.targetLanguage),
         spokenDirection(state.result.sourceLanguage, state.result.targetLanguage),
-        true
+        true,
+        JerreaderIcon.TRANSLATE
     )
-    is TranslationCardState.Failure -> CardCaptionPart("翻译未完成", "翻译未完成")
+    is TranslationCardState.Failure -> CardCaptionPart("翻译未完成", "翻译未完成", icon = JerreaderIcon.EXCLAMATION_CIRCLE)
 }
 
 private fun directionText(source: LanguageCode?, target: LanguageCode): String {

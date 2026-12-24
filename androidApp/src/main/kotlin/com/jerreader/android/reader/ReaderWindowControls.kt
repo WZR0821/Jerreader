@@ -15,14 +15,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.PopupPositionProvider
 import com.jerreader.shared.library.ReaderPaper
 import com.jerreader.shared.ui.GlassLevel
 import com.jerreader.shared.ui.currentGlassLevel
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -75,7 +79,8 @@ internal fun rememberReaderPaper(kind: String, available: Boolean, legacy: Doubl
     }
 }
 
-internal class ReaderPanelArea(val card: RectF, val panel: RectF?)
+/** [onTop]: the panel sits over the window, so its foot is the fixed edge of [panel]. */
+internal class ReaderPanelArea(val card: RectF, val panel: RectF?, val onTop: Boolean = false)
 
 @Composable
 internal fun rememberPanelArea(
@@ -87,36 +92,43 @@ internal fun rememberPanelArea(
     return remember(open, layout, width, top, bottom, d, selection) {
         val safe = RectF(0f, top, width, bottom)
         if (!open || bottom <= top) return@remember ReaderPanelArea(safe, null)
-        val gap = 8 * d
-        val panelWidth = minOf(320 * d, width - 2 * gap).coerceAtLeast(1f)
-        var panelHeight = minOf(108 * d, (bottom - top - 108 * d - gap)).coerceAtLeast(1f)
-        val x = (width - panelWidth) / 2
-        val cardBottom = layout.placedY + layout.placedHeightPx
-        var onTop = layout.placedY - top > bottom - cardBottom
-        // A centred balloon can fill most of the apparent space above the
-        // card. Use the free strip outside both and let the panel scroll.
-        if (width < 620 * d && selection != null && RectF.intersects(safe, selection) &&
-            selection.right > x && selection.left < x + panelWidth) {
-            val above = minOf(layout.placedY, selection.top) - top - gap
-            val below = bottom - maxOf(cardBottom, selection.bottom) - gap
-            if (maxOf(above, below) >= 84 * d) {
-                onTop = above >= below
-                panelHeight = minOf(panelHeight, maxOf(above, below))
-            }
-        }
-        val panel = if (width >= 620 * d) {
-            val left = layout.placedX + layout.placedWidthPx / 2 > width / 2
-            val start = if (left) gap else width - panelWidth - gap
+        // iOS `ReaderWindowLayout`'s compact menu: 248 wide, 10 from the window.
+        val margin = 8 * d
+        val gap = 10 * d
+        val panelWidth = minOf(248 * d, width - 2 * margin).coerceAtLeast(1f)
+        var panelHeight = minOf(96 * d, (bottom - top - 108 * d - gap)).coerceAtLeast(1f)
+        val midX = layout.placedX + layout.placedWidthPx / 2f
+        val midY = layout.placedY + layout.placedHeightPx / 2f
+        var onTop = false
+        val panel = if (width >= 600 * d) {
+            val left = midX > width / 2
+            val start = if (left) margin else width - panelWidth - margin
             if (left) safe.left = start + panelWidth + gap else safe.right = start - gap
-            RectF(start, top, start + panelWidth, bottom)
-        } else if (onTop) {
-            safe.top = top + panelHeight + gap
-            RectF(x, top, x + panelWidth, top + panelHeight)
+            val y = (midY - panelHeight / 2).coerceIn(top, maxOf(top, bottom - panelHeight))
+            RectF(start, y, start + panelWidth, y + panelHeight)
         } else {
-            safe.bottom = bottom - panelHeight - gap
-            RectF(x, bottom - panelHeight, x + panelWidth, bottom)
+            val x = (midX - panelWidth / 2).coerceIn(margin, maxOf(margin, width - panelWidth - margin))
+            onTop = midY > (top + bottom) / 2
+            var upper = layout.placedY.toFloat()
+            var lower = (layout.placedY + layout.placedHeightPx).toFloat()
+            // The word counts as taken too: in a narrow gap the panel scrolls instead of covering it.
+            if (selection != null && RectF.intersects(safe, selection) &&
+                selection.right > x && selection.left < x + panelWidth) {
+                upper = minOf(upper, selection.top)
+                lower = maxOf(lower, selection.bottom)
+                val above = upper - top - gap
+                val below = bottom - lower - gap
+                if (maxOf(above, below) >= 48 * d) {
+                    onTop = above >= below
+                    panelHeight = minOf(panelHeight, maxOf(above, below))
+                }
+            }
+            val y = (if (onTop) upper - gap - panelHeight else lower + gap)
+                .coerceIn(top, maxOf(top, bottom - panelHeight))
+            if (onTop) safe.top = top + panelHeight + gap else safe.bottom = bottom - panelHeight - gap
+            RectF(x, y, x + panelWidth, y + panelHeight)
         }
-        ReaderPanelArea(safe, panel)
+        ReaderPanelArea(safe, panel, onTop)
     }
 }
 
@@ -128,19 +140,33 @@ internal fun ReaderWindowOpacityPanel(
 ) {
     val panel = area.panel ?: return
     val density = LocalDensity.current
+    // Over the window the panel hangs from its foot, so its real height leaves no extra gap.
+    val position = remember(panel, area.onTop) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection,
+                popupContentSize: IntSize
+            ) = IntOffset(
+                anchorBounds.left + panel.left.roundToInt(),
+                anchorBounds.top + if (area.onTop) panel.bottom.roundToInt() - popupContentSize.height
+                    else panel.top.roundToInt()
+            )
+        }
+    }
     Popup(
-        alignment = Alignment.TopStart,
-        offset = IntOffset(panel.left.roundToInt(), panel.top.roundToInt()),
+        popupPositionProvider = position,
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true)
     ) {
-        com.jerreader.shared.ui.TranslationCardSurface(
-            modifier = Modifier.width(with(density) { panel.width().toDp() })
-                .heightIn(max = with(density) { panel.height().toDp() }).testTag("window-opacity-panel"),
-            windowOpacity = 1.0, blurLevel = 0
-        ) {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                ReaderPaperControls(state, true)
+        androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides density) {
+            com.jerreader.shared.ui.TranslationCardSurface(
+                modifier = Modifier.width(with(density) { panel.width().toDp() })
+                    .heightIn(max = with(density) { panel.height().toDp() }).testTag("window-opacity-panel"),
+                windowOpacity = 1.0, blurLevel = 0
+            ) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ReaderPaperControls(state, true)
+                }
             }
         }
     }
@@ -181,7 +207,11 @@ internal fun ReaderPaperControls(state: ReaderPaperState, quick: Boolean) {
         enabled = !state.solid,
         onValueChange = { state.save(state.paper.changed(state.available, 100 - (it * 100).roundToInt())) },
         modifier = Modifier.testTag(if (quick) "window-opacity-slider" else "reader-window-opacity"),
-        detail = if (state.solid) "系统设置了降低透明度" else null
+        detail = if (state.solid) "系统设置了降低透明度" else null,
+        compact = true,
+        // In 更多 and the word window's panel: iOS pads the slider 14 and 8.
+        rowModifier = if (quick) Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
+            else Modifier.readerSheetRow()
     )
     if (!quick) {
         androidx.compose.material3.TextButton(
