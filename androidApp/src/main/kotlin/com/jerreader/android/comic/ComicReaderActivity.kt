@@ -1834,13 +1834,17 @@ private fun ComicFloatingTranslationLayer(
                     explanation,
                     session.countedLookupKey(cardState?.id).takeIf { firstRecord }
                 )
-                graph.learningRecords.recordLookupWithFeedback(
+                // Not counted again: the sheet shows the card's own line, with its 上次, as on iOS.
+                val cardHint = session.lookupHint?.takeIf { it.first == cardState?.id }?.second
+                val recorded = graph.learningRecords.recordLookupWithFeedback(
                     explanation = explanation,
                     sourceBookId = session.bookId,
                     sourceBookTitle = session.title.ifEmpty { null },
                     counted = counted,
                     encounter = if (counted) session.sheetEncounter(cardState?.id, explanation.sentenceContext, explanation.surfaceForm) else null
-                ).also { firstRecord = false }
+                )
+                firstRecord = false
+                if (counted) recorded else recorded.copy(countHint = cardHint)
             }
             ContextualLookupSheet(
                 input = input,

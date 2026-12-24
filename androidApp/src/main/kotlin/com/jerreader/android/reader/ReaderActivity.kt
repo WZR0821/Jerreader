@@ -491,6 +491,8 @@ class ReaderActivity : AppCompatActivity() {
         val previous: PreviousEncounterLine? = null
     )
     private var lookupTally by mutableStateOf<LookupTally?>(null)
+    /** The word window's tally, kept for the sheet 详细 opens (the window and its tally are gone by then). */
+    private var wordWindowDetailTally: LookupTally? = null
     /** The one-word translation card whose lookup is already recorded, so a redraw does not count it again. */
     private var recordedTranslationWord: String? = null
     /** That card's own dictionary lookup, which 加入生词本 awaits directly so a transient reset cannot double-count. */
@@ -4492,14 +4494,17 @@ class ReaderActivity : AppCompatActivity() {
      * later records from the sheet count as usual.
      */
     private suspend fun recordSheetLookup(value: WordExplanation): LearningRecordRepository.RecordedLookup {
-        val counted = LearningRecordRepository.sheetLookupCounts(
-            value,
-            translationCountedLookupKey.takeIf { lookupSheetFromTranslationCard }
-        )
-        return graph.learningRecords.recordLookupWithFeedback(
+        val cardKey = translationCountedLookupKey.takeIf { lookupSheetFromTranslationCard }
+        val counted = LearningRecordRepository.sheetLookupCounts(value, cardKey)
+        // Not counted again: the sheet shows the card's own line, with its 上次, as on iOS.
+        val cardHint = (lookupTally?.takeIf { it.key == cardKey }
+            ?: wordWindowDetailTally?.takeIf { it.key == cardKey })?.hint
+        val recorded = graph.learningRecords.recordLookupWithFeedback(
             value, book?.id, book?.title, counted = counted,
             encounter = if (counted) bookEncounter(value.sentenceContext, null, value.surfaceForm) else null
-        ).also { lookupSheetFromTranslationCard = false }
+        )
+        lookupSheetFromTranslationCard = false
+        return if (counted) recorded else recorded.copy(countHint = cardHint)
     }
 
     /**
@@ -5694,6 +5699,7 @@ class ReaderActivity : AppCompatActivity() {
     private fun openWordWindowDetail(state: WordLookupCardState) {
         val analysis = state.analysis
         val countedKey = wordWindowCountedKey.takeIf { wordWindowLedger.hasCounted(wordWindowSerial) }
+        wordWindowDetailTally = lookupTally?.takeIf { it.key == countedKey }
         dismissWordLookup()
         lookupSheetFromTranslationCard = countedKey != null
         translationCountedLookupKey = countedKey
