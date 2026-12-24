@@ -432,12 +432,14 @@ struct EPUBReaderScreen: View {
         model.layoutMode == .standard
     }
 
-    /// The translation layer makes its own entrance (`jerreaderReveal` in
-    /// ReaderTranslationOverlay), so only its removal is a transition.
+    /// The window layers make their own entrance (`ReaderWindowAppear`), so
+    /// only their removal is a transition.
     private var translationLayerTransition: AnyTransition {
         .asymmetric(
             insertion: .identity,
-            removal: reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98))
+            removal: reduceMotion
+                ? .opacity.animation(.easeInOut(duration: 0.18))
+                : .readerWindowClose.animation(.interpolatingSpring(stiffness: 300, damping: 34))
         )
     }
 
@@ -1543,7 +1545,6 @@ private struct ReaderTranslationLayer: View {
             isDragging: false,
             onOpenSettings: onOpenSettings,
             handleGesture: dragGesture(),
-            revealOffset: 0,
             isMorePanel: true,
             enlargedComicImage: $enlargedComicImage,
             previousEncounterWord: $previousEncounterWord
@@ -1634,11 +1635,6 @@ private struct ReaderTranslationLayer: View {
                     isDragging: dragState.isActive || isSelectionMoving || resizeStart != nil,
                     onOpenSettings: onOpenSettings,
                     handleGesture: dragGesture(),
-                    // 2.6.0: the card comes from the text it is about — rising
-                    // when it sits above it, dropping when it sits below.
-                    revealOffset: localSelectionFrame(in: geometry).map {
-                        layoutState.lastFrame.midY < $0.midY ? 12 : -12
-                    } ?? 12,
                     enlargedComicImage: $enlargedComicImage,
                     previousEncounterWord: $previousEncounterWord
                 )
@@ -1662,6 +1658,15 @@ private struct ReaderTranslationLayer: View {
                     userSize: $userSize,
                     userOrigin: $manualOrigin,
                     start: $resizeStart
+                ))
+                // 3.0.0 SPEC 9.3: out of the tapped character.
+                .modifier(ReaderWindowAppear(
+                    origin: ReaderWindowMotion.origin(
+                        focus: model.presentedTranslationRequest?.focusFrame,
+                        selection: model.translationAnchorFrame
+                            ?? model.presentedTranslationRequest?.selectionFrame
+                    ),
+                    layer: geometry.frame(in: .global)
                 ))
                 // While the native selection handles are moving, make the card
                 // almost transparent and non-interactive so it cannot trap a
@@ -2050,9 +2055,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     let isDragging: Bool
     let onOpenSettings: () -> Void
     let handleGesture: HandleGesture
-    /// Where the card rises from as it appears: +12 below it when it sits
-    /// above the text, −12 when below (2.6.0).
-    let revealOffset: CGFloat
     /// This copy draws 更多's floating layer instead of the card.
     var isMorePanel = false
     @Binding var enlargedComicImage: ReaderComicBlockImage?
@@ -2067,6 +2069,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     @State private var sourceDialogDraftKey: String?
     /// 更多 is open: the small floating layer with the slider and the rows.
     @Environment(\.readerPanelOpen) private var paperPanel
+    @Environment(\.readerWindowCorner) private var windowCorner
     /// 更多 › 其他操作 is showing in place of the first rows.
     @State private var showsOtherActions = false
 
@@ -2098,12 +2101,14 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     @ViewBuilder
     private var card: some View {
-        let shape = RoundedRectangle(cornerRadius: JerreaderRadius.card, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: windowCorner ?? JerreaderRadius.card, style: .continuous)
         let dark = colorScheme == .dark
         VStack(spacing: 0) {
             overlayHeader
+                .readerWindowRow(0)
 
             translationBody
+                .readerWindowRow(1)
 
         }
         .frame(minHeight: 88, alignment: .top)
@@ -2188,7 +2193,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 .environment(\.learningHidesOpenSource, true)
             }
         }
-        .jerreaderReveal(order: 0, offset: revealOffset)
         .accessibilityElement(children: .contain)
     }
 

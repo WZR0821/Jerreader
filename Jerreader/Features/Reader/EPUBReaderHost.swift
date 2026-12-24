@@ -3036,7 +3036,11 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
                 utf16Range: segment.utf16Range,
                 requestToken: requestToken,
                 palette: selectionVisualPalette,
-                vertical: rendersVerticalText
+                vertical: rendersVerticalText,
+                effect: granularity == .word ? nil : ReaderTapEffectRequest(
+                    characters: segment.utf16Range.count,
+                    reduced: UIAccessibility.isReduceMotionEnabled
+                )
             )
         ) {
             Self.rect(from: rawRect)

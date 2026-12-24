@@ -339,7 +339,13 @@ final class ComicOverlayView: UIView {
     /// one outline round its lines and furigana (2.5.0; 2.2.3 drew each
     /// line alone, and never the whole balloon, so the drawing beside stays
     /// clear).
-    var highlight: ComicSelectionShape? { didSet { if highlight != oldValue { setNeedsLayout() } } }
+    var highlight: ComicSelectionShape? {
+        didSet {
+            guard highlight != oldValue else { return }
+            stopTapEffect()
+            setNeedsLayout()
+        }
+    }
     /// Where a tap is being read, before there is any text (2.2.3 §4).
     var preview: ComicSelectionShape? { didSet { if preview != oldValue { setNeedsLayout() } } }
     var markers: [CGRect] = [] { didSet { setNeedsLayout() } }
@@ -358,6 +364,8 @@ final class ComicOverlayView: UIView {
     /// changes the stroke width, not the outline.
     private var highlightPath: (shape: ComicSelectionShape, size: CGSize, path: CGPath?)?
     private var previewPath: (shape: ComicSelectionShape, size: CGSize, path: CGPath?)?
+    private var tapSpread: CALayer?
+    private var tapSize: CGSize = .zero
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -389,9 +397,39 @@ final class ComicOverlayView: UIView {
         selectionLayer.strokeColor = palette.stroke.cgColor
     }
 
+    /// 3.0.0 SPEC 9.4: the highlight takes its colour from `unit` (0 to 1 of
+    /// the page) outwards. The picture is never washed.
+    func playTapEffect(at unit: CGPoint, characters: Int) {
+        stopTapEffect()
+        layoutIfNeeded()
+        guard let highlight else { return }
+        let size = bounds.size
+        let lines = (highlight.box.map { [$0] } ?? highlight.lines).map { line in
+            CGRect(
+                x: line.minX * size.width, y: line.minY * size.height,
+                width: line.width * size.width, height: line.height * size.height
+            )
+        }
+        tapSize = size
+        tapSpread = ReaderTapEffect.spread(
+            over: highlightLayer,
+            lines: lines,
+            tap: CGPoint(x: unit.x * size.width, y: unit.y * size.height),
+            vertical: highlight.box == nil && highlight.isVertical,
+            characters: characters,
+            rippleRadius: 28 / max(zoomScale, 1)
+        )
+    }
+
+    private func stopTapEffect() {
+        ReaderTapEffect.stop(tapSpread, over: highlightLayer)
+        tapSpread = nil
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let size = bounds.size
+        if tapSpread != nil, size != tapSize { stopTapEffect() }
         let scale = max(zoomScale, 1)
         func path(_ unit: CGRect, radius: CGFloat) -> CGPath {
             let rect = CGRect(
@@ -1274,6 +1312,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     }
     private var readSerial = 0
     private var currentRead: ReadRequest?
+    /// The tap whose reading is being handled (page, 0 to 1 of it), for the card's effect.
+    private var tappedBalloon: (page: Int, point: CGPoint)?
     private var activityRead: ReadRequest?
     /// The block the read under way located, for 手输.
     private var locatedForRead: (page: Int, block: MangaReadBlock)?
@@ -2074,6 +2114,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             turnOrToggle(zone, page: page)
             return
         }
+        ReaderWindowMotion.tapInWindow = (pageView(for: page)?.superview).map { $0.convert(pointInPage, to: nil) }
         let request = beginRead(page: page)
         let touched = Date()
         readTask = Task { [weak self] in
@@ -2081,7 +2122,9 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             let outcome = await self.readTap(request, at: unitPoint, touched: touched)
             guard !Task.isCancelled, self.isCurrent(request) else { return }
             self.finishRead(request)
+            self.tappedBalloon = (page, unitPoint)
             self.handle(outcome, page: page, zone: zone, manual: false)
+            self.tappedBalloon = nil
             self.logStage(request, "shown", since: touched)
         }
     }
@@ -2488,6 +2531,9 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         if let pageView = pageView(for: page) {
             pageView.overlay.preview = nil
             pageView.overlay.highlight = highlightShape(for: block, page: page)
+            if let tap = tappedBalloon, tap.page == page {
+                pageView.overlay.playTapEffect(at: tap.point, characters: block.text.count)
+            }
         }
         let frame = frameInWindow(for: block, page: page)
         onSelectionFrameChange?(frame)

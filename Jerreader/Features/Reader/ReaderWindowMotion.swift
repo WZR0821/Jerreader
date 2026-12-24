@@ -1,0 +1,147 @@
+import SwiftUI
+
+// 3.0.0 SPEC 9.3 and A.5: a reader window grows out of the tapped character and
+// goes back into it. The window is laid out at its final size from the start;
+// only scale, corner and opacity move.
+
+@MainActor
+enum ReaderWindowMotion {
+    /// Where on the window layer the open window shrinks to as it closes; nil
+    /// when its character is no longer on screen: it fades where it is.
+    static var collapseAnchor: UnitPoint?
+
+    /// The last tap a PDF or comic page made a window from (window
+    /// coordinates): their requests carry no frame of the tapped character.
+    static var tapInWindow: CGPoint?
+
+    /// The character a window grows from, in window coordinates.
+    static func origin(focus: CGRect?, selection: CGRect?) -> CGPoint? {
+        if let focus, !focus.isNull, !focus.isEmpty {
+            return CGPoint(x: focus.midX, y: focus.midY)
+        }
+        guard let selection, !selection.isNull, !selection.isEmpty else { return nil }
+        let tap = tapInWindow ?? CGPoint(x: selection.midX, y: selection.midY)
+        return CGPoint(
+            x: min(max(tap.x, selection.minX), selection.maxX),
+            y: min(max(tap.y, selection.minY), selection.maxY)
+        )
+    }
+}
+
+extension EnvironmentValues {
+    /// The window's corner while it grows; nil: its own.
+    @Entry var readerWindowCorner: CGFloat? = nil
+    /// Whether the window's rows have been told to come in.
+    @Entry var readerWindowRowsShown = true
+}
+
+/// The window coming out of `origin` (window coordinates; nil only fades).
+struct ReaderWindowAppear: ViewModifier {
+    let origin: CGPoint?
+    /// The layer the window closes within, window coordinates.
+    let layer: CGRect
+
+    /// The side of the character the window starts from.
+    private static let seed: CGFloat = 24
+
+    @Environment(\.storeReducedMotion) private var reduced
+    /// The window as first laid out.
+    @State private var frame: CGRect?
+    @State private var shown = false
+    @State private var placed = false
+    @State private var grown = false
+
+    func body(content: Content) -> some View {
+        let scale = startScale
+        let offset = startOffset
+        content
+            .environment(\.readerWindowCorner, grown || reduced ? nil : 48)
+            .environment(\.readerWindowRowsShown, shown)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { new in
+                if frame == nil, !new.isEmpty { frame = new }
+            }
+            .scaleEffect(x: grown ? 1 : scale.width, y: grown ? 1 : scale.height)
+            .offset(placed ? .zero : offset)
+            .opacity(shown ? 1 : 0)
+            .onChange(of: frame != nil) { _, ready in
+                if ready { appear() }
+            }
+            .onChange(of: origin, initial: true) { aimClose() }
+            .onChange(of: layer) { aimClose() }
+    }
+
+    private var startScale: CGSize {
+        guard !reduced, origin != nil, let frame else { return CGSize(width: 1, height: 1) }
+        return CGSize(width: min(1, Self.seed / frame.width), height: min(1, Self.seed / frame.height))
+    }
+
+    private var startOffset: CGSize {
+        guard !reduced, let origin, let frame else { return .zero }
+        return CGSize(width: origin.x - frame.midX, height: origin.y - frame.midY)
+    }
+
+    private func appear() {
+        if reduced {
+            placed = true
+            grown = true
+            withAnimation(.easeInOut(duration: 0.18)) { shown = true }
+            return
+        }
+        withAnimation(.easeOut(duration: 0.09)) { shown = true }
+        withAnimation(.interpolatingSpring(stiffness: 330, damping: 29)) { placed = true }
+        withAnimation(.interpolatingSpring(stiffness: 210, damping: 21.5).delay(0.07)) { grown = true }
+    }
+
+    private func aimClose() {
+        guard let origin, layer.width > 0, layer.height > 0, layer.contains(origin) else {
+            ReaderWindowMotion.collapseAnchor = nil
+            return
+        }
+        ReaderWindowMotion.collapseAnchor = UnitPoint(
+            x: (origin.x - layer.minX) / layer.width,
+            y: (origin.y - layer.minY) / layer.height
+        )
+    }
+}
+
+/// The closing half: the whole window layer shrinks about the character. The
+/// anchor is read as it closes, so a turned page can take it away first.
+private struct ReaderWindowCollapse: ViewModifier {
+    let closed: Bool
+
+    func body(content: Content) -> some View {
+        let anchor = ReaderWindowMotion.collapseAnchor
+        content
+            .scaleEffect(closed && anchor != nil ? 0.06 : 1, anchor: anchor ?? .center)
+            .opacity(closed ? 0 : 1)
+    }
+}
+
+extension AnyTransition {
+    @MainActor static var readerWindowClose: AnyTransition {
+        .modifier(active: ReaderWindowCollapse(closed: true), identity: ReaderWindowCollapse(closed: false))
+    }
+}
+
+/// Row `index` of a window (header, body, action row) comes in after the
+/// window has started to grow, each a little after the one above.
+private struct ReaderWindowRow: ViewModifier {
+    let index: Int
+    @Environment(\.readerWindowRowsShown) private var shown
+    @Environment(\.storeReducedMotion) private var reduced
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .animation(
+                reduced ? nil : .easeOut(duration: 0.38).delay(0.21 + Double(index) * 0.085),
+                value: shown
+            )
+    }
+}
+
+extension View {
+    func readerWindowRow(_ index: Int) -> some View {
+        modifier(ReaderWindowRow(index: index))
+    }
+}

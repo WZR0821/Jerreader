@@ -2973,6 +2973,11 @@ final class EPUBReaderViewModel {
 #if DEBUG
         selectionUITestLastLocationAt = Date()
 #endif
+        // The page moved: an open window's character is gone, so it fades where
+        // it is when it closes (3.0.0 SPEC 9.3).
+        if pendingLocator != nil {
+            ReaderWindowMotion.collapseAnchor = nil
+        }
         if pendingLocator != nil, translationState.request != nil {
 #if DEBUG
             (controller as? EPUBReaderViewController)?.noteSelectionUITestEvent("card closed by a location change")

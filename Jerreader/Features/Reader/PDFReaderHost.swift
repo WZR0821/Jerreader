@@ -53,6 +53,8 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
     private var ocrTask: Task<Void, Never>?
     private var ocrRequestID: UUID?
     private let translationHighlightView = PDFTranslationHighlightView()
+    /// Where the tap a sentence is being made from landed (PDF view space), for its effect.
+    private var tappedSentencePoint: CGPoint?
     private var translationHighlightAnchor: PDFTranslationHighlightAnchor?
     private var translationHighlightDisplayLink: CADisplayLink?
     private var lastHighlightLayoutSignature: PDFHighlightLayoutSignature?
@@ -775,6 +777,8 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
             return
         }
         let point = pdfView.convert(navigatorPoint, from: navigator.view)
+        tappedSentencePoint = point
+        ReaderWindowMotion.tapInWindow = pdfView.convert(point, to: nil)
         guard let page = pdfView.page(for: point, nearest: false) else {
             onContentTap?()
             return
@@ -930,6 +934,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
             ),
             in: pdfView
         ) ?? pdfView.convert(selection.bounds(for: page), from: page)
+        playTapEffect(on: page, in: pdfView, characters: selectedText.utf16.count)
         deliverSelection(
             text: selectedText,
             contextText: contextText,
@@ -1261,11 +1266,22 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
             onReaderError?("无法定位识别到的文字，请重新点击。")
             return
         }
+        playTapEffect(on: page, in: pdfView, characters: selection.text.utf16.count)
         deliverSelection(
             text: selection.text,
             contextText: selection.contextText,
             frameInPDFView: frame.insetBy(dx: -5, dy: -4),
             pdfView: pdfView
+        )
+    }
+
+    private func playTapEffect(on page: PDFPage, in pdfView: PDFDocumentView, characters: Int) {
+        guard let point = tappedSentencePoint else { return }
+        tappedSentencePoint = nil
+        translationHighlightView.playTapEffect(
+            at: point,
+            characters: characters,
+            page: pdfView.convert(page.bounds(for: pdfView.displayBox), from: page)
         )
     }
 
@@ -2078,6 +2094,10 @@ final class PDFTranslationHighlightView: UIView {
     private(set) var highlightedOutlineCount = 0
     private var displayedRectangles: [CGRect] = []
     private var speechHighlight: ReaderSpeechHighlight?
+    private var tapSpread: CALayer?
+    private var tapWash: CAShapeLayer?
+    /// The boxes the running effect was started on: any others stop it (a turn, a scroll, a zoom).
+    private var tapRectangles: [CGRect] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2118,6 +2138,7 @@ final class PDFTranslationHighlightView: UIView {
                 && !rectangle.isEmpty
         }
         displayedRectangles = visibleRectangles
+        if !tapRectangles.isEmpty, tapRectangles != visibleRectangles { stopTapEffect() }
         let outline = ReaderSelectionOutline.outline(
             base: visibleRectangles,
             annotations: [],
@@ -2144,7 +2165,52 @@ final class PDFTranslationHighlightView: UIView {
         updateSpeechPath()
     }
 
+    /// 3.0.0 SPEC 9.4: the sentence just shown takes its colour from `tap`
+    /// outwards, and the rest of its `page` goes under 70% of the page's white.
+    func playTapEffect(at tap: CGPoint, characters: Int, page: CGRect) {
+        stopTapEffect()
+        guard !displayedRectangles.isEmpty, let outline = shapeLayer.path else { return }
+        tapRectangles = displayedRectangles
+        let wash = CAShapeLayer()
+        wash.frame = bounds
+        let path = CGMutablePath()
+        path.addRect(page.intersection(bounds))
+        path.addPath(outline)
+        wash.path = path
+        wash.fillRule = .evenOdd
+        wash.fillColor = UIColor.white.withAlphaComponent(0.7).cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.insertSublayer(wash, below: shapeLayer)
+        if !UIAccessibility.isReduceMotionEnabled {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = 0.34
+            wash.add(fade, forKey: "wash")
+        }
+        CATransaction.commit()
+        tapWash = wash
+        tapSpread = ReaderTapEffect.spread(
+            over: shapeLayer,
+            lines: displayedRectangles,
+            tap: tap,
+            vertical: Self.isVerticalText(displayedRectangles),
+            characters: characters,
+            rippleRadius: 28
+        )
+    }
+
+    private func stopTapEffect() {
+        ReaderTapEffect.stop(tapSpread, over: shapeLayer)
+        tapSpread = nil
+        tapWash?.removeFromSuperlayer()
+        tapWash = nil
+        tapRectangles = []
+    }
+
     func clear() {
+        stopTapEffect()
         shapeLayer.path = nil
         speechShapeLayer.path = nil
         displayedRectangles.removeAll(keepingCapacity: true)

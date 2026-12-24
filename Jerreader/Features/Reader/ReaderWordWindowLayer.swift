@@ -66,10 +66,7 @@ struct ReaderWordWindowLayer: View {
                         isDragging: dragState.isActive || resizeStart != nil,
                         isResized: userSize != nil,
                         handleGesture: dragGesture(),
-                        onMore: { panelOpen = true },
-                        revealOffset: selection.map {
-                            layoutState.lastFrame.midY < $0.midY ? 12 : -12
-                        } ?? 12
+                        onMore: { panelOpen = true }
                     )
                     .environment(\.readerResizeTextWidth,
                                  ReaderWindowResizing.textWidth(userSize, start: resizeStart))
@@ -80,6 +77,13 @@ struct ReaderWordWindowLayer: View {
                         userSize: $userSize,
                         userOrigin: $manualOrigin,
                         start: $resizeStart
+                    ))
+                    .modifier(ReaderWindowAppear(
+                        origin: ReaderWindowMotion.origin(
+                            focus: window.focusFrame,
+                            selection: window.selectionFrame
+                        ),
+                        layer: geometry.frame(in: .global)
                     ))
                     .allowsHitTesting(!panelOpen)
                     if panelOpen {
@@ -212,15 +216,18 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
     let isResized: Bool
     let handleGesture: HandleGesture
     let onMore: () -> Void
-    let revealOffset: CGFloat
+    @Environment(\.readerWindowCorner) private var windowCorner
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: JerreaderRadius.card, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: windowCorner ?? JerreaderRadius.card, style: .continuous)
         VStack(spacing: 0) {
             header
+                .readerWindowRow(0)
             cardBody
+                .readerWindowRow(1)
             if ReaderWordWindowFooter.isOffered(window.phase) {
                 footerRow
+                    .readerWindowRow(2)
             }
         }
         .frame(minHeight: 88, alignment: .top)
@@ -233,7 +240,6 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
             contribution: preference.wrappedValue.contribution
         )
         .animation(reduceMotion || isDragging ? nil : JerreaderMotion.stateChange, value: window.phase)
-        .jerreaderReveal(order: 0, offset: revealOffset)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("word-window")
     }

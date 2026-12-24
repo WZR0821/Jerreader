@@ -476,7 +476,8 @@ extension EPUBReaderViewController {
         utf16Range: Range<Int>,
         requestToken: String,
         palette: ReaderSelectionVisualPalette = .light,
-        vertical: Bool? = nil
+        vertical: Bool? = nil,
+        effect: ReaderTapEffectRequest? = nil
     ) -> String {
         let x = String(
             format: "%.3f",
@@ -488,9 +489,20 @@ extension EPUBReaderViewController {
             locale: Locale(identifier: "en_US_POSIX"),
             point.y
         )
+        // 3.0.0 SPEC 9.4: a tapped sentence spreads from the finger; a word does not.
+        let effectCall = effect.map {
+            """
+            jerreaderTapEffect(overlay, shapes.outline.rings, rects, {
+              x: \(x), y: \(y), characters: \($0.characters), vertical: shapes.vertical,
+              fill: \(javaScriptString(palette.fillCSS)), stroke: \(javaScriptString(palette.strokeCSS)),
+              reduced: \($0.reduced)
+            });
+            """
+        } ?? ""
         return """
         (() => {
           \(quickSentenceDOMHelpers)
+          \(effect == nil ? "" : ReaderTapEffect.script)
           const hit = jerreaderReaderTextHit(\(x), \(y));
           if (!hit) return null;
           const start = jerreaderReaderBoundary(hit.nodes, \(utf16Range.lowerBound));
@@ -574,6 +586,7 @@ extension EPUBReaderViewController {
               paint
             );
           }
+          \(effectCall)
 
           // The translation card must avoid the whole visible translation
           // target, not only the line nearest to the tap. This is especially
@@ -732,6 +745,7 @@ extension EPUBReaderViewController {
           );
           const state = globalThis.__jerreaderReaderQuickSentenceSelection;
           if (\(predicate)) {
+            globalThis.__jerreaderTapEffectStop?.();
             globalThis.CSS?.highlights?.delete('jerreader-reader-quick-sentence');
             overlay?.remove();
             spokenOverlay?.remove();
