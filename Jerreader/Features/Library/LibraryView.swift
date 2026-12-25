@@ -439,7 +439,8 @@ struct LibraryView: View {
             // As long as Android's shelf message stays.
             guard let shown = shelfToast else { return }
             #if DEBUG && targetEnvironment(simulator)
-            if U6ShotsSeed.holds("toast") { try? await Task.sleep(for: .seconds(5)) }
+            // Allow the screenshot test to reveal the collapsed search field and open the keyboard.
+            if U6ShotsSeed.holds("toast") { try? await Task.sleep(for: .seconds(45)) }
             #endif
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, shelfToast?.id == shown.id else { return }

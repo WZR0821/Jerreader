@@ -67,7 +67,10 @@ final class U6HomeShotsUITests: U6ShotsCase {
               tap(button("保存"), "保存") else { return }
         let toast = element("library-toast")
         let search = app.searchFields.firstMatch
-        guard wait(toast, "全部页提示条"), wait(search, "搜索框") else { return }
+        guard wait(toast, "全部页提示条") else { return }
+        // The navigation bar can collapse its search field after editing a lower row.
+        if !search.isHittable { scroll(down: false, distance: 0.38) }
+        guard wait(search, "搜索框") else { return }
         search.tap()
         let keyboard = app.keyboards.firstMatch
         guard wait(keyboard, "搜索键盘"), wait(toast, "键盘上方的提示条") else { return }
