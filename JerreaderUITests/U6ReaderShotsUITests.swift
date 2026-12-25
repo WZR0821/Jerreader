@@ -135,10 +135,7 @@ final class U6ReaderShotsUITests: U6ShotsCase {
             guard wordWindow.waitForExistence(timeout: 6) else { continue }
             let headword = element("word-window-headword")
             if headword.waitForExistence(timeout: 6) {
-                // On this dictionary 図書館 splits into 図書 + 館. The same two
-                // characters must be selected in both sentences for 上次见.
-                let actual = headword.label
-                if actual.contains(word) || (word == "図書館" && actual == "図書") {
+                if headword.label.contains(word) {
                     pause(1.5)
                     return true
                 }
@@ -351,7 +348,8 @@ final class U6ReaderShotsUITests: U6ShotsCase {
     func testPreviousEncounter() {
         let words = fixture().words
         eachAppearance {
-            open(.text, quick: false)
+            // Translation cards count a dictionary term only for a single-word selection.
+            open(.text, quick: false, extra: ["--jerreader-encounter-sample"])
             guard openWord(words.known, in: first, offsets: [230, 242, 214, 248]) else { return }
             let add = element("word-window-add")
             if add.exists && add.isEnabled { press(add, "加入生词本") }
@@ -360,7 +358,8 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                 if wait(element("word-window-previous"), "词窗上次见") { shot("D25", "previous") }
                 press(element("word-window-close"), "close word window")
             }
-            if openCard(long: true, in: second, dx: 24), more(), otherActions() {
+            if openCard(long: true, in: words.known, dx: 24), more(), otherActions(),
+               wait(element("card-previous-encounter"), "上次见") {
                 shot("D25", "previous", "card")
                 if press(element("card-previous-encounter"), "上次见") {
                     pause(1.5)
@@ -456,7 +455,7 @@ final class U6ReaderShotsUITests: U6ShotsCase {
         eachAppearance {
             open(.text)
             press(button("添加当前书签"), "添加当前书签")
-            guard openCard(long: true, in: second, dx: 24), more(), otherActions(),
+            guard openCard(long: true, in: second, dx: 24), more(),
                   press(element("translation-menu-annotate"), "划线与笔记") else { return }
             pause(1.5)
             shot("D15", "annotate")
@@ -508,10 +507,23 @@ final class U6ReaderShotsUITests: U6ShotsCase {
         }
     }
 
+    private func selectSearch() -> Bool {
+        // An underlying search control can resolve first while the sheet presents.
+        let choices = app.buttons.matching(NSPredicate(format: "label == %@", "搜索"))
+        for _ in 0..<5 {
+            if let tab = choices.allElementsBoundByIndex.first(where: { $0.isHittable }) {
+                return press(tab, "搜索")
+            }
+            pause(0.4)
+        }
+        miss("搜索", "no visible reader tab")
+        return false
+    }
+
     func testNavigationSearch() {
         eachAppearance {
             open(.text)
-            guard openNavigation(), press(button("搜索"), "搜索") else { return }
+            guard openNavigation(), selectSearch() else { return }
             shot("D11", "nav-search")
             let field = element("reader-search-query")
             if press(field, "search field") {
@@ -528,7 +540,7 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                 pause(3)
                 shot("D11", "nav-search", "none")
                 open(.long)
-                if openNavigation(), press(button("搜索"), "搜索"), press(element("reader-search-query"), "search field") {
+                if openNavigation(), selectSearch(), press(element("reader-search-query"), "search field") {
                     element("reader-search-query").typeText("lantern")
                     press(element("reader-search-submit"), "submit")
                     pause(4)
@@ -565,7 +577,12 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                                       ("阅读交互", "D46", "settings-interaction"), ("字体与字号", "D47", "settings-font"),
                                       ("版面", "D48", "settings-layout"), ("背景", "D49", "settings-background"),
                                       ("翻译", "D50", "settings-translation")] {
-                if section(title) { shot(id, name) }
+                guard needsShot(id, name) else { continue }
+                if title == "阅读界面" {
+                    if reveal(element("readerLayout-standard"), title) { shot(id, name) }
+                } else if reveal(text(title), title, swipes: 7) {
+                    shot(id, name)
+                }
             }
         }
     }
@@ -573,11 +590,12 @@ final class U6ReaderShotsUITests: U6ShotsCase {
     func testSettingsMenus() {
         open(.text)
         guard openSettings() else { return }
-        if section("字体与字号"), press(button("字体"), "字体") {
+        if needsShot("D47", "settings-font", "menu"), tap(button("字体"), "字体") {
             shot("D47", "settings-font", "menu")
             cancel()
         }
-        if section("背景"), toggle(app.switches["自定义背景颜色"], "自定义背景颜色") {
+        if (needsShot("D49", "settings-background", "custom") || needsShot("D49", "settings-background", "picker")),
+           toggle(app.switches["自定义背景颜色"], "自定义背景颜色") {
             pause(1)
             shot("D49", "settings-background", "custom")
             if tap(button(beginning: "选择背景颜色"), "选择背景颜色") {
@@ -585,22 +603,26 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                 shot("D49", "settings-background", "picker")
             }
         }
+        guard needsShot("D50", "settings-translation", "outside-menu") else { return }
         open(.text)
-        if openSettings(), section("翻译"), tap(element("reader-window-outside-tap"), "点别处") {
+        if openSettings(), tap(element("reader-window-outside-tap"), "点别处") {
             pause(1)
             shot("D50", "settings-translation", "outside-menu")
         }
     }
 
-    private func openTranslationPage() -> Bool {
-        open(.text)
+    private func openTranslationPage(models: Bool = false) -> Bool {
+        open(.text, pins: models ? ["translation.provider": "directAPI"] : [:])
         guard openSettings() else { return false }
         return tap(button(beginning: "翻译与 AI"), "翻译与 AI")
     }
 
     private func shootSubpages(_ pages: [(String, String)]) {
         for (row, name) in pages {
-            guard openTranslationPage(), tap(button(beginning: row), row) else { continue }
+            guard needsShot("D52", name) else { continue }
+            let models = name == "settings-models"
+            guard openTranslationPage(models: models),
+                  tap(models ? element("aiModelsLink") : button(beginning: row), row) else { continue }
             pause(1)
             shot("D52", name)
         }
@@ -637,23 +659,45 @@ final class U6ReaderShotsUITests: U6ShotsCase {
         return false
     }
 
+    /// The comic card has a longer menu than a sentence. Scroll the popover,
+    /// not the page behind it, until its last rows can receive a tap.
+    private func comicMenuRow(_ target: XCUIElement, _ title: String) -> Bool {
+        let anchors = ["复制译文", "AI 解读", "展开原文", "重新翻译", "调整范围", "返回"]
+        for _ in 0..<3 {
+            if target.exists && target.isHittable { return press(target, title) }
+            let visible = anchors.map { button($0) }.filter { $0.exists && $0.isHittable }
+            guard let row = visible.max(by: { $0.frame.midY < $1.frame.midY }) else { break }
+            row.swipeUp()
+            pause(0.55)
+        }
+        return press(target, title)
+    }
+
     func testComicWindow() {
         eachAppearance {
-            open(.comic)
-            guard tapBalloon() else { return }
-            shot("D28", "comic-card")
-            if more(), otherActions() {
-                shot("D28", "comic-card", "other")
-                if press(button("让 AI 看图"), "让 AI 看图") {
-                    pause(8)
-                    shot("D30", "comic-vision")
+            if !dark || needsShot("D30", "comic-vision") {
+                open(.comic, keyless: true)
+                if tapBalloon() {
+                    shot("D28", "comic-card")
+                    if more(), comicMenuRow(element("translation-menu-other"), "其他操作") {
+                        shot("D28", "comic-card", "other")
+                        if comicMenuRow(button("让 AI 看图"), "让 AI 看图") {
+                            pause(1)
+                            shot("D30", "comic-vision")
+                        }
+                    }
                 }
             }
             open(.comic)
-            if tapBalloon(), more(), otherActions(), tap(button("这不是字"), "这不是字") {
-                if wait(element("comic-state-notice"), "notice") { shot("D06", "comic-notice") }
-                press(button(beginning: "撤销"), "撤销")
+            if tapBalloon(), more(), comicMenuRow(element("translation-menu-other"), "其他操作"),
+               comicMenuRow(button("这不是字"), "这不是字") {
+                let undo = button(beginning: "撤销")
+                if wait(undo, "notice") {
+                    if needsShot("D06", "comic-notice") { attachFrame("D06", "comic-notice", "default") }
+                    press(undo, "撤销")
+                }
             }
+            if !element("comic-select-box").isHittable { open(.comic) }
             if press(element("comic-select-box"), "框选识字") {
                 shot("D05", "comic-progress")
             }

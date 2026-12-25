@@ -287,11 +287,27 @@ class U6HomeShotsTest : U6ShotsCase() {
 
     @Test
     fun regenerateConfirm() = eachAppearance {
-        serve(sample("夏の画帖.epub", asset("comic.epub")))
-        launch()
-        if (!openAll("全部漫画") || !openFolder(LibraryShelfKind.COMICS) || !tap("06 夏の画帖.epub") ||
-            !waitFor("导入成功", 40) || !tap("好")
-        ) return@eachAppearance
+        val source = asset("comic.epub")
+        val old = asset("legacy.cbz")
+        serve(sample("夏の画帖.epub", source))
+        launch {
+            // Same original EPUB. Only the two-page converted copy predates the fix.
+            fun hash(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }
+            val copy = publicationStore.resolvePublication("u6-legacy-converted.cbz")
+            copy.parentFile?.mkdirs()
+            check(copy.createNewFile())
+            copy.writeBytes(old)
+            database.bookDao().insert(com.jerreader.android.data.BookEntity(
+                id = "00000000-0000-4000-8000-000000000099", title = "夏の画帖", author = "未知作者", language = "ja",
+                publicationFileName = copy.name, coverFileName = null, fileSize = copy.length(),
+                publicationLastModified = copy.lastModified(), importedAtEpochMillis = System.currentTimeMillis(),
+                lastOpenedAtEpochMillis = null, locatorJson = null, preferencesJson = null,
+                sourceFormat = com.jerreader.shared.domain.BookFormat.COMIC_SOURCE_FORMAT,
+                fingerprint = hash(old), sourceFingerprint = hash(source)
+            ))
+        }
+        if (!openAll("全部漫画")) return@eachAppearance
         answerDocumentPicker(fileUri("夏の画帖.epub"))
         if (tap("夏の画帖的更多操作") && tap("从原 EPUB 重新生成") && waitFor("从原 EPUB 重新生成？", 40)) {
             shot("H17", "regenerate-confirm")

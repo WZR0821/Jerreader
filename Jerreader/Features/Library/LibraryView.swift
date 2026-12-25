@@ -1199,7 +1199,10 @@ struct LibraryView: View {
                         suffix = ""
                     }
                     url = temporary.appendingPathComponent("Jerreader 测试书\(suffix).txt")
-                    let body = SampleBookUITestText.body + (suffix.isEmpty ? "" : "\n\n" + suffix)
+                    let sample = arguments.contains("--jerreader-encounter-sample")
+                        ? SampleBookUITestText.body.replacingOccurrences(of: "図書館の扉", with: "図書館\n図書館の扉")
+                        : SampleBookUITestText.body
+                    let body = sample + (suffix.isEmpty ? "" : "\n\n" + suffix)
                     try body.write(to: url, atomically: true, encoding: .utf8)
                 }
             }

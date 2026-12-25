@@ -189,6 +189,37 @@ final class U6LearnShotsUITests: U6ShotsCase {
         }
     }
 
+    func testLongSentenceList() throws {
+        // Keep the shared fixture unchanged. The larger list is for this check alone.
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("shared/parity/u6-shots-seed.json")
+        var seed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any])
+        let rows = try XCTUnwrap(seed["readSentences"] as? [[String: String]])
+        seed["readSentences"] = (1...180).map { i -> [String: String] in
+            var row = rows[(i - 1) % rows.count]
+            row["id"] = UUID().uuidString
+            row["source"] = "第" + String(i) + "話　" + (row["source"] ?? "")
+            return row
+        }
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: seed), as: UTF8.self)
+        open("练习", environment: ["JERREADER_U6_SEED": text])
+        guard tap(button("已译句"), "已译句"), wait(button("完成"), "长列表") else { return }
+        let list = app.collectionViews.firstMatch
+        guard wait(list, "已译句列表") else { return }
+        let target = list
+        func visible() -> [String] {
+            list.staticTexts.allElementsBoundByIndex.filter { $0.frame.intersects(list.frame) }.map { $0.label }
+        }
+        let first = visible()
+        for _ in 0..<4 { target.swipeUp(velocity: .fast) }
+        pause()
+        XCTAssertNotEqual(first, visible())
+        attachFrame("L11", "practice-by-book", "scroll")
+        for _ in 0..<2 { target.swipeDown(velocity: .fast) }
+        XCTAssertTrue(button("完成").isHittable)
+        button("完成").tap()
+    }
+
     func testPracticeSession() {
         eachAppearance {
             open("练习")
@@ -609,6 +640,10 @@ final class U6LearnShotsUITests: U6ShotsCase {
             if !dark {
                 if tap(labelled("食べる"), "pick a card") { pause(); shot("Q12", "review-picker", "checked") }
                 if tap(button("语法"), "语法 filter") { pause(); shot("Q12", "review-picker", "grammar") }
+                if tap(button(beginning: "按书"), "按书"), tap(button("春天的河流"), "没有卡片的书"),
+                   wait(labelled("这个范围内还没有卡片。"), "复习空范围") {
+                    shot("Q12", "review-picker", "empty")
+                }
             }
         }
     }

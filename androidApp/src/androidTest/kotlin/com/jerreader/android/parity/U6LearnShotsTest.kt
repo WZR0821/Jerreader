@@ -429,13 +429,15 @@ class U6LearnShotsTest : U6ShotsCase() {
         if (reveal("食べる") != null) {
             swipe("食べる", -0.4f)
             shot("N02", "word-row-actions", "swipe-left", darkToo = true)
-            swipe("食べる", 0.4f)
             if (!dark) {
+                open("词句本")
+                reveal("食べる")
                 longPress("食べる")
                 shot("N02", "word-row-actions", "long-press")
                 back()
             }
         }
+        if (!dark) open("词句本")
         if (!dark && tapStarting("筛选：") && tap("最近查过") && reveal("食べる") != null) {
             swipe("食べる", 0.4f)
             shot("N02", "word-row-actions", "swipe-right")
@@ -478,7 +480,7 @@ class U6LearnShotsTest : U6ShotsCase() {
         if (tap("句子与台词")) {
             pause()
             shot("N00", "notebook", "sentences", darkToo = true)
-            pages("N00", "notebook", 2)
+            if (!dark && scroll()) shot("N00", "notebook", "sentences-scroll-2")
             if (!dark) {
                 open("词句本")
                 tap("句子与台词")
@@ -487,7 +489,9 @@ class U6LearnShotsTest : U6ShotsCase() {
                 if (reveal(line) != null) {
                     swipe(line, -0.4f)
                     shot("N02", "sentence-row-actions", "swipe-left")
-                    swipe(line, 0.4f)
+                    open("词句本")
+                    tap("句子与台词")
+                    reveal(line)
                     longPress(line)
                     shot("N02", "sentence-row-actions", "long-press")
                     back()
@@ -498,7 +502,7 @@ class U6LearnShotsTest : U6ShotsCase() {
         if (tap("语法")) {
             pause()
             shot("N00", "notebook", "grammar", darkToo = true)
-            pages("N00", "notebook", 2)
+            if (!dark && scroll()) shot("N00", "notebook", "grammar-scroll-2")
             if (tap("删除") && waitFor("取消")) {
                 shot("N09", "delete-grammar-confirm")
                 cancel()
@@ -662,6 +666,10 @@ class U6LearnShotsTest : U6ShotsCase() {
         if (!dark) {
             if (tapStarting("食べる")) shot("Q12", "review-picker", "checked")
             if (tap("语法")) shot("Q12", "review-picker", "grammar")
+            if (tap("全部书籍") && tap("春天的河流")) {
+                waitFor("这个范围内还没有卡片。")
+                shot("Q12", "review-picker", "empty")
+            }
         }
     }
 
@@ -705,6 +713,9 @@ class U6LearnShotsTest : U6ShotsCase() {
             reveal("加入生词本")
             shot("T02", "translate", "word-result", darkToo = true)
             pages("T02", "translate", 3)
+            for (step in 1..2) {
+                if (find("加入生词本") != null || !scroll(-0.45f)) break
+            }
             if (tap("加入生词本") && waitFor("已加入生词本")) shot("T02", "translate", "word-added", darkToo = true)
         }
         val id = providerId

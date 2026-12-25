@@ -286,7 +286,7 @@ abstract class U6ShotsCase {
     protected fun scroll(distance: Float = 0.45f): Boolean {
         val before = stableFrame()
         val x = before.width / 2f
-        val from = before.height * 0.72f
+        val from = before.height * if (distance >= 0f) 0.72f else 0.27f
         val by = before.height * distance
         val down = SystemClock.uptimeMillis()
         send(down, MotionEvent.ACTION_DOWN, x, from)

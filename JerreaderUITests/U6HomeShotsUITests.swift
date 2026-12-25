@@ -44,6 +44,38 @@ final class U6HomeShotsUITests: U6ShotsCase {
         }
     }
 
+    func testShelfAndDeskCancel() {
+        launch()
+        for (target, state) in [(spine(3), "shelf"), (element("home-quote"), "desk")] {
+            guard reveal(target, state) else { continue }
+            target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.2)
+            guard tap(button("删除"), state + " 删除"),
+                  wait(button("删除本地副本"), state + " 删除确认") else { continue }
+            attachFrame("H04", "delete-confirm", state)
+            cancel()
+            XCTAssertTrue(button("删除本地副本").waitForNonExistence(timeout: 3))
+            XCTAssertTrue(target.waitForExistence(timeout: 3))
+        }
+    }
+
+    func testToastAboveKeyboard() {
+        launch(environment: ["JERREADER_U6_HOLD": "toast"])
+        guard openAll("全部小说"),
+              tap(button("汉字与阅读 讲义的更多操作"), "PDF 更多"),
+              tap(button("编辑书籍信息"), "编辑书籍信息"),
+              toggle(app.switches["按漫画阅读"].firstMatch, "按漫画阅读"),
+              tap(button("保存"), "保存") else { return }
+        let toast = element("library-toast")
+        let search = app.searchFields.firstMatch
+        guard wait(toast, "全部页提示条"), wait(search, "搜索框") else { return }
+        search.tap()
+        let keyboard = app.keyboards.firstMatch
+        guard wait(keyboard, "搜索键盘"), wait(toast, "键盘上方的提示条") else { return }
+        Thread.sleep(forTimeInterval: 0.4)
+        attachFrame("H21", "toast", "keyboard")
+        XCTAssertLessThanOrEqual(toast.frame.maxY, keyboard.frame.minY)
+    }
+
     func testCardMenusAndDelete() {
         eachAppearance {
             launch()
@@ -264,7 +296,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
         granted["library.shelfKind"] = "comics"
         eachAppearance {
             launch(pins: granted)
-            guard openBrowser("导入漫画文件"), tap(button(beginning: "01 雨上"), "文字 EPUB") else { return }
+            guard openAll("全部漫画"), openBrowser("导入漫画文件"), tap(button(beginning: "01 雨上"), "文字 EPUB") else { return }
             if wait(button("用原版打开"), "无法按漫画导入", timeout: 20) { shot("H16", "comic-refused") }
         }
     }

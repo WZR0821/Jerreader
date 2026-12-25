@@ -153,12 +153,14 @@ class U6ReaderShotsTest : U6ShotsCase() {
     // ----- opening ---------------------------------------------------------------------------------
 
     private fun open(
-        book: Book, quick: Boolean = true, answer: U6ReaderAnswer = U6ReaderAnswer.NORMAL, keyless: Boolean = false, slowPages: Boolean = false
+        book: Book, quick: Boolean = true, answer: U6ReaderAnswer = U6ReaderAnswer.NORMAL, keyless: Boolean = false, slowPages: Boolean = false,
+        encounter: Boolean = false, models: Boolean = false
     ) {
         leave()
         var bookId = ""
-        val source = write(book)
+        val source = write(book, encounter)
         launch {
+            if (models) translationSettings.updateProviderMode(com.jerreader.shared.translation.TranslationProviderMode.DIRECT_API)
             translationSettings.updateQuickTranslationEnabled(quick)
             translationSettings.updateQuickTranslationUnit(QuickTranslationUnit.SENTENCE)
             translationSettings.updateDisablesTapPageTurns(true)
@@ -198,9 +200,10 @@ class U6ReaderShotsTest : U6ShotsCase() {
         }
     }
 
-    private fun write(book: Book): File = when (book) {
+    private fun write(book: Book, encounter: Boolean): File = when (book) {
         Book.TEXT, Book.VERTICAL -> File(sources, fixture.getJSONObject("textBook").getString("file")).apply {
-            writeText(fixture.getJSONObject("textBook").getString("body"))
+            val body = fixture.getJSONObject("textBook").getString("body")
+            writeText(if (encounter) body.replace(SECOND, "図書館\n" + SECOND) else body)
         }
         Book.LONG -> {
             val row = fixture.getJSONObject("longBook")
@@ -467,6 +470,7 @@ class U6ReaderShotsTest : U6ShotsCase() {
                           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
                           while (walker.nextNode()) {
                             const node = walker.currentNode;
+                            if ('$needle' === '図書館' && node.data.trim() !== '図書館') continue;
                             const at = node.data.indexOf('$needle');
                             if (at < 0) continue;
                             const range = document.createRange();
@@ -694,14 +698,15 @@ class U6ReaderShotsTest : U6ShotsCase() {
     @Test
     fun previousEncounter() = eachAppearance {
         val known = fixture.getJSONObject("words").getString("known")
-        open(Book.TEXT, quick = false)
+        open(Book.TEXT, quick = false, encounter = true)
         if (openWord(known, "${known}へ", 1)) {
-            closeWord()
+            if (there("加入生词本")) press("加入生词本")
+            if (there("发音")) closeWord()
             if (openWord(known, SECOND, 1)) {
                 shot("D25", "previous")
                 closeWord()
             }
-            if (openCard(SECOND, 1, long = true) && more() && otherActions()) {
+            if (openCard(known, 1, long = true) && more() && otherActions()) {
                 shot("D25", "previous", "card")
                 if (pressStarting("上次见")) {
                     SystemClock.sleep(1_500)
@@ -809,7 +814,7 @@ class U6ReaderShotsTest : U6ShotsCase() {
     fun navigationRecords() = eachAppearance {
         open(Book.TEXT)
         press("添加当前书签")
-        if (openCard(SECOND, 1, long = true) && more() && otherActions() && press("划线与笔记")) {
+        if (openCard(SECOND, 1, long = true) && more() && press("划线与笔记")) {
             SystemClock.sleep(1_500)
             shot("D15", "annotate")
             if (type(fixture.getString("note"))) {
@@ -935,14 +940,14 @@ class U6ReaderShotsTest : U6ShotsCase() {
         }
     }
 
-    private fun openTranslationPage(): Boolean {
-        open(Book.TEXT)
+    private fun openTranslationPage(models: Boolean = false): Boolean {
+        open(Book.TEXT, models = models)
         return openSettings() && tap("翻译与 AI")
     }
 
     private fun shootSubpages(vararg pages: Pair<String, String>) {
         for ((row, name) in pages) {
-            if (openTranslationPage() && tap(row)) {
+            if (openTranslationPage(models = name == "settings-models") && tap(row)) {
                 SystemClock.sleep(1_000)
                 shot("D52", name)
             }
@@ -983,7 +988,7 @@ class U6ReaderShotsTest : U6ShotsCase() {
 
     @Test
     fun comicWindow() = eachAppearance {
-        open(Book.COMIC)
+        open(Book.COMIC, keyless = true)
         if (tapBalloon()) {
             shot("D28", "comic-card")
             if (more() && otherActions()) {
