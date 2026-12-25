@@ -327,7 +327,35 @@ def external_compile_only(name, args):
             and not DEVICE_TEST_ACTION.search(args) and not OTHER_XCODE_ACTION.search(args))
 
 
-def foreign_work(processes, owned_group=None, owned_cache=None, idle_daemon=None, allow_external_compile=False):
+# Match build inputs, not arbitrary log or result paths that mention a project.
+SCREENREADER_NAME = r"(?:ScreenTranslate|Screenreader)"
+SCREENREADER_DERIVED = re.compile(
+    r"/(?:读屏翻译/sim|ScreenreaderBuilds|DerivedData/" + SCREENREADER_NAME + r"-[a-z0-9]+)(?:/|$)")
+
+
+def screenreader_worker(name, args):
+    """Identify the one external project allowed by the device-only opt-in."""
+    if name not in ("xcodebuild", "swiftc", "swift-frontend"):
+        return False
+    if str(ROOT) + "/" in args or re.search(r"(?:^|[/\s])Jerreader(?:[./\s]|Tests|UITests|$)", args):
+        return False
+    if name != "xcodebuild":
+        return (external_compile_only(name, args) and
+                (bool(SCREENREADER_DERIVED.search(args)) or
+                 bool(re.search(r"(?:^|\s)-module-name " + SCREENREADER_NAME + r"(?:UI)?(?:Tests)?(?:\s|$)", args))))
+    if OTHER_XCODE_ACTION.search(args) or not (DEVICE_TEST_ACTION.search(args) or COMPILE_ACTION.search(args)):
+        return False
+    # An explicit unrelated project takes precedence over paths in the same invocation.
+    sources = re.findall(r"(?:^|\s)-(?:project|workspace|xctestrun)\s+(\S+)", args)
+    if sources:
+        return all(re.fullmatch(SCREENREADER_NAME + r"(?:\.xc(?:odeproj|workspace)|(?:_[^/]*)?\.xctestrun)",
+                                Path(value).name) or
+                   (value.endswith(".xctestrun") and SCREENREADER_DERIVED.search(value)) for value in sources)
+    return any(SCREENREADER_DERIVED.search(path)
+               for path in re.findall(r"(?:^|\s)-derivedDataPath\s+(\S+)", args))
+
+
+def foreign_work(processes, owned_group=None, owned_cache=None, idle_daemon=None, allow_external_compile=False, allow_screenreader=False):
     idle_daemon = idle_daemon or (lambda pid: False)
     for line in processes.splitlines():
         fields = line.strip().split(None, 3)
@@ -342,6 +370,8 @@ def foreign_work(processes, owned_group=None, owned_cache=None, idle_daemon=None
         if (owned_cache and name in ("swiftc", "swift-frontend") and owned_cache in args):
             continue
         if name == "xcodebuild" and XCODEBUILD_QUERY.search(args) and not DEVICE_TEST_ACTION.search(args):
+            continue
+        if allow_screenreader and screenreader_worker(name, args):
             continue
         if allow_external_compile and external_compile_only(name, args):
             continue
@@ -426,16 +456,17 @@ def without_peer(processes, peer):
     return "\n".join(" ".join(row) for row in rows if not allowed(row))
 
 
-def foreign_reason(owned_group=None, owned_cache=None, owned_groups=None, peer=None, allow_external_compile=False):
+def foreign_reason(owned_group=None, owned_cache=None, owned_groups=None, peer=None, allow_external_compile=False, allow_screenreader=False):
     processes = read(["/bin/ps", "-axo", PROCESS_COLUMNS])
     return foreign_work(external_processes(without_peer(processes, peer), owned_group, owned_groups),
                         owned_group, owned_cache,
-                        idle_daemon=gradle_daemon_idle, allow_external_compile=allow_external_compile)
+                        idle_daemon=gradle_daemon_idle, allow_external_compile=allow_external_compile,
+                        allow_screenreader=allow_screenreader)
 
 
-def check_foreign(owned_group=None, owned_cache=None, peer=None, allow_external_compile=False):
+def check_foreign(owned_group=None, owned_cache=None, peer=None, allow_external_compile=False, allow_screenreader=False):
     owned_groups = set()
-    reason = foreign_reason(owned_group, owned_cache, owned_groups, peer, allow_external_compile)
+    reason = foreign_reason(owned_group, owned_cache, owned_groups, peer, allow_external_compile, allow_screenreader)
     if reason:
         raise SafetyError(reason)
     return owned_groups
@@ -830,6 +861,11 @@ def options(argv, env):
     if pairing not in ("0", "1"):
         raise SafetyError("JERREADER_PAIRED_DEVICES must be 0 or 1")
     paired = pairing == "1"
+    screenreader = env.get("JERREADER_ALLOW_SCREENREADER_SIMULATOR", "0")
+    if screenreader not in ("0", "1"):
+        raise SafetyError("JERREADER_ALLOW_SCREENREADER_SIMULATOR must be 0 or 1")
+    if screenreader == "1" and (mode not in ("test", "ui-test", "android-test") or paired or external_exception == "1"):
+        raise SafetyError("Screenreader exception is only allowed for unpaired, monitored device tests")
     external_compile = env.get("JERREADER_ALLOW_EXTERNAL_COMPILE", "0")
     if external_compile not in ("0", "1"):
         raise SafetyError("JERREADER_ALLOW_EXTERNAL_COMPILE must be 0 or 1")
@@ -922,6 +958,7 @@ def options(argv, env):
                 udid=udid, destination=destination, dry=env.get("JERREADER_DRY_RUN") == "1",
                 queue_timeout=int(queue_timeout), simulator_keep=int(simulator_keep), android_scope=android_scope, android_variant=android_variant, gradle_continue=gradle_continue == "1", android_release_smoke=release_smoke == "1",
                 allow_high_load=load_exception == "1",
+                allow_screenreader=screenreader == "1",
                 allow_external_compile=external_compile == "1",
                 allow_external_activity=external_exception == "1")
 
@@ -998,13 +1035,20 @@ class Supervisor:
                 if lease and lease.get("pair_root") == str(ROOT) and time.time() <= lease["expires"] + SIMULATOR_KEEP_GRACE:
                     allowed = lease["udid"]
         # Never filter the Apple inventory down to just the destination.
-        return [d for d in devices if d["state"] != "Shutdown" and d["udid"].upper() != allowed]
+        others = [d for d in devices if d["state"] != "Shutdown" and d["udid"].upper() != allowed]
+        if (self.opts["allow_screenreader"] and len(others) == 1 and
+                str(others[0].get("name", "")).startswith("Screenreader") and
+                others[0]["udid"].upper() != self.opts["udid"]):
+            return []
+        return others
 
     def validate_destination(self, devices):
         if self.opts["udid"]:
             target = next((d for d in devices if d["udid"].upper() == self.opts["udid"]), None)
             if not target:
                 raise SafetyError("the selected simulator is missing/unavailable")
+            if self.opts["allow_screenreader"] and not str(target.get("name", "")).startswith("Jerreader "):
+                raise SafetyError("Screenreader exception requires a named Jerreader destination")
             if self.opts["paired"] and target.get("name") not in PAIRED_IOS:
                 raise SafetyError("paired Apple target must be the approved Jerreader iPhone or iPad")
 
@@ -1079,6 +1123,11 @@ class Supervisor:
         drop_simulator_lease()  # Taken: the detached reaper sees it gone and exits.
         if lease is None or time.time() > lease["expires"] + SIMULATOR_KEEP_GRACE:
             return
+        if self.opts["allow_screenreader"]:
+            # A stale lease is not proof of ownership of an external device.
+            if not any(d["udid"].upper() == lease["udid"] and str(d.get("name", "")).startswith("Jerreader ")
+                       for d in self.devices()):
+                return
         if self.opts["udid"] == lease["udid"]:
             state = simulator_state(lease["udid"], self.env)
             if state == "Booted":
@@ -1163,13 +1212,14 @@ class Supervisor:
                 self.owned_groups.update(owned_process_groups(group))
         else:
             cache = str(self.data / "SafeDerivedData") if group and not self.paired_android else None
-            self.owned_groups.update(check_foreign(group, cache, self.peer(), self.opts["allow_external_compile"]))
+            self.owned_groups.update(check_foreign(group, cache, self.peer(), self.opts["allow_external_compile"],
+                                                  self.opts["allow_screenreader"]))
         check_devices = self.opts["udid"] or not self.opts["allow_external_activity"]
         if check_devices and self.logdir and time.monotonic() >= self.next_inventory_check:
             unexpected = self.unexpected_devices(self.devices())
             if unexpected:
                 raise SafetyError("another simulator became active during validation")
-            self.next_inventory_check = time.monotonic() + (5 if self.opts["allow_external_compile"] else 15)
+            self.next_inventory_check = time.monotonic() + (5 if self.opts["allow_external_compile"] or self.opts["allow_screenreader"] else 15)
         return sample
 
     def preflight(self):
@@ -1197,7 +1247,8 @@ class Supervisor:
         if reason:
             return reason
         if not self.opts["allow_external_activity"]:
-            reason = foreign_reason(peer=self.peer(), allow_external_compile=self.opts["allow_external_compile"])
+            reason = foreign_reason(peer=self.peer(), allow_external_compile=self.opts["allow_external_compile"],
+                                    allow_screenreader=self.opts["allow_screenreader"])
             if reason:
                 return reason
         elif not self.opts["udid"]:
@@ -1925,9 +1976,12 @@ def main(argv):
             say("paired devices: monitored Jerreader Apple lane + two-core Android 5580 only")
         if opts["allow_high_load"]:
             say("explicit session exception: the settle wait between simulator/emulator phases ignores load; serial lock and other checks remain active")
+        if opts["allow_screenreader"]:
+            say("Single-command exception: one Screenreader simulator and identified Screenreader work only; "
+                "inventory every 5s; no Jerreader pairing")
         if opts["allow_external_compile"]:
             say("Apple test: other projects' Swift/Xcode compilation allowed for this command only; "
-                "external tests, Gradle, emulators and other iOS devices remain conflicts (inventory every 5s)")
+                "Gradle, other emulators and unapproved external devices or tests remain conflicts (inventory every 5s)")
         if opts["allow_external_activity"]:
             say("explicit session exception: unrelated builds/devices do not block this command; own jobs remain serial and cleanup only owns descendants/selected device")
         if Path.cwd().resolve() != ROOT or not (ROOT / "Jerreader.xcodeproj/project.pbxproj").is_file():
@@ -2068,6 +2122,7 @@ def main(argv):
                            reason=reason, last_health=supervisor.latest,
                            allow_high_load=supervisor.opts["allow_high_load"],
                            allow_external_activity=supervisor.opts["allow_external_activity"],
+                           allow_screenreader=supervisor.opts["allow_screenreader"],
                            allow_external_compile=supervisor.opts["allow_external_compile"],
                            paired_devices=opts["paired"], lock="android-device" if supervisor.paired_android else "host",
                            jobs=supervisor.opts["jobs"],
