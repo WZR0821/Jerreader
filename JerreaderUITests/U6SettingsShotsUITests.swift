@@ -31,17 +31,31 @@ final class U6SettingsShotsUITests: U6ShotsCase {
     /// Stop when a heading is visible, including headings for disabled groups.
     /// Smaller steps keep the next short group in the lazy list's accessibility tree.
     private func frameGroup(_ title: String) -> Bool {
+        // The lazy list can coalesce 间距 with its first row. Its fourth slider
+        // is always addressable and lies about 400 pt below the section title.
+        let spacing = title == "间距"
         let matches = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title))
         let height = app.frame.height
-        for _ in 0..<8 {
-            let header = matches.allElementsBoundByIndex.first
-            let y = (header?.frame.midY ?? height) / height
+        for step in 0..<8 {
+            let slider = element("readerDefaultsVerticalMargins")
+            let y: CGFloat
+            if spacing {
+                if step > 0 {
+                    let sample = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                    sample.name = "spacing-position-\(step)"
+                    sample.lifetime = .keepAlways
+                    add(sample)
+                }
+                y = slider.exists ? slider.frame.midY / height - 0.43 : 1
+            } else {
+                y = (matches.allElementsBoundByIndex.first?.frame.midY ?? height) / height
+            }
             if (0.14...0.36).contains(y) { return true }
             // A fast flick can skip a complete group when automatic backup is enabled.
             // Drag by its measured offset, hold to stop deceleration, then recheck.
             let distance = min(0.32, max(-0.32, y - 0.23))
             // Keep the initial touch off the font and spacing sliders.
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: distance < 0 ? 0.31 : 0.73))
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: spacing ? 0.5 : 0.04, dy: distance < 0 ? 0.31 : 0.71))
             let end = start.withOffset(CGVector(dx: 0, dy: -height * distance))
             start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.55)
             Thread.sleep(forTimeInterval: 0.4)
