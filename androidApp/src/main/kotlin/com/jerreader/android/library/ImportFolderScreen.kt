@@ -232,7 +232,6 @@ fun ImportFolderScreen(
     }
     JerreaderSheetDialog(
         title = "只看指定格式",
-        scene = true,
         onDismiss = model::close,
         allowMedium = false,
         actionLabel = null,

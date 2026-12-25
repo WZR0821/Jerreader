@@ -1052,7 +1052,6 @@ private fun BookEditDialog(
     }
     JerreaderSheetDialog(
         title = "管理书籍",
-        scene = true,
         onDismiss = onDismiss,
         allowMedium = false,
         actionLabel = "保存",
@@ -1174,7 +1173,6 @@ private fun BatchBookEditDialog(
         DialogDimAmount(IOS_DIALOG_DIM)
         JerreaderSheet(
             title = "批量整理",
-            scene = true,
             onDismiss = onDismiss,
             allowMedium = false,
             actionLabel = "应用",

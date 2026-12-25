@@ -1943,7 +1943,7 @@ private struct BookManagementView: View {
                 } header: { Text("整理").sectionTitle() }
             }
             .scrollContentBackground(.hidden)
-            .background(JerreaderCanvasBackground())
+            .background(JerreaderTheme.canvas)
             .navigationTitle("管理书籍")
             .navigationBarTitleDisplayMode(.inline)
             .disabled(isSaving)
@@ -2215,7 +2215,7 @@ private struct BatchBookManagementView: View {
             }
             .listStyle(.grouped)
             .padding(.horizontal, JerreaderTheme.pagePadding)
-            .settingsList()
+            .settingsList(flat: true)
             .navigationTitle("批量整理")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -3333,7 +3333,7 @@ private struct BookDirectoryBrowser: View {
             }
             .listStyle(.grouped)
             .padding(.horizontal, JerreaderTheme.pagePadding)
-            .settingsList()
+            .settingsList(flat: true)
             .navigationTitle("只看指定格式")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }

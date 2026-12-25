@@ -466,8 +466,9 @@ struct FetchedModelPicker: View {
 extension View {
     /// The look of the AI settings lists: inset groups on the Jerreader
     /// canvas with the system rows, a little tighter than the default.
-    func settingsList(icons: Bool = false) -> some View {
-        modifier(SettingsListStyle(icons: icons))
+    /// `flat` keeps the plain ground of the pages opened from the shelf.
+    func settingsList(icons: Bool = false, flat: Bool = false) -> some View {
+        modifier(SettingsListStyle(icons: icons, flat: flat))
     }
 
     /// A group title in a grouped list, without forced capitals and with less
@@ -505,7 +506,10 @@ enum ListMetrics {
 private struct SettingsListStyle: ViewModifier {
     @ScaledMetric private var rowHeight: CGFloat
 
-    init(icons: Bool) {
+    private let flat: Bool
+
+    init(icons: Bool, flat: Bool) {
+        self.flat = flat
         _rowHeight = ScaledMetric(wrappedValue: icons ? ListMetrics.iconRowHeight : ListMetrics.rowHeight,
                                   relativeTo: .body)
     }
@@ -517,7 +521,9 @@ private struct SettingsListStyle: ViewModifier {
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
             .scrollContentBackground(.hidden)
-            .background(JerreaderCanvasBackground())
+            .background {
+                if flat { JerreaderTheme.canvas.ignoresSafeArea() } else { JerreaderCanvasBackground() }
+            }
             .environment(\.defaultMinListRowHeight, rowHeight)
             .listSectionSpacing(ListMetrics.sectionSpacing)
             .environment(\.defaultMinListHeaderHeight, 0)
