@@ -76,6 +76,9 @@ enum U6ShotsSeed {
         let process = ProcessInfo.processInfo
         guard process.arguments.contains("--jerreader-learning-ui-fixture"),
               let text = process.environment["JERREADER_U6_SEED"] else { return nil }
+        #if targetEnvironment(simulator)
+        if process.arguments.contains("--jerreader-keyboard-probe") { U6KeyboardProbe.start() }
+        #endif
         do { return try JSONDecoder().decode(Seed.self, from: Data(text.utf8)) }
         catch { fatalError("u6-shots-seed.json: \(error)") }
     }()
@@ -495,5 +498,42 @@ private final class U6CannedProxy: URLProtocol {
     }
 
     override func stopLoading() {}
+}
+#endif
+
+#if DEBUG && targetEnvironment(simulator)
+/// The isolated menu check only. Never record the responder's value or any input.
+@MainActor
+private enum U6KeyboardProbe {
+    static var observer: NSObjectProtocol?
+    static var responderType: String?
+    static let url = FileManager.default.temporaryDirectory.appendingPathComponent("u6-menu-focus.txt")
+
+    static func start() {
+        try? "menu probe started\n".write(to: url, atomically: true, encoding: .utf8)
+        observer = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                logResponder()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { logResponder() }
+            }
+        }
+    }
+
+    static func logResponder() {
+        responderType = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.u6CaptureResponder(_:)), to: nil, from: nil, for: nil)
+        let line = "U6 keyboard visible, first responder = " + (responderType ?? "unresolved")
+        NSLog("%@", line)
+        let previous = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        try? (previous + line + "\n").write(to: url, atomically: true, encoding: .utf8)
+    }
+}
+
+private extension UIResponder {
+    @objc func u6CaptureResponder(_ sender: Any?) {
+        U6KeyboardProbe.responderType = String(reflecting: type(of: self))
+    }
 }
 #endif

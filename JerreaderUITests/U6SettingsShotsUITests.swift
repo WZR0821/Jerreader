@@ -28,6 +28,26 @@ final class U6SettingsShotsUITests: U6ShotsCase {
         }
     }
 
+    /// Stop when a heading is visible, including headings for disabled groups.
+    /// Smaller steps keep the next short group in the lazy list's accessibility tree.
+    private func frameGroup(_ title: String) -> Bool {
+        let matches = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title))
+        let height = app.frame.height
+        for _ in 0..<8 {
+            if let header = matches.allElementsBoundByIndex.first(where: {
+                $0.frame.midY > height * 0.12 && $0.frame.midY < height * 0.55
+            }) {
+                if header.frame.midY > height * 0.33 {
+                    _ = scroll(distance: min(0.22, header.frame.midY / height - 0.24))
+                }
+                return true
+            }
+            if !scroll(distance: 0.21) { break }
+        }
+        miss(title, "group heading is not visible")
+        return false
+    }
+
     func testReaderDefaults() {
         eachAppearance {
             open("readerDefaultsLink")
@@ -35,7 +55,7 @@ final class U6SettingsShotsUITests: U6ShotsCase {
             shot("G03", "reader-defaults")
             if !dark {
                 for (title, state) in [("字体与字号", "font"), ("间距", "spacing"), ("背景", "background"),
-                                       ("日文原版排版", "orientation")] where needsShot("G03", "reader-defaults", state) && section(title) {
+                                       ("日文原版排版", "orientation")] where needsShot("G03", "reader-defaults", state) && frameGroup(title) {
                     shot("G03", "reader-defaults", state)
                 }
             }
@@ -220,7 +240,7 @@ final class U6SettingsShotsUITests: U6ShotsCase {
             if tap(button("更多备份选项"), "more options") {
                 shot("G12", "backup", auto == "NO" ? "more" : "auto-on-more")
                 for (title, state) in [("自动策略", "policy"), ("自动备份范围", "scope"), ("手动备份", "manual")]
-                where section(title) {
+                where needsShot("G12", "backup", "\(prefix)-\(state)") && frameGroup(title) {
                     shot("G12", "backup", "\(prefix)-\(state)")
                 }
             }

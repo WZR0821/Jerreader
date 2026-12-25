@@ -607,7 +607,7 @@ final class U6ReaderShotsUITests: U6ShotsCase {
 
     /// Start clean, separate from the system color picker and its text fields.
     func testOutsideMenuKeyboard() {
-        open(.text)
+        open(.text, extra: ["--jerreader-keyboard-probe"])
         guard openSettings(), reveal(element("reader-window-outside-tap"), "点别处") else { return }
         let row = element("reader-window-outside-tap")
         let keyboard = app.keyboards.firstMatch
@@ -618,6 +618,25 @@ final class U6ReaderShotsUITests: U6ShotsCase {
         attachFrame("D50", "settings-translation", "outside-menu")
         XCTAssertTrue(button("直接查新的").exists, "outside-tap menu did not open")
         XCTAssertFalse(keyboard.exists, "keyboard opened with the outside-tap menu")
+        dismissReaderMenu()
+        guard tap(button(beginning: "翻译与 AI"), "翻译与 AI"),
+              tap(button(beginning: "翻译服务"), "翻译服务"),
+              wait(button("AI 代理"), "翻译服务菜单") else { return }
+        pause(1)
+        attachFrame("D51", "settings-translation-page", "service-menu")
+        XCTAssertFalse(keyboard.exists, "keyboard opened with the service menu")
+        dismissReaderMenu()
+        guard tap(button(beginning: "学习与 AI"), "学习与 AI"),
+              tap(element("learning-daily-cap"), "每日上限"),
+              wait(button("5 万"), "每日上限菜单") else { return }
+        pause(1)
+        attachFrame("D52", "settings-learning", "cap-menu")
+        XCTAssertFalse(keyboard.exists, "keyboard opened with the cap menu")
+    }
+
+    private func dismissReaderMenu() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09)).tap()
+        pause(0.6)
     }
 
     private func openTranslationPage(models: Bool = false) -> Bool {
