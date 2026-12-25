@@ -648,15 +648,16 @@ internal fun LibrarySortCapsule(
                 )
             }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        JerreaderMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             LibrarySortOrder.entries.forEach { order ->
-                DropdownMenuItem(
-                    text = { Text(order.title) },
+                JerreaderMenuItem(
+                    text = order.title,
                     onClick = {
                         expanded = false
                         onSelect(order)
                     },
-                    leadingIcon = { LibraryMenuCheck(order == selected) }
+                    lead = JerreaderMenuLead.CHECK,
+                    checked = order == selected
                 )
             }
         }

@@ -115,7 +115,10 @@ data class JerreaderColors(
     /** 墨: the dark end of a hero gradient. */
     val ink: Color = Color(0xFF1B2433),
     val isDark: Boolean = false
-)
+) {
+    /** iOS's system red: what a `Button(role: .destructive)` in a list, a menu or a confirmation is written in. */
+    val destructive: Color get() = if (isDark) Color(0xFFFF4245) else Color(0xFFFF383C)
+}
 
 /** `0xRRGGBB` as an opaque colour. */
 internal fun jerreaderHex(value: Long, alpha: Float = 1f): Color =

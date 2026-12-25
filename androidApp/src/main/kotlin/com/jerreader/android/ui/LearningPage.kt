@@ -1,7 +1,6 @@
 package com.jerreader.android.ui
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,8 +28,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +59,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jerreader.shared.ui.ExactSystemLineHeight
+import com.jerreader.shared.ui.JerreaderMenu
+import com.jerreader.shared.ui.JerreaderMenuItem
+import com.jerreader.shared.ui.JerreaderMenuLead
 import com.jerreader.shared.ui.StorePanelKind
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
@@ -477,36 +477,16 @@ internal fun <T> LearningMenuPicker(
             )
             if (showsChevron) JerreaderGlyph(JerreaderIcon.CHEVRON_UP_DOWN, palette.accent, Modifier.size(chevronSize))
         }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            shape = RoundedCornerShape(JerreaderRadius.control),
-            containerColor = palette.raisedPaper,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-            border = BorderStroke(0.75.dp, palette.line)
-        ) {
+        JerreaderMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = label(option),
-                            style = JerreaderLearningType.body,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
+                JerreaderMenuItem(
+                    text = label(option),
                     onClick = {
                         expanded = false
                         onSelect(option)
                     },
-                    leadingIcon = {
-                        Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-                            if (option == selected) {
-                                JerreaderGlyph(JerreaderIcon.CHECK, MaterialTheme.colorScheme.onSurface, Modifier.size(14.dp))
-                            }
-                        }
-                    }
+                    lead = JerreaderMenuLead.CHECK,
+                    checked = option == selected
                 )
             }
         }

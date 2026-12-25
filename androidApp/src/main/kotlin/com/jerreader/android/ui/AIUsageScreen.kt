@@ -43,6 +43,7 @@ import com.jerreader.android.usage.DeepSeekBalanceResult
 import com.jerreader.shared.translation.AIFeature
 import com.jerreader.shared.translation.AIUsageNumberFormat
 import com.jerreader.shared.translation.DeepSeekBalanceRules
+import com.jerreader.shared.ui.JerreaderConfirmPopover
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderSegmentedPicker
@@ -334,24 +335,20 @@ internal fun AIUsagePage(
                         "清空用量记录",
                         enabled = repository != null && (total.requests > 0 || events.isNotEmpty()),
                         destructive = true,
-                        modifier = Modifier.testTag("clearUsageButton")
+                        modifier = Modifier.testTag("clearUsageButton"),
+                        popover = {
+                            if (confirmClear) JerreaderConfirmPopover(
+                                "清空用量记录？",
+                                "本机记下的所有用量和明细都会删除，无法恢复。",
+                                action = "清空",
+                                destructive = true,
+                                onConfirm = { scope.launch { runCatching { repository?.clear() } } },
+                                onDismissRequest = { confirmClear = false }
+                            )
+                        }
                     ) { confirmClear = true }
                 }
             }
         }
-    }
-    if (confirmClear) {
-        com.jerreader.shared.ui.JerreaderAlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text("清空用量记录？") },
-            text = { Text("本机记下的所有用量和明细都会删除，无法恢复。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmClear = false
-                    scope.launch { runCatching { repository?.clear() } }
-                }) { Text("清空", color = aiRed()) }
-            },
-            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } }
-        )
     }
 }

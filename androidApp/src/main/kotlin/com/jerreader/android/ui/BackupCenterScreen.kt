@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,6 +55,9 @@ import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderIconTile
 import com.jerreader.shared.ui.JerreaderAlertDialog
+import com.jerreader.shared.ui.JerreaderMenu
+import com.jerreader.shared.ui.JerreaderMenuItem
+import com.jerreader.shared.ui.JerreaderMenuLead
 import com.jerreader.shared.ui.JerreaderPrimaryButton
 import com.jerreader.shared.ui.JerreaderRowSeparator
 import com.jerreader.shared.ui.JerreaderTintedButton
@@ -415,74 +416,6 @@ fun BackupCenterScreen(
         }
     }
 
-    pendingDeletion?.let { info ->
-        com.jerreader.shared.ui.JerreaderAlertDialog(
-            onDismissRequest = { pendingDeletion = null },
-            title = { Text("删除这份备份？") },
-            text = { Text("只删除这一个备份文件，不会删除书架或阅读数据。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val target = info
-                    pendingDeletion = null
-                    scope.launch {
-                        busy = true
-                        runCatching { graph.backupService.deleteBackup(target.name) }
-                            .onFailure { alert = BackupAlert("删除没有完成", backupErrorMessage(it)) }
-                        backups = runCatching { graph.backupService.listBackups() }
-                            .getOrDefault(emptyList())
-                        busy = false
-                    }
-                }) { Text("删除", color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeletion = null }) { Text("取消") }
-            }
-        )
-    }
-
-    pendingRestore?.let { info ->
-        com.jerreader.shared.ui.JerreaderAlertDialog(
-            onDismissRequest = { pendingRestore = null; restoringFolder = null },
-            title = { Text("从这份备份恢复？") },
-            text = {
-                val source = if (restoringFolder != null) {
-                    "将恢复所选文件夹中最新的一份备份，并尝试继续使用此文件夹。"
-                } else {
-                    "将恢复所选备份文件。"
-                }
-                Text(source + "恢复会校验文件并补齐缺少的数据；较新的本机阅读进度不会被较旧备份覆盖。备份不包含 API Key。")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val target = info
-                    val sourceFolder = restoringFolder
-                    restoringFolder = null
-                    pendingRestore = null
-                    scope.launch {
-                        alert = null
-                        restoreArchive(
-                            onBusy = { busy = it },
-                            onResult = ::restoreResult,
-                            onRestored = { result ->
-                                suggestedFolder = result.suggestedFolderUri?.let { uri ->
-                                    uri to (result.suggestedFolderName ?: "刚恢复的备份文件夹")
-                                }
-                            }
-                        ) {
-                            outlivingThisPage {
-                                if (sourceFolder != null) graph.backupService.restoreFromFolder(sourceFolder, target.name)
-                                else graph.backupService.restore(target.name)
-                            }
-                        }
-                        reload()
-                    }
-                }) { Text("开始恢复") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingRestore = null; restoringFolder = null }) { Text("取消") }
-            }
-        )
-    }
 
     alert?.let { current ->
         JerreaderAlertDialog(
@@ -709,17 +642,20 @@ private fun BackupArchiveRow(
                     ) {
                         JerreaderGlyph(JerreaderIcon.MORE_CIRCLE, accent.copy(alpha = if (enabled) 1f else 0.45f), Modifier.size(22.dp))
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text("导出副本") },
+                    JerreaderMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        JerreaderMenuItem(
+                            "导出副本",
                             onClick = { menuOpen = false; onExport() },
                             modifier = Modifier.testTag("backupRowExport"),
-                            leadingIcon = { JerreaderGlyph(JerreaderIcon.SHARE, MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp)) }
+                            lead = JerreaderMenuLead.ICON,
+                            icon = JerreaderIcon.SHARE
                         )
-                        DropdownMenuItem(
-                            text = { Text("删除", color = aiRed()) },
+                        JerreaderMenuItem(
+                            "删除",
                             onClick = { menuOpen = false; onDelete() },
-                            leadingIcon = { JerreaderGlyph(JerreaderIcon.TRASH, aiRed(), Modifier.size(18.dp)) }
+                            lead = JerreaderMenuLead.ICON,
+                            icon = JerreaderIcon.TRASH,
+                            destructive = true
                         )
                     }
                 }

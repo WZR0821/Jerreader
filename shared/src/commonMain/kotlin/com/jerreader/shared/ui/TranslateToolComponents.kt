@@ -2,7 +2,6 @@ package com.jerreader.shared.ui
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,8 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -222,10 +219,7 @@ fun <T> JerreaderInlineMenu(
     }
 }
 
-/**
- * The menu's choices, the current one checked as in an iOS picker menu. The
- * popup is a raised-paper panel with a hairline instead of a Material shadow.
- */
+/** The menu's choices, the current one with an accent check as in iOS's `Menu` of buttons. */
 @Composable
 private fun <T> JerreaderMenuOptions(
     expanded: Boolean,
@@ -234,40 +228,16 @@ private fun <T> JerreaderMenuOptions(
     onDismiss: () -> Unit,
     onSelect: (T) -> Unit
 ) {
-    val colors = LocalJerreaderColors.current
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(JerreaderRadius.control),
-        containerColor = colors.raisedPaper,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-        border = BorderStroke(0.75.dp, colors.line)
-    ) {
+    JerreaderMenu(expanded = expanded, onDismissRequest = onDismiss) {
         options.forEach { (value, title) ->
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = title,
-                        style = JerreaderLearningType.body,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                },
-                leadingIcon = {
-                    Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-                        if (value == selected) {
-                            JerreaderGlyph(
-                                icon = JerreaderIcon.CHECK,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                },
+            JerreaderMenuItem(
+                text = title,
                 onClick = {
                     onDismiss()
                     onSelect(value)
-                }
+                },
+                lead = JerreaderMenuLead.ICON,
+                checked = value == selected
             )
         }
     }

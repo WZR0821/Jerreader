@@ -30,8 +30,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -599,8 +597,9 @@ private fun SwipeActionRow(
             content()
         }
         if (onEdit != null) {
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("编辑批注") }, onClick = { menu = false; onEdit() })
+            JerreaderMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                JerreaderMenuItem("编辑批注", onClick = { menu = false; onEdit() },
+                    lead = JerreaderMenuLead.ICON, icon = JerreaderIcon.PENCIL)
             }
         }
     }

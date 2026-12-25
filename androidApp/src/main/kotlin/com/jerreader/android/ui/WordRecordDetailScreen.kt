@@ -449,15 +449,15 @@ private fun WordStatusHeader(
                 Text("状态", style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = palette.accent)
                 JerreaderGlyph(JerreaderIcon.CHEVRON_DOWN, palette.accent, Modifier.size(11.dp))
             }
-            NotebookMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
+            JerreaderMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 if (state.mark != MARK_KNOWN) {
-                    NotebookMenuItem("标为已掌握") { menuOpen = false; mark(MARK_KNOWN) }
+                    JerreaderMenuItem("标为已掌握", onClick = { menuOpen = false; mark(MARK_KNOWN) })
                 }
                 if (state.mark != MARK_IGNORED) {
-                    NotebookMenuItem("忽略这个词") { menuOpen = false; mark(MARK_IGNORED) }
+                    JerreaderMenuItem("忽略这个词", onClick = { menuOpen = false; mark(MARK_IGNORED) })
                 }
                 if (state.mark != null) {
-                    NotebookMenuItem("恢复自动") { menuOpen = false; mark(null) }
+                    JerreaderMenuItem("恢复自动", onClick = { menuOpen = false; mark(null) })
                 }
             }
         }

@@ -43,6 +43,7 @@ import com.jerreader.android.translation.AIProviderSettings
 import com.jerreader.android.translation.AIReasoningEffort
 import com.jerreader.android.translation.AndroidTranslationSettingsStore
 import com.jerreader.shared.translation.TranslationProviderMode
+import com.jerreader.shared.ui.JerreaderConfirmPopover
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderIconTile
@@ -839,31 +840,29 @@ private fun ProviderDetailPage(
                         "删除这个供应商",
                         enabled = !isActive,
                         destructive = true,
-                        modifier = Modifier.testTag("deleteProviderButton")
+                        modifier = Modifier.testTag("deleteProviderButton"),
+                        popover = {
+                            if (confirmDelete) JerreaderConfirmPopover(
+                                "删除 ${entry.displayName}？",
+                                "它的 API Key、地址和模型设置都会从本机移除，无法恢复。",
+                                action = "删除",
+                                destructive = true,
+                                onConfirm = {
+                                    try {
+                                        store.removeProvider(entryID)
+                                        onBack()
+                                    } catch (failure: Exception) {
+                                        error = AIProviderRequests.message(failure)
+                                        notice = null
+                                    }
+                                },
+                                onDismissRequest = { confirmDelete = false }
+                            )
+                        }
                     ) { confirmDelete = true }
                 }
             }
         }
-    }
-    if (confirmDelete) {
-        com.jerreader.shared.ui.JerreaderAlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("删除 ${entry.displayName}？") },
-            text = { Text("它的 API Key、地址和模型设置都会从本机移除，无法恢复。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    try {
-                        store.removeProvider(entryID)
-                        onBack()
-                    } catch (failure: Exception) {
-                        error = AIProviderRequests.message(failure)
-                        notice = null
-                    }
-                }) { Text("删除", color = aiRed()) }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } }
-        )
     }
 }
 
@@ -1232,28 +1231,27 @@ private fun ModelDetailPage(
                 }
             }
             AISection(footer = if (inUse) "正在用的模型不能删除，先换到别的模型。" else null) {
-                row { AIActionRow("删除这个模型", enabled = !inUse, destructive = true) { confirmDelete = true } }
+                row {
+                    AIActionRow("删除这个模型", enabled = !inUse, destructive = true, popover = {
+                        if (confirmDelete) JerreaderConfirmPopover(
+                            "删除 $shownTitle？",
+                            "只是从这个供应商的列表里移除，以后可以再添加。",
+                            action = "删除",
+                            destructive = true,
+                            onConfirm = {
+                                try {
+                                    store.changeProviders { it.removingModel(modelID, entryID) }
+                                    job?.cancel()
+                                    onBack()
+                                } catch (failure: Exception) {
+                                    error = AIProviderRequests.message(failure)
+                                }
+                            },
+                            onDismissRequest = { confirmDelete = false }
+                        )
+                    }) { confirmDelete = true }
+                }
             }
         }
-    }
-    if (confirmDelete) {
-        com.jerreader.shared.ui.JerreaderAlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("删除 $shownTitle？") },
-            text = { Text("只是从这个供应商的列表里移除，以后可以再添加。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    try {
-                        store.changeProviders { it.removingModel(modelID, entryID) }
-                        job?.cancel()
-                        onBack()
-                    } catch (failure: Exception) {
-                        error = AIProviderRequests.message(failure)
-                    }
-                }) { Text("删除", color = aiRed()) }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } }
-        )
     }
 }

@@ -14,9 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,8 +41,14 @@ import com.jerreader.android.translation.AIProviderEntry
 import com.jerreader.shared.ai.LearningAISettings
 import com.jerreader.shared.ai.LearningProactivity
 import com.jerreader.shared.ui.FormRowMinHeight
+import com.jerreader.shared.ui.JerreaderConfirmPopover
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
+import com.jerreader.shared.ui.JerreaderMenu
+import com.jerreader.shared.ui.JerreaderMenuDivider
+import com.jerreader.shared.ui.JerreaderMenuHeading
+import com.jerreader.shared.ui.JerreaderMenuItem
+import com.jerreader.shared.ui.JerreaderMenuLead
 import com.jerreader.shared.ui.JerreaderRowSeparator
 import com.jerreader.shared.ui.JerreaderUpDownChevron
 import com.jerreader.shared.ui.SettingsActionRow
@@ -118,6 +121,20 @@ internal fun LearningAISettingsPage(
         reload()
         books = runCatching { graph.database.bookDao().allBooks() }.getOrDefault(emptyList())
             .sortedBy { it.title }.map { it.id to it.title }
+    }
+
+    suspend fun eraseHistory(book: String?) {
+        cleared = try {
+            val removed = graph.database.withTransaction {
+                if (book == null) graph.readSentenceMaintenance.clearAll()
+                else graph.readSentenceMaintenance.clearBook(book)
+            }
+            context.getSharedPreferences("jerreader_learning", 0).edit()
+                .putBoolean("learning.sentenceBackfill.v1", true).apply()
+            "已清空 $removed 条"
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { "清空失败，请重试。" }
+        reload()
     }
 
     fun setSettings(change: (LearningAISettings) -> LearningAISettings) {
@@ -305,7 +322,17 @@ internal fun LearningAISettingsPage(
                 enabled = sentenceCount > 0,
                 destructive = true,
                 modifier = Modifier.testTag("learningAI-clearSentences"),
-                showDivider = books.isNotEmpty()
+                showDivider = books.isNotEmpty(),
+                popover = {
+                    if (confirmClear) JerreaderConfirmPopover(
+                        "清空读过的句子？",
+                        "清除对应的已译句和已译句复习安排。保留词句本、收藏、答题记录和独立的翻译缓存。要删除缓存，请到「备份与恢复」中清理。",
+                        action = "清空全部",
+                        destructive = true,
+                        onConfirm = { scope.launch { eraseHistory(null) } },
+                        onDismissRequest = { confirmClear = false }
+                    )
+                }
             )
             if (books.isNotEmpty()) {
                 SettingsMenuRow(
@@ -316,7 +343,19 @@ internal fun LearningAISettingsPage(
                     modifier = Modifier.testTag("learningAI-clearBook"),
                     showDivider = false,
                     // iOS `Menu("按书清空")`: an accent label, no value or chevron.
-                    menuLabel = true
+                    menuLabel = true,
+                    popover = {
+                        clearBook?.let { (id, title) ->
+                            JerreaderConfirmPopover(
+                                "清空《$title》读过的句子？",
+                                "清除对应的已译句和已译句复习安排。保留词句本、收藏、答题记录和独立的翻译缓存。要删除缓存，请到「备份与恢复」中清理。",
+                                action = "清空这本书",
+                                destructive = true,
+                                onConfirm = { scope.launch { eraseHistory(id) } },
+                                onDismissRequest = { clearBook = null }
+                            )
+                        }
+                    }
                 )
             }
         }
@@ -339,53 +378,6 @@ internal fun LearningAISettingsPage(
                 ) { Text("同意并继续") }
             },
             dismissButton = { TextButton(onClick = { askConsent = null; wantsAutoQuiz = false }) { Text("先不用") } }
-        )
-    }
-
-    suspend fun eraseHistory(book: String?) {
-        cleared = try {
-            val removed = graph.database.withTransaction {
-                if (book == null) graph.readSentenceMaintenance.clearAll()
-                else graph.readSentenceMaintenance.clearBook(book)
-            }
-            context.getSharedPreferences("jerreader_learning", 0).edit()
-                .putBoolean("learning.sentenceBackfill.v1", true).apply()
-            "已清空 $removed 条"
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { "清空失败，请重试。" }
-        reload()
-    }
-    if (confirmClear) {
-        com.jerreader.shared.ui.JerreaderAlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text("清空读过的句子？") },
-            text = { Text("清除对应的已译句和已译句复习安排。保留词句本、收藏、答题记录和独立的翻译缓存。要删除缓存，请到「备份与恢复」中清理。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmClear = false
-                    scope.launch {
-                        eraseHistory(null)
-                    }
-                }) { Text("清空全部", color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } }
-        )
-    }
-
-    clearBook?.let { (id, title) ->
-        com.jerreader.shared.ui.JerreaderAlertDialog(
-            onDismissRequest = { clearBook = null },
-            title = { Text("清空《$title》读过的句子？") },
-            text = { Text("清除对应的已译句和已译句复习安排。保留词句本、收藏、答题记录和独立的翻译缓存。要删除缓存，请到「备份与恢复」中清理。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    clearBook = null
-                    scope.launch {
-                        eraseHistory(id)
-                    }
-                }) { Text("清空这本书", color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { clearBook = null }) { Text("取消") } }
         )
     }
 }
@@ -433,24 +425,22 @@ internal fun TranslationCacheStorageGroup(graph: AppGraph) {
             enabled = count > 0,
             modifier = Modifier.testTag("storage-cacheClear"),
             showDivider = false,
-            destructive = true
-        )
-    }
-    if (confirm) {
-        com.jerreader.shared.ui.JerreaderAlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text("清理翻译缓存？") },
-            text = { Text("包括缓存下来的讲解。书架、词句本和收藏不受影响。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirm = false
-                    scope.launch {
-                        runCatching { graph.translationCache.clear() }.onSuccess { note = "已清理 $it 条" }
-                        count = runCatching { graph.translationCache.entryCount() }.getOrDefault(0)
-                    }
-                }) { Text("清理", color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } }
+            destructive = true,
+            popover = {
+                if (confirm) JerreaderConfirmPopover(
+                    "清理翻译缓存？",
+                    "包括缓存下来的讲解。书架、词句本和收藏不受影响。",
+                    action = "清理",
+                    destructive = true,
+                    onConfirm = {
+                        scope.launch {
+                            runCatching { graph.translationCache.clear() }.onSuccess { note = "已清理 $it 条" }
+                            count = runCatching { graph.translationCache.entryCount() }.getOrDefault(0)
+                        }
+                    },
+                    onDismissRequest = { confirm = false }
+                )
+            }
         )
     }
 }
@@ -470,18 +460,8 @@ private fun LearningModelRow(
 ) {
     var expanded by remember { mutableStateOf(false) }
     @Composable
-    fun choice(label: String, checked: Boolean, pick: () -> Unit) {
-        DropdownMenuItem(
-            text = { Text(label, style = MaterialTheme.typography.bodyLarge) },
-            onClick = { expanded = false; pick() },
-            leadingIcon = {
-                Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-                    if (checked) JerreaderGlyph(JerreaderIcon.CHECK, MaterialTheme.colorScheme.onSurface, Modifier.size(14.dp))
-                }
-            },
-            modifier = Modifier.semantics { selected = checked }
-        )
-    }
+    fun choice(label: String, checked: Boolean, lead: JerreaderMenuLead, pick: () -> Unit) =
+        JerreaderMenuItem(label, onClick = { expanded = false; pick() }, lead = lead, checked = checked)
     Column(modifier.fillMaxWidth()) {
         Box {
             Row(
@@ -500,17 +480,16 @@ private fun LearningModelRow(
                 )
                 JerreaderUpDownChevron(MaterialTheme.colorScheme.primary, Modifier.padding(start = 4.2.dp).size(13.dp))
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                choice("跟随翻译所用的", providerId.isEmpty()) { onSelect("", "") }
+            JerreaderMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                // iOS keeps the check's room in a group only while something in it is checked.
+                fun lead(any: Boolean) = if (any) JerreaderMenuLead.ICON else JerreaderMenuLead.NONE
+                choice("跟随翻译所用的", providerId.isEmpty(), lead(providerId.isEmpty())) { onSelect("", "") }
                 entries.forEach { entry ->
-                    HorizontalDivider()
-                    Text(
-                        entry.displayName,
-                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp).semantics { heading() },
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    val group = lead(entry.models.any { providerId == entry.id && model == it.id })
+                    JerreaderMenuDivider()
+                    JerreaderMenuHeading(entry.displayName, group)
                     entry.models.forEach { option ->
-                        choice(option.id, providerId == entry.id && model == option.id) { onSelect(entry.id, option.id) }
+                        choice(option.id, providerId == entry.id && model == option.id, group) { onSelect(entry.id, option.id) }
                     }
                 }
             }

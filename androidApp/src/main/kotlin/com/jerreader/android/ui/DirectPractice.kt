@@ -14,6 +14,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontFamily
+import com.jerreader.shared.ui.JerreaderMenu
+import com.jerreader.shared.ui.JerreaderMenuItem
 import com.jerreader.shared.ui.StorePanelKind
 import com.jerreader.shared.ui.storePanel
 import com.jerreader.shared.ui.LocalJerreaderReduceMotion
@@ -174,10 +176,10 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
             if (lines.isNotEmpty()) {
                 Box(Modifier.weight(1f)) {
                     TextButton(colors = labelColors, onClick = { menu = true }) { Text(if (filter == null) "按书练" else filtered.firstOrNull()?.title ?: "清除筛选", style = labelStyle, maxLines = 1) }
-                    DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem({ Text("全部书籍") }, { filter = null; menu = false })
+                    JerreaderMenu(menu, { menu = false }) {
+                        JerreaderMenuItem("全部书籍", { filter = null; menu = false })
                         lines.filter { it.bookId != null }.distinctBy { it.bookId }.forEach { item ->
-                            DropdownMenuItem({ Text(item.title ?: "未命名") }, { filter = item.bookId; menu = false })
+                            JerreaderMenuItem(item.title ?: "未命名", { filter = item.bookId; menu = false })
                         }
                     }
                 }
@@ -438,10 +440,10 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                             } })
                             else if (alternatives.isNotEmpty()) Box {
                                 PracticeButton("选择出处", { choose = true })
-                                DropdownMenu(choose, { choose = false }) {
+                                JerreaderMenu(choose, { choose = false }) {
                                     alternatives.forEachIndexed { i, place ->
-                                        DropdownMenuItem({ Text((i+1).toString() + " · " + (place.title ?: "未命名") +
-                                            (place.page?.let { " · 第 " + (it + 1) + " 页" } ?: "")) }, {
+                                        JerreaderMenuItem((i+1).toString() + " · " + (place.title ?: "未命名") +
+                                            (place.page?.let { " · 第 " + (it + 1) + " 页" } ?: ""), {
                                             choose = false
                                             save {
                                                 if (!openLearningSource(context, graph, requireNotNull(place.bookId), place.locator, place.region, place.page))

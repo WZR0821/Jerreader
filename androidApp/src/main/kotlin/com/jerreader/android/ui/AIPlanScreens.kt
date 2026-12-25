@@ -67,6 +67,7 @@ import com.jerreader.android.translation.chatgptplan.ChatGPTPlanAccount
 import com.jerreader.android.translation.chatgptplan.ChatGPTPlanError
 import com.jerreader.android.translation.chatgptplan.ChatGPTPlanSignIn
 import com.jerreader.shared.translation.TranslationProviderMode
+import com.jerreader.shared.ui.JerreaderConfirmPopover
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderIconTile
@@ -796,7 +797,22 @@ internal fun ChatGPTPlanDetailPage(
                             "退出登录",
                             enabled = !busy,
                             destructive = true,
-                            modifier = Modifier.testTag("planSignOut")
+                            modifier = Modifier.testTag("planSignOut"),
+                            popover = {
+                                if (confirmSignOut) JerreaderConfirmPopover(
+                                    "退出 ChatGPT 登录？",
+                                    "本机删除登录信息，并请 OpenAI 作废这次登录。模型列表会保留，重新登录后接着用。",
+                                    action = "退出登录",
+                                    destructive = true,
+                                    onConfirm = {
+                                        perform {
+                                            ChatGPTPlanActions.signOut(store)
+                                            notice = "已退出 ChatGPT 登录。"
+                                        }
+                                    },
+                                    onDismissRequest = { confirmSignOut = false }
+                                )
+                            }
                         ) { confirmSignOut = true }
                     }
                 } else {
@@ -856,42 +872,21 @@ internal fun ChatGPTPlanDetailPage(
                         "删除这个供应商",
                         enabled = !isActive && !busy,
                         destructive = true,
-                        modifier = Modifier.testTag("deleteProviderButton")
+                        modifier = Modifier.testTag("deleteProviderButton"),
+                        popover = {
+                            if (confirmDelete) JerreaderConfirmPopover(
+                                "删除 ChatGPT 套餐？",
+                                "会退出登录，并从本机移除它的模型设置。",
+                                action = "删除",
+                                destructive = true,
+                                onConfirm = { remove() },
+                                onDismissRequest = { confirmDelete = false }
+                            )
+                        }
                     ) { confirmDelete = true }
                 }
             }
         }
-    }
-    if (confirmSignOut) {
-        com.jerreader.shared.ui.JerreaderAlertDialog(
-            onDismissRequest = { confirmSignOut = false },
-            title = { Text("退出 ChatGPT 登录？") },
-            text = { Text("本机删除登录信息，并请 OpenAI 作废这次登录。模型列表会保留，重新登录后接着用。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmSignOut = false
-                    perform {
-                        ChatGPTPlanActions.signOut(store)
-                        notice = "已退出 ChatGPT 登录。"
-                    }
-                }) { Text("退出登录", color = aiRed()) }
-            },
-            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("取消") } }
-        )
-    }
-    if (confirmDelete) {
-        com.jerreader.shared.ui.JerreaderAlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("删除 ChatGPT 套餐？") },
-            text = { Text("会退出登录，并从本机移除它的模型设置。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    remove()
-                }) { Text("删除", color = aiRed()) }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } }
-        )
     }
 }
 

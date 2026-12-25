@@ -526,7 +526,13 @@ private fun CardActions(
     if (anchor != null && !expanded) return
     val coordinates = anchor?.coordinates?.takeIf { it.isAttached }
     if (coordinates == null) {
-        DropdownMenu(expanded = expanded, onDismissRequest = dismiss) { content() }
+        val pageDensity = LocalDensity.current
+        DropdownMenu(expanded = expanded, onDismissRequest = dismiss, shape = RoundedCornerShape(18.dp),
+            containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp, shadowElevation = 6.dp) {
+            CompositionLocalProvider(LocalDensity provides pageDensity) {
+                Column(Modifier.width(248.dp)) { content() }
+            }
+        }
         return
     }
     val card = coordinates.boundsInWindow()

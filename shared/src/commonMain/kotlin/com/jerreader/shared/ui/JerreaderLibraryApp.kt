@@ -40,8 +40,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -456,19 +454,19 @@ fun JerreaderLibraryApp(
             Box {
                 LibraryToolbarButton(JerreaderIcon.MORE, { isLibraryMenuExpanded = true },
                     modifier = Modifier.semantics { contentDescription = "书架更多操作" }, glass = false)
-                DropdownMenu(expanded = isLibraryMenuExpanded, onDismissRequest = { isLibraryMenuExpanded = false }) {
-                    LibraryMenuHeading("排序方式")
+                JerreaderMenu(expanded = isLibraryMenuExpanded, onDismissRequest = { isLibraryMenuExpanded = false }) {
                     LibrarySortOrder.entries.forEach { order ->
-                        DropdownMenuItem(text = { Text(order.title) }, onClick = {
+                        JerreaderMenuItem(order.title, onClick = {
                             booksSortOrder = order
                             comicsSortOrder = order
                             isLibraryMenuExpanded = false
-                        }, leadingIcon = { LibraryMenuCheck(order == sortOrder) })
+                        }, lead = JerreaderMenuLead.CHECK, checked = order == sortOrder)
                     }
-                    HorizontalDivider()
+                    JerreaderMenuDivider()
                     LibraryShelfKind.entries.forEach { kind ->
-                        DropdownMenuItem(text = { Text(kind.batchTitle) }, enabled = unfiltered[kind].orEmpty().isNotEmpty(),
-                            onClick = { selectShelf(kind); isBatchEditing = true; isLibraryMenuExpanded = false })
+                        JerreaderMenuItem(kind.batchTitle, enabled = unfiltered[kind].orEmpty().isNotEmpty(),
+                            onClick = { selectShelf(kind); isBatchEditing = true; isLibraryMenuExpanded = false },
+                            lead = JerreaderMenuLead.CHECK)
                     }
                 }
             }
@@ -516,52 +514,39 @@ fun JerreaderLibraryApp(
                         )
                         // iOS's ⋯ menu: the section's folders and formats, then
                         // its sort order and 批量整理 (2.5.0).
-                        DropdownMenu(expanded = isLibraryMenuExpanded, onDismissRequest = { isLibraryMenuExpanded = false }) {
+                        JerreaderMenu(expanded = isLibraryMenuExpanded, onDismissRequest = { isLibraryMenuExpanded = false }) {
+                            @Composable
+                            fun choice(title: String, checked: Boolean, pick: () -> Unit) = JerreaderMenuItem(
+                                title, onClick = { pick(); isLibraryMenuExpanded = false },
+                                lead = JerreaderMenuLead.CHECK, checked = checked
+                            )
                             if (categories.isNotEmpty()) {
-                                LibraryMenuHeading("文件夹")
-                                DropdownMenuItem(
-                                    text = { Text(shelfKind.allFolderTitle) },
-                                    onClick = { setCategory(shelfKind, null); isLibraryMenuExpanded = false },
-                                    leadingIcon = { LibraryMenuCheck(selectedCategory == null) }
-                                )
+                                JerreaderMenuHeading("文件夹")
+                                choice(shelfKind.allFolderTitle, selectedCategory == null) { setCategory(shelfKind, null) }
                                 categories.forEach { category ->
-                                    DropdownMenuItem(
-                                        text = { Text(category) },
-                                        onClick = { setCategory(shelfKind, category); isLibraryMenuExpanded = false },
-                                        leadingIcon = { LibraryMenuCheck(selectedCategory == category) }
-                                    )
+                                    choice(category, selectedCategory == category) { setCategory(shelfKind, category) }
                                 }
-                                HorizontalDivider()
+                                JerreaderMenuDivider()
                             }
                             if (formatOptions.isNotEmpty()) {
-                                LibraryMenuHeading("格式")
-                                DropdownMenuItem(
-                                    text = { Text("全部格式") },
-                                    onClick = { setFormat(shelfKind, null); isLibraryMenuExpanded = false },
-                                    leadingIcon = { LibraryMenuCheck(selectedFormat == null) }
-                                )
+                                JerreaderMenuHeading("格式")
+                                choice("全部格式", selectedFormat == null) { setFormat(shelfKind, null) }
                                 formatOptions.forEach { format ->
-                                    DropdownMenuItem(
-                                        text = { Text(LibraryShelfPolicy.formatLabel(format)) },
-                                        onClick = { setFormat(shelfKind, format); isLibraryMenuExpanded = false },
-                                        leadingIcon = { LibraryMenuCheck(selectedFormat == format) }
-                                    )
+                                    choice(LibraryShelfPolicy.formatLabel(format), selectedFormat == format) {
+                                        setFormat(shelfKind, format)
+                                    }
                                 }
-                                HorizontalDivider()
+                                JerreaderMenuDivider()
                             }
-                            LibraryMenuHeading("排序方式")
+                            JerreaderMenuHeading("排序方式")
                             LibrarySortOrder.entries.forEach { order ->
-                                DropdownMenuItem(text = { Text(order.title) }, onClick = {
-                                    setSortOrder(shelfKind, order); isLibraryMenuExpanded = false
-                                }, leadingIcon = { LibraryMenuCheck(order == sortOrder) })
+                                choice(order.title, order == sortOrder) { setSortOrder(shelfKind, order) }
                             }
                             // 批量整理 is an action, not a fourth sort order.
-                            HorizontalDivider()
-                            DropdownMenuItem(text = { Text(shelfKind.batchTitle) }, enabled = sectionBooks.isNotEmpty(), onClick = {
+                            JerreaderMenuDivider()
+                            JerreaderMenuItem(shelfKind.batchTitle, enabled = sectionBooks.isNotEmpty(), onClick = {
                                 isBatchEditing = true; isLibraryMenuExpanded = false
-                            }, leadingIcon = {
-                                JerreaderGlyph(JerreaderIcon.CHECKLIST, MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp))
-                            })
+                            }, lead = JerreaderMenuLead.CHECK, icon = JerreaderIcon.CHECKLIST)
                         }
                     }
                     }
@@ -981,29 +966,6 @@ private fun LibrarySearchField(value: String, onValueChange: (String) -> Unit) {
             ) { JerreaderGlyph(JerreaderIcon.CLOSE, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(16.dp)) }
         }
     }
-}
-
-/** The tick of a menu row, on the leading side as iOS 26 draws it; an unticked row keeps the same inset. */
-@Composable
-internal fun LibraryMenuCheck(chosen: Boolean) {
-    if (chosen) JerreaderGlyph(JerreaderIcon.CHECK, MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp))
-    else Spacer(Modifier.size(18.dp))
-}
-
-/**
- * A group's small title in the shelf's ⋯ menu (文件夹, 格式, 排序方式): a
- * heading, not a greyed-out item.
- */
-@Composable
-private fun LibraryMenuHeading(title: String) {
-    Text(
-        title,
-        style = MaterialTheme.typography.labelMedium,
-        color = jerreaderPalette.secondaryText,
-        modifier = Modifier
-            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp)
-            .semantics { heading() }
-    )
 }
 
 private const val MESSAGE_DISPLAY_MILLIS = 3_000L

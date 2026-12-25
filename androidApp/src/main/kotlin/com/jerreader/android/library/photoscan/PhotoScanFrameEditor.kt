@@ -1,8 +1,6 @@
 package com.jerreader.android.library.photoscan
 
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.ui.layout.Layout
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
@@ -78,6 +76,8 @@ import com.jerreader.shared.scan.PhotoScanPage
 import com.jerreader.shared.scan.PhotoScanRules
 import com.jerreader.shared.ui.JerreaderAccent
 import com.jerreader.shared.ui.JerreaderColors
+import com.jerreader.shared.ui.JerreaderMenu
+import com.jerreader.shared.ui.JerreaderMenuItem
 import com.jerreader.shared.ui.LocalJerreaderColors
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
@@ -479,14 +479,14 @@ private fun BottomBar(
                         .padding(horizontal = 8.dp, vertical = 10.dp)
                         .testTag("photoFrame.presets")
                 )
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = colors.raisedPaper) {
+                JerreaderMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     listOfNotNull(
                         Triple("自动", "photoFrame.auto", onAuto),
                         Triple("整张", "photoFrame.full", onFull),
                         Triple("AI 建议", "photoFrame.ai", onAi).takeIf { hasAi }
                     ).forEach { (name, tag, action) ->
-                        DropdownMenuItem(
-                            text = { Text(name, color = Color.White) },
+                        JerreaderMenuItem(
+                            text = name,
                             onClick = { menu = false; action() },
                             modifier = Modifier.testTag(tag)
                         )

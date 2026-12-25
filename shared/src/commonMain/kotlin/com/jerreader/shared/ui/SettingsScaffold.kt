@@ -29,8 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -382,7 +380,9 @@ fun <T> SettingsMenuRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     showDivider: Boolean = true,
-    menuLabel: Boolean = false
+    menuLabel: Boolean = false,
+    /** Asks about the choice; it points at the row's title, as on iOS. */
+    popover: (@Composable () -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxWidth()) {
@@ -395,18 +395,23 @@ fun <T> SettingsMenuRow(
                     .padding(rowPadding),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    title,
-                    modifier = Modifier.weight(1f).padding(end = 12.dp),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (!enabled) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else if (menuLabel) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
+                Box(Modifier.weight(1f)) {
+                    Box {
+                        Text(
+                            title,
+                            modifier = Modifier.padding(end = 12.dp),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (!enabled) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else if (menuLabel) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                        popover?.invoke()
                     }
-                )
+                }
                 Text(
                     options.firstOrNull { it.first == selected }?.second.orEmpty(),
                     style = MaterialTheme.typography.bodyLarge,
@@ -417,14 +422,17 @@ fun <T> SettingsMenuRow(
                     modifier = Modifier.padding(start = 4.2.dp).size(13.dp)
                 )
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            JerreaderMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { (value, label) ->
-                    DropdownMenuItem(
-                        text = { Text(label, style = MaterialTheme.typography.bodyLarge) },
+                    JerreaderMenuItem(
+                        text = label,
                         onClick = {
                             expanded = false
                             onSelect(value)
-                        }
+                        },
+                        // A `Picker` checks the current choice; a `Menu` of actions has nothing to check.
+                        lead = if (menuLabel) JerreaderMenuLead.NONE else JerreaderMenuLead.CHECK,
+                        checked = value == selected
                     )
                 }
             }
@@ -707,7 +715,9 @@ fun SettingsActionRow(
     /** A destructive `Button(role: .destructive)`: red while enabled. */
     destructive: Boolean = false,
     /** A spinner at the trailing end while the row's work runs. */
-    working: Boolean = false
+    working: Boolean = false,
+    /** The [JerreaderConfirmPopover] the row asks with; it points at the row's words, as on iOS. */
+    popover: (@Composable () -> Unit)? = null
 ) {
     SettingsRowFrame(
         modifier = modifier,
@@ -717,22 +727,27 @@ fun SettingsActionRow(
         // the separator under it starting at 64, as in [SettingsLabelRow].
         dividerStart = if (icon != null) 64.dp else 20.dp
     ) {
-        icon?.let {
-            JerreaderGlyph(it, MaterialTheme.colorScheme.primary, Modifier.padding(start = 4.dp, end = 20.dp).size(20.dp))
-        }
-        Text(
-            title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (disclosureExpanded != null) {
-                MaterialTheme.colorScheme.onSurface
-            } else if (enabled && destructive) {
-                MaterialTheme.colorScheme.error
-            } else if (enabled) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
+        Box {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                icon?.let {
+                    JerreaderGlyph(it, MaterialTheme.colorScheme.primary, Modifier.padding(start = 4.dp, end = 20.dp).size(20.dp))
+                }
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (disclosureExpanded != null) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else if (enabled && destructive) {
+                        jerreaderPalette.destructive
+                    } else if (enabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
             }
-        )
+            popover?.invoke()
+        }
         if (working) {
             Spacer(Modifier.weight(1f))
             androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)

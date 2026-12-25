@@ -1,5 +1,9 @@
 package com.jerreader.android.ui
 
+import com.jerreader.shared.ui.JerreaderMenu
+import com.jerreader.shared.ui.JerreaderMenuDivider
+import com.jerreader.shared.ui.JerreaderMenuItem
+import com.jerreader.shared.ui.JerreaderMenuLead
 import com.jerreader.shared.ui.readerAnswerDisplay
 import com.jerreader.android.data.toDomain
 import android.content.Context
@@ -62,8 +66,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import com.jerreader.shared.ui.SettingsValueRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -457,33 +459,36 @@ private fun NotebookWordsList(
                             modifier = Modifier.testTag("notebook-filter-menu"),
                             tint = MaterialTheme.colorScheme.onSurface
                         )
-                        NotebookMenu(expanded = filterOpen, onDismiss = { filterOpen = false }) {
+                        JerreaderMenu(expanded = filterOpen, onDismissRequest = { filterOpen = false }) {
                             NotebookWordMenuFilter.entries.forEach { filter ->
-                                NotebookMenuItem(filter.title, selected = menu == filter) {
+                                JerreaderMenuItem(filter.title, onClick = {
                                     filterOpen = false
                                     onMenu(filter)
-                                }
+                                }, lead = JerreaderMenuLead.ICON, checked = menu == filter)
                             }
-                            androidx.compose.material3.HorizontalDivider(color = palette.line)
-                            NotebookMenuItem("级别：${level ?: "全部"}（点一下换）", selected = level != null) {
+                            JerreaderMenuDivider()
+                            // iOS keeps the check's room in a group only while something in it is checked.
+                            val group = if (level != null || wordSource != NotebookWordSource.ALL) JerreaderMenuLead.ICON
+                                else JerreaderMenuLead.NONE
+                            JerreaderMenuItem("级别：${level ?: "全部"}（点一下换）", onClick = {
                                 filterOpen = false
                                 onLevel(NOTEBOOK_LEVEL_CYCLE[(NOTEBOOK_LEVEL_CYCLE.indexOf(level) + 1) % NOTEBOOK_LEVEL_CYCLE.size])
-                            }
-                            NotebookMenuItem("来源：${wordSource.title}（点一下换）", selected = wordSource != NotebookWordSource.ALL) {
+                            }, lead = group, checked = level != null)
+                            JerreaderMenuItem("来源：${wordSource.title}（点一下换）", onClick = {
                                 filterOpen = false
                                 onWordSource(NotebookWordSource.entries[(wordSource.ordinal + 1) % NotebookWordSource.entries.size])
-                            }
+                            }, lead = group, checked = wordSource != NotebookWordSource.ALL)
                             if (menu != NotebookWordMenuFilter.RECENT && rows.isNotEmpty()) {
-                                NotebookMenuItem("这些我都认识（${rows.size}）") {
+                                JerreaderMenuItem("这些我都认识（${rows.size}）", onClick = {
                                     filterOpen = false
                                     askKnowAll = true
-                                }
+                                }, lead = group)
                             }
                             if (menu == NotebookWordMenuFilter.RECENT) {
-                                NotebookMenuItem("清空历史", destructive = true) {
+                                JerreaderMenuItem("清空历史", onClick = {
                                     filterOpen = false
                                     onAskClearHistory()
-                                }
+                                }, lead = group, destructive = true)
                             }
                         }
                     }
@@ -713,15 +718,15 @@ private fun NotebookWordCard(
                 item.cropFileName?.let { crop -> LearningCropImage(graph, crop, thumbnail = true) }
             }
         }
-        NotebookMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
-            if (recent) NotebookMenuItem(toggleTitle) {
+        JerreaderMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            if (recent) JerreaderMenuItem(toggleTitle, onClick = {
                 menuOpen = false
                 toggle()
-            }
-            NotebookMenuItem(deleteTitle, destructive = true) {
+            }, lead = JerreaderMenuLead.ICON, icon = if (item.isFavorite) JerreaderIcon.STAR_SLASH else JerreaderIcon.STAR_OUTLINE)
+            JerreaderMenuItem(deleteTitle, onClick = {
                 menuOpen = false
                 delete()
-            }
+            }, lead = JerreaderMenuLead.ICON, icon = if (recent) JerreaderIcon.TRASH else JerreaderIcon.STAR_SLASH, destructive = true)
         }
     }
 }
@@ -772,12 +777,12 @@ private fun NotebookSentencesList(
                             modifier = Modifier.testTag("notebook-source-menu"),
                             tint = MaterialTheme.colorScheme.onSurface
                         )
-                        NotebookMenu(expanded = sourceOpen, onDismiss = { sourceOpen = false }) {
+                        JerreaderMenu(expanded = sourceOpen, onDismissRequest = { sourceOpen = false }) {
                             NotebookSentenceSource.entries.forEach { choice ->
-                                NotebookMenuItem(choice.title, selected = source == choice) {
+                                JerreaderMenuItem(choice.title, onClick = {
                                     sourceOpen = false
                                     onSource(choice)
-                                }
+                                }, lead = JerreaderMenuLead.ICON, checked = source == choice)
                             }
                         }
                     }
@@ -912,11 +917,11 @@ private fun NotebookSentenceCard(
                 }
             }
         }
-        NotebookMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
-            NotebookMenuItem("取消收藏", destructive = true) {
+        JerreaderMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            JerreaderMenuItem("取消收藏", onClick = {
                 menuOpen = false
                 delete()
-            }
+            }, lead = JerreaderMenuLead.ICON, icon = JerreaderIcon.STAR_SLASH, destructive = true)
         }
     }
 }
@@ -1147,12 +1152,12 @@ private fun NotebookExportButton(enabled: Boolean, onExport: (NotebookExportForm
             modifier = Modifier.testTag("notebook-export-menu"),
             enabled = enabled
         )
-        NotebookMenu(expanded = open, onDismiss = { open = false }) {
+        JerreaderMenu(expanded = open, onDismissRequest = { open = false }) {
             NotebookExportFormat.entries.forEach { format ->
-                NotebookMenuItem(format.menuTitle, icon = format.icon()) {
+                JerreaderMenuItem(format.menuTitle, onClick = {
                     open = false
                     onExport(format)
-                }
+                }, lead = JerreaderMenuLead.ICON, icon = format.icon())
             }
         }
     }
@@ -1193,48 +1198,6 @@ internal fun NotebookOutlineButton(
             maxLines = 1
         )
     }
-}
-
-/** The notebook's menus, drawn like the translator's: raised paper with a hairline and no Material shadow. */
-@Composable
-internal fun NotebookMenu(
-    expanded: Boolean,
-    onDismiss: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val palette = jerreaderPalette
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(JerreaderRadius.control),
-        containerColor = palette.raisedPaper,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-        border = BorderStroke(0.75.dp, palette.line),
-        content = content
-    )
-}
-
-/** One menu entry in body text; the chosen one carries a check, destructive ones are vermilion. */
-@Composable
-internal fun NotebookMenuItem(
-    title: String,
-    icon: JerreaderIcon? = null,
-    selected: Boolean = false,
-    destructive: Boolean = false,
-    onClick: () -> Unit
-) {
-    val palette = jerreaderPalette
-    val tint = if (destructive) palette.vermilion else MaterialTheme.colorScheme.onSurface
-    DropdownMenuItem(
-        text = { Text(title, style = JerreaderLearningType.body, color = tint) },
-        onClick = onClick,
-        leadingIcon = when {
-            icon != null -> ({ JerreaderGlyph(icon, tint, Modifier.size(17.dp)) })
-            selected -> ({ JerreaderGlyph(JerreaderIcon.CHECK, tint, Modifier.size(15.dp)) })
-            else -> null
-        }
-    )
 }
 
 /** A clock that only ticks once a minute: due counts never need finer resolution. */

@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -294,10 +292,10 @@ private fun <T> TranslationCardLanguageMenu(
                 JerreaderGlyph(JerreaderIcon.CHEVRON_DOWN, MaterialTheme.colorScheme.onSurface, Modifier.size(9.dp))
             }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        JerreaderMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { (value, text) ->
-                DropdownMenuItem(
-                    text = { Text(text) },
+                JerreaderMenuItem(
+                    text = text,
                     onClick = {
                         expanded = false
                         onSelect(value)
@@ -305,11 +303,8 @@ private fun <T> TranslationCardLanguageMenu(
                     modifier = Modifier
                         .testTag(optionTag(value))
                         .semantics { if (value == selected) stateDescription = "当前" },
-                    trailingIcon = if (value == selected) {
-                        { JerreaderGlyph(JerreaderIcon.CHECK, palette.accent, Modifier.size(16.dp)) }
-                    } else {
-                        null
-                    }
+                    lead = JerreaderMenuLead.CHECK,
+                    checked = value == selected
                 )
             }
         }

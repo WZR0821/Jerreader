@@ -39,13 +39,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import com.jerreader.shared.ui.ExactSystemLineHeight
 import com.jerreader.shared.ui.FormCardRadius
+import com.jerreader.shared.ui.JerreaderMenu
+import com.jerreader.shared.ui.JerreaderMenuItem
+import com.jerreader.shared.ui.JerreaderMenuLead
 import com.jerreader.shared.ui.withSystemLineHeights
 import androidx.compose.runtime.Composable
 import com.jerreader.shared.ui.LocalDockClearance
@@ -441,18 +442,23 @@ internal fun AIActionRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     destructive: Boolean = false,
+    /** The `JerreaderConfirmPopover` the row asks with; it points at the row's words, as on iOS. */
+    popover: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
     AIRow(modifier = modifier, onClick = onClick, enabled = enabled) {
-        Text(
-            title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = when {
-                !enabled -> aiTertiary()
-                destructive -> aiRed()
-                else -> MaterialTheme.colorScheme.primary
-            }
-        )
+        Box {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = when {
+                    !enabled -> aiTertiary()
+                    destructive -> jerreaderPalette.destructive
+                    else -> MaterialTheme.colorScheme.primary
+                }
+            )
+            popover?.invoke()
+        }
     }
 }
 
@@ -911,19 +917,16 @@ internal fun <T> AIMenuRow(
             JerreaderUpDownChevron(tint, Modifier.size(width = 9.2.dp, height = 13.dp), endInset = 2.dp)
         }
         Box(Modifier.align(Alignment.BottomEnd).padding(end = 20.dp)) {
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            JerreaderMenu(expanded = open, onDismissRequest = { open = false }) {
                 options.forEach { (value, label) ->
-                    DropdownMenuItem(
-                        text = { Text(label) },
+                    JerreaderMenuItem(
+                        text = label,
                         onClick = {
                             open = false
                             if (value != selected) onSelect(value)
                         },
-                        trailingIcon = if (value == selected) {
-                            { JerreaderGlyph(JerreaderIcon.CHECK, MaterialTheme.colorScheme.primary, Modifier.size(16.dp)) }
-                        } else {
-                            null
-                        }
+                        lead = JerreaderMenuLead.CHECK,
+                        checked = value == selected
                     )
                 }
             }

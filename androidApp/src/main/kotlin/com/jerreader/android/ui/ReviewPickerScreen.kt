@@ -10,6 +10,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
+import com.jerreader.shared.ui.JerreaderMenu
+import com.jerreader.shared.ui.JerreaderMenuItem
+import com.jerreader.shared.ui.JerreaderMenuLead
 import com.jerreader.shared.ui.storePanel
 import com.jerreader.shared.ui.jerreaderPalette
 import androidx.compose.foundation.lazy.LazyColumn
@@ -103,9 +106,10 @@ internal fun ReviewPickerScreen(graph: AppGraph, start: (String?, List<ReviewCan
                             Spacer(Modifier.width(6.dp))
                             JerreaderGlyph(JerreaderIcon.CHEVRON_DOWN, LocalContentColor.current, Modifier.size(14.dp))
                         }
-                        DropdownMenu(expanded, { expanded = false }) {
+                        JerreaderMenu(expanded, { expanded = false }) {
                             for ((id, title) in listOf("" to "全部书籍") + shelf)
-                                DropdownMenuItem({ Text(title) }, { book = id; expanded = false })
+                                JerreaderMenuItem(title, { book = id; expanded = false },
+                                    lead = JerreaderMenuLead.CHECK, checked = id == book)
                         }
                     }
                     ReviewFilters(listOf("" to "全部", "word" to "词", "sentence" to "句子", "grammar" to "语法"), kind) { kind = it }
