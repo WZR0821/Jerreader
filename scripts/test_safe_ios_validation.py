@@ -17,6 +17,20 @@ import safe_ios_validation as guard
 UDID = "01234567-89AB-CDEF-0123-456789ABCDEF"
 
 
+class ProcessDiagnostics(unittest.TestCase):
+    def test_ps_status_is_recorded_without_retry_or_fallback(self):
+        command = ["/bin/ps", "-axo", guard.PROCESS_COLUMNS]
+        for error, message in (
+            (subprocess.CalledProcessError(2, command), "exit=2"),
+            (subprocess.TimeoutExpired(command, 30), "timeout=30s, no exit code"),
+            (OSError(5, "I/O"), "errno=5, no exit code"),
+        ):
+            with self.subTest(message=message), patch.object(subprocess, "check_output", side_effect=error) as run:
+                with self.assertRaisesRegex(guard.MonitorUnavailable, message):
+                    guard.read(command)
+                run.assert_called_once_with(command, text=True, stderr=subprocess.PIPE, timeout=30, env=None)
+
+
 def good_sample():
     return dict(cpus=8, load=3, memory_free=60, pressure=1, disk_gib=80, throttled=False)
 

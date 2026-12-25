@@ -160,7 +160,15 @@ def read(command, env=None):
         return subprocess.check_output(command, text=True, stderr=subprocess.PIPE,
                                        timeout=MONITOR_COMMAND_TIMEOUT, env=env).strip()
     except (OSError, subprocess.SubprocessError) as error:
-        raise MonitorUnavailable("health/configuration command failed: " + shlex.join(command)) from error
+        detail = ""
+        if command and command[0] == "/bin/ps":
+            if isinstance(error, subprocess.CalledProcessError):
+                detail = f" (exit={error.returncode})"
+            elif isinstance(error, subprocess.TimeoutExpired):
+                detail = f" (timeout={error.timeout}s, no exit code)"
+            elif isinstance(error, OSError):
+                detail = f" (errno={error.errno}, no exit code)"
+        raise MonitorUnavailable("health/configuration command failed: " + shlex.join(command) + detail) from error
 
 
 def parse_health(cpus, loads, memory, pressure, thermal, free_bytes, *, vm_thermal=None):

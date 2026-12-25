@@ -35,6 +35,19 @@ class DevicePlans(unittest.TestCase):
             self.assertEqual(android.u6_limit("u6", [test], 240), 240)
         self.assertEqual(android.u6_limit("u6", [selected[-1]], 900), 240)
 
+    def test_u6_resume_excludes_only_named_completed_retake_methods(self):
+        opts = {"mode": "android-test", "android_scope": "u6"}
+        env = {"JERREADER_U6_RETAKE": "1"}
+        selected = android.u6_round(env)
+        key = "JERREADER_U6_RETAKE_COMPLETED"
+        env[key] = ",".join(selected[:4])
+        self.assertEqual(guard.named_device_tests(opts, env), selected[4:])
+        self.assertEqual(android.u6_round(env), selected[4:])
+        self.assertEqual(android.u6_round({key: selected[0]}), android.U6_ROUND)
+        for bad in ("typo", selected[0] + "," + selected[0], ",".join(selected)):
+            with self.assertRaises(ValueError):
+                android.u6_round({**env, key: bad})
+
     def test_private_fixture_identity_covers_direct_runner_and_album(self):
         for field in ("LAYOUT_PDF_PATH", "BOX_FIXTURES", "RUBY_EPUB_PATH", "RUBY_EPUB_RESOURCE",
                       "RUBY_FIXTURE_PATH", "RUBY_FIXTURE_BASE64", "LAYOUT_EPUB_PATH",

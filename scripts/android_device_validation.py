@@ -267,10 +267,19 @@ U6_RETAKE_METHODS = {
 def u6_round(env):
     if env.get("JERREADER_U6_RETAKE") != "1":
         return list(U6_ROUND)
-    return [U6_FIFTY] + [
+    selected = [U6_FIFTY] + [
         f"parity.U6{area}ShotsTest#{method}"
         for area, methods in U6_RETAKE_METHODS.items() for method in methods.split()
     ]
+    # A safety stop can leave a partial run. Omit only explicitly listed,
+    # previously verified methods. Neither the order nor the limits change.
+    completed = env.get("JERREADER_U6_RETAKE_COMPLETED", "")
+    if not completed:
+        return selected
+    done = completed.split(",")
+    if len(set(done)) != len(done) or not set(done) < set(selected):
+        raise ValueError("Completed methods must be a unique, proper subset of the U6 retake")
+    return [method for method in selected if method not in done]
 
 
 def u6_limit(scope, names, normal):
