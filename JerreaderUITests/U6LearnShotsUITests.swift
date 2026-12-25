@@ -691,6 +691,7 @@ final class U6LearnShotsUITests: U6ShotsCase {
 
     func testReviewPicker() {
         eachAppearance {
+            guard needsShot("Q12", "review-picker") || (!dark && needsShot("Q12", "review-picker", "empty")) else { return }
             open()
             guard tap(element("today-manual-review"), "自己选") else { return }
             wait(element("review-manual-start"), "picker")
@@ -699,7 +700,7 @@ final class U6LearnShotsUITests: U6ShotsCase {
                 if tap(labelled("食べる"), "pick a card") { pause(); shot("Q12", "review-picker", "checked") }
                 if tap(button("语法"), "语法 filter") { pause(); shot("Q12", "review-picker", "grammar") }
                 if tap(button(beginning: "按书"), "按书"), tap(button("春天的河流"), "没有卡片的书"),
-                   wait(labelled("这个范围内还没有卡片。"), "复习空范围") {
+                   wait(text("这个范围内还没有卡片。"), "复习空范围") {
                     shot("Q12", "review-picker", "empty")
                 }
             }
