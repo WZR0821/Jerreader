@@ -157,7 +157,7 @@ fun GrammarNotebookScreen(graph: AppGraph) {
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (_: Exception) { error = "删除失败，请重试。" }
                 }
-            }) { Text("删除", color = palette.vermilion) } })
+            }) { Text("删除", color = palette.destructive) } })
     }
     editing?.let { draft -> GrammarNoteEditor(draft, graph.learningRecords) { editing = null } }
 }

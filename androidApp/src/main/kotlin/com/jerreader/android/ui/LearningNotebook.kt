@@ -1471,7 +1471,7 @@ internal fun QuizNoteEditor(graph: AppGraph, row: LearningAnswer, close: () -> U
     }
     if (remove) com.jerreader.shared.ui.JerreaderAlertDialog(onDismissRequest = { remove = false },
         title = { Text("只删除这条笔记，保留原题、讲解和评分。") },
-        confirmButton = { TextButton(onClick = { remove = false; save(null) }) { Text("删除笔记", color = androidx.compose.material3.MaterialTheme.colorScheme.error) } },
+        confirmButton = { TextButton(onClick = { remove = false; save(null) }) { Text("删除笔记", color = com.jerreader.shared.ui.jerreaderPalette.destructive) } },
         dismissButton = { TextButton(onClick = { remove = false }) { Text("取消") } })
 }
 
@@ -1556,7 +1556,7 @@ internal fun CardNoteButton(graph: AppGraph, seed: PersonalCardNote, preview: Bo
     if (deleting) com.jerreader.shared.ui.JerreaderAlertDialog(
         onDismissRequest = { deleting = false },
         title = { Text("只删除这条笔记，保留收藏和进度。") },
-        confirmButton = { TextButton(onClick = { deleting = false; save(true) }) { Text("删除笔记", color = androidx.compose.material3.MaterialTheme.colorScheme.error) } },
+        confirmButton = { TextButton(onClick = { deleting = false; save(true) }) { Text("删除笔记", color = com.jerreader.shared.ui.jerreaderPalette.destructive) } },
         dismissButton = { TextButton(onClick = { deleting = false }) { Text("取消") } }
     )
 }

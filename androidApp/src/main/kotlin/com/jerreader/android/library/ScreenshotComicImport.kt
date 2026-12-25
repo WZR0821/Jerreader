@@ -49,7 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Button
+import com.jerreader.shared.ui.JerreaderPrimaryButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -573,7 +573,7 @@ private fun ScreenshotFailurePage(message: String, model: ScreenshotComicImportV
         ) {
             JerreaderGlyph(JerreaderIcon.WARNING, colors.secondaryText, Modifier.size(34.dp))
             Text(message, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
-            Button(onClick = model::cancel) { Text("好") }
+            JerreaderPrimaryButton("好", onClick = model::cancel, fullWidth = false)
         }
     }
 }
@@ -624,7 +624,9 @@ private fun ScreenshotWritingOverlay(stage: ScreenshotComicImportViewModel.Stage
                     progress = { if (stage.total > 0) (stage.done.toFloat() / stage.total).coerceIn(0f, 1f) else 0f },
                     modifier = Modifier.width(200.dp),
                     color = colors.accent,
-                    trackColor = colors.accentFill
+                    trackColor = colors.accentFill,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
                 )
             }
             Text(if (saving) "正在保存…" else "正在生成漫画", style = MaterialTheme.typography.titleMedium)

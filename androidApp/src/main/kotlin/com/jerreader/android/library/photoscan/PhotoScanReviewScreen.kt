@@ -135,7 +135,7 @@ fun PhotoScanScreen(
             text = { Text("已处理的页面会丢掉，原照片不受影响。") },
             confirmButton = {
                 TextButton(onClick = model::discardBatch, modifier = Modifier.testTag("photoScan.discard")) {
-                    Text("放弃", color = MaterialTheme.colorScheme.error)
+                    Text("放弃", color = LocalJerreaderColors.current.destructive)
                 }
             },
             dismissButton = { TextButton(onClick = { model.isConfirmingDiscard = false }) { Text("继续编辑") } }
@@ -412,10 +412,12 @@ private fun PhotoScanProgressCard(text: String, fraction: Float?) {
                 progress = { fraction },
                 modifier = Modifier.fillMaxWidth(),
                 color = colors.accent,
-                trackColor = colors.accentFill
+                trackColor = colors.accentFill,
+                gapSize = 0.dp,
+                drawStopIndicator = {}
             )
         } else {
-            LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.accentFill)
+            LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.accentFill, gapSize = 0.dp)
         }
     }
 }

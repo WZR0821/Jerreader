@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.jerreader.android.library.photoscan.PhotoImageIO
 import com.jerreader.shared.learning.ReaderPracticeRules
 import com.jerreader.shared.scan.*
+import com.jerreader.shared.ui.SettingsSlider
 import com.jerreader.shared.ui.JerreaderDisclosureChevron
 import com.jerreader.shared.ui.JerreaderSegmentedPicker
 import com.jerreader.shared.ui.JerreaderSheetDialog
@@ -357,8 +358,11 @@ private fun EditSlider(label: String, value: Float, range: ClosedFloatingPointRa
     var sliding by remember { mutableStateOf<Float?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label)
-        Slider(sliding ?: value, { sliding = it }, modifier = Modifier.weight(1f).testTag("edit-$label"),
-            valueRange = range, onValueChangeFinished = { sliding?.let(onChange); sliding = null })
+        SettingsSlider(
+            value = sliding ?: value, range = range, steps = 0, onValueChange = { sliding = it },
+            accessibilityLabel = label, modifier = Modifier.weight(1f).testTag("edit-$label"),
+            onValueChangeFinished = { sliding?.let(onChange); sliding = null }
+        )
         if (showsValue) Text("%.2f".format(sliding ?: value))
     }
 }

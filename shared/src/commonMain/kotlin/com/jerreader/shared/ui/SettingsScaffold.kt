@@ -558,19 +558,22 @@ fun SettingsBareSliderRow(
 /** The settings slider: a white 28-point thumb on a 4-point accent track. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsSlider(
+fun SettingsSlider(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     steps: Int,
     onValueChange: (Float) -> Unit,
-    accessibilityLabel: String
+    accessibilityLabel: String,
+    modifier: Modifier = Modifier,
+    onValueChangeFinished: (() -> Unit)? = null
 ) {
     Slider(
+        onValueChangeFinished = onValueChangeFinished,
         value = value,
         onValueChange = onValueChange,
         valueRange = range,
         steps = steps,
-        modifier = Modifier.semantics { contentDescription = accessibilityLabel },
+        modifier = modifier.semantics { contentDescription = accessibilityLabel },
         thumb = {
             Box(Modifier.size(28.dp).shadow(2.dp, CircleShape).clip(CircleShape).background(Color.White))
         },

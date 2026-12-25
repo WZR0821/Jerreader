@@ -1,6 +1,14 @@
 package com.jerreader.android.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -84,9 +92,28 @@ internal fun QuizReviewResult(
             Text("答错或用过提示", style = JerreaderLearningType.headline)
             for (row in rows) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = row.id !in unchecked, onCheckedChange = { checked ->
-                        unchecked = if (checked) unchecked - row.id else unchecked + row.id
-                    }, enabled = !added && !busy, modifier = Modifier.testTag("quiz-select-" + row.question.position))
+                    val checked = row.id !in unchecked
+                    val enabled = !added && !busy
+                    Box(
+                        Modifier.size(44.dp).testTag("quiz-select-" + row.question.position)
+                            .alpha(if (enabled) 1f else 0.4f)
+                            .semantics { contentDescription = (if (checked) "取消选择" else "选择") + row.label }
+                            .toggleable(value = checked, enabled = enabled, role = Role.Checkbox) {
+                                unchecked = if (it) unchecked - row.id else unchecked + row.id
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val ink = MaterialTheme.colorScheme.onSurface
+                        val shape = RoundedCornerShape(4.dp)
+                        Box(
+                            Modifier.size(18.dp).then(
+                                if (checked) Modifier.background(ink, shape) else Modifier.border(1.5.dp, ink, shape)
+                            ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (checked) JerreaderGlyph(JerreaderIcon.CHECK, MaterialTheme.colorScheme.surface, Modifier.size(12.dp))
+                        }
+                    }
                     Row(Modifier.weight(1f).clickable { detail = row }, verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

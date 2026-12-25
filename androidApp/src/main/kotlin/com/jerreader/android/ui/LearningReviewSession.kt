@@ -469,7 +469,7 @@ fun ReviewSessionScreen(
         com.jerreader.shared.ui.JerreaderAlertDialog(onDismissRequest = { resetting = null }, title = { Text("重置复习进度？") },
             text = { Text("“" + word.surfaceForm + "”会从新词开始，保留收藏、历史评级、手动标记和暂停状态。") },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { resetting = null }) { Text("取消") } },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { resetting = null; saveManaged(word, null) }) { Text("确认重置", color = androidx.compose.material3.MaterialTheme.colorScheme.error) } })
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { resetting = null; saveManaged(word, null) }) { Text("确认重置", color = com.jerreader.shared.ui.jerreaderPalette.destructive) } })
     }
     val continueBookId = remember(votes, shelfIds) { reviewContinueBookId(votes, shelfIds) }
 

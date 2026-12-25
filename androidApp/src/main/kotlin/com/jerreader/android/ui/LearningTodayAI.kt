@@ -191,7 +191,7 @@ fun TodayAIBlock(
         onDismissRequest = { confirmClear = false },
         title = { Text("清除演示数据？") },
         text = { Text("演示题组、建议、收藏和复习进度将移除。真实收藏与笔记保留。") },
-        confirmButton = { TextButton(onClick = { confirmClear = false; writeDemo(true) }) { Text("确认清除", color = androidx.compose.material3.MaterialTheme.colorScheme.error) } },
+        confirmButton = { TextButton(onClick = { confirmClear = false; writeDemo(true) }) { Text("确认清除", color = com.jerreader.shared.ui.jerreaderPalette.destructive) } },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } }
     )
     if (demoWriteFailed) {

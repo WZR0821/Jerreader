@@ -688,7 +688,7 @@ private fun QuizPlay(
         var confirmRemoval by remember(current.id) { mutableStateOf(false) }
         if (confirmRemoval) com.jerreader.shared.ui.JerreaderAlertDialog(onDismissRequest = { confirmRemoval = false },
             title = { Text("移除此题？") }, text = { Text("此题将从当前题组和成绩中移除。已保存的笔记会保留。") },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmRemoval = false; advance(true) }) { Text("确认移除", color = androidx.compose.material3.MaterialTheme.colorScheme.error) } },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmRemoval = false; advance(true) }) { Text("确认移除", color = com.jerreader.shared.ui.jerreaderPalette.destructive) } },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmRemoval = false }) { Text("取消") } })
         LearningPage(modifier) {
             failure?.let { message -> item { Text(message, color = jerreaderPalette.vermilion) } }
@@ -731,7 +731,7 @@ private fun QuizQuestionPage(
     var confirmRemoval by remember { mutableStateOf(false) }
     if (confirmRemoval) com.jerreader.shared.ui.JerreaderAlertDialog(onDismissRequest = { confirmRemoval = false },
         title = { Text("移除此题？") }, text = { Text("此题将从当前题组和成绩中移除。已保存的笔记会保留。") },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmRemoval = false; onRemove() }) { Text("确认移除", color = androidx.compose.material3.MaterialTheme.colorScheme.error) } },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmRemoval = false; onRemove() }) { Text("确认移除", color = com.jerreader.shared.ui.jerreaderPalette.destructive) } },
         dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmRemoval = false }) { Text("取消") } })
     val startedAt = remember { System.currentTimeMillis() }
     var answer by remember { mutableStateOf(feedback) }
