@@ -148,7 +148,7 @@ struct EPUBReaderScreen: View {
                     bottomChromeHeight: bottomChromeHeight,
                     onOpenSettings: {
                         opensTranslationSettings = true
-                        isShowingSettings = true
+                        openReaderSettings()
                     }
                 )
                 .transition(translationLayerTransition)
@@ -645,6 +645,14 @@ struct EPUBReaderScreen: View {
         .accessibilityIdentifier(ReaderTitleButtonAccessibility.identifier)
     }
 
+    /// Readium's page takes the first responder as it appears and keeps it under a
+    /// sheet; a menu opened in 阅读设置 then brought up the software keyboard. The
+    /// app takes no key presses from the page, so it lets go before the sheet opens.
+    private func openReaderSettings() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        isShowingSettings = true
+    }
+
     /// 阅读导航 opens on 目录, or on 书签 for a comic.
     private func openReaderNavigation() {
         model.dismissTranslation()  // 2.10.0: opening 目录 closes the window.
@@ -700,7 +708,7 @@ struct EPUBReaderScreen: View {
             chromeButton(systemImage: "textformat") {
                 model.dismissTranslation()  // 2.10.0: opening 设置 closes the window.
                 opensTranslationSettings = false
-                isShowingSettings = true
+                openReaderSettings()
             }
             .accessibilityLabel("阅读设置")
         }
