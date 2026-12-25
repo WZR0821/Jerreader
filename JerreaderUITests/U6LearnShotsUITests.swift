@@ -391,29 +391,43 @@ final class U6LearnShotsUITests: U6ShotsCase {
             open("词句本")
             tap(text("食べる"), "食べる")
             popup(element("word-status-menu"), "N07", "word-status", "default")
-            guard tap(button("个人笔记与标签"), "个人笔记与标签") else { return }
-            wait(button("保存修改"), "note editor")
-            shot("N10", "personal-note")
-            let editor = app.textViews.firstMatch
-            if tap(editor, "note text") {
-                editor.typeText("早饭时想起来的词。#动词")
-                pause()
-                if !dark { shot("N10", "personal-note", "keyboard") }
-                tap(button("保存修改"), "保存修改")
-                pause(1.5)
-            }
-            if !button("保存修改").exists { tap(button("个人笔记与标签"), "note again") }
-            if !dark, tap(button("删除笔记"), "删除笔记") {
-                pause()
-                shot("N10", "personal-note", "delete-confirm")
-                cancel()
-            }
+            guard capturePersonalNote() else { return }
             back()
             back()
             if tap(segment("notebook-segments", "笔记"), "笔记") {
                 pause()
                 shot("N11", "notes")
             }
+        }
+    }
+
+    private func capturePersonalNote() -> Bool {
+        guard tap(button("个人笔记与标签"), "个人笔记与标签") else { return false }
+        wait(button("保存修改"), "note editor")
+        shot("N10", "personal-note")
+        let editor = app.textViews.firstMatch
+        if tap(editor, "note text") {
+            editor.typeText("早饭时想起来的词。#动词")
+            pause()
+            if !dark { shot("N10", "personal-note", "keyboard") }
+            tap(button("保存修改"), "保存修改")
+            pause(1.5)
+        }
+        if !button("保存修改").exists { tap(button("个人笔记与标签"), "note again") }
+        if !dark, tap(button("删除笔记"), "删除笔记") {
+            pause()
+            shot("N10", "personal-note", "delete-confirm")
+            cancel()
+        }
+        return true
+    }
+
+    func testPersonalNoteHeadings() {
+        eachAppearance {
+            open("词句本")
+            guard tap(text("食べる"), "食べる"),
+                  wait(element("word-status-menu"), "word detail") else { return }
+            _ = capturePersonalNote()
         }
     }
 
@@ -605,6 +619,15 @@ final class U6LearnShotsUITests: U6ShotsCase {
             guard wait(element("quiz-next"), "next after first answer") else { return }
             remainingQuestions(onlyMissing: true)
         }
+    }
+
+    // Partial captures keep the original demo questions, split by appearance and destination.
+    func testAnswerNoteLight() { firstQuestion(includeNotes: true) }
+
+    func testWeakPointLight() {
+        firstQuestion(includeNotes: false)
+        guard wait(element("quiz-next"), "next after first answer") else { return }
+        remainingQuestions(onlyMissing: true)
     }
 
     // MARK: 复习卡
