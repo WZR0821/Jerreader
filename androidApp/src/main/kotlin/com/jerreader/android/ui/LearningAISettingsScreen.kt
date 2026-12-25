@@ -47,6 +47,7 @@ import com.jerreader.shared.ui.FormRowMinHeight
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderRowSeparator
+import com.jerreader.shared.ui.JerreaderUpDownChevron
 import com.jerreader.shared.ui.SettingsActionRow
 import com.jerreader.shared.ui.SettingsGroup
 import com.jerreader.shared.ui.SettingsMenuRow
@@ -490,13 +491,14 @@ private fun LearningModelRow(
             ) {
                 Text(
                     "学习用的模型", Modifier.padding(end = 12.dp),
-                    style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary
+                    style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     value, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End,
+                    color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.End,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
+                JerreaderUpDownChevron(MaterialTheme.colorScheme.primary, Modifier.padding(start = 4.2.dp).size(13.dp))
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 choice("跟随翻译所用的", providerId.isEmpty()) { onSelect("", "") }

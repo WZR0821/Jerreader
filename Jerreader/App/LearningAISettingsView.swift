@@ -135,7 +135,16 @@ struct LearningAISettingsView: View {
                     }
                 }
             } label: {
-                LabeledContent("学习用的模型") { Text(modelSummary).lineLimit(1).foregroundStyle(JerreaderTheme.secondaryText) }
+                // Drawn as the 每日上限 row above it, a menu picker: only the value and its arrows are tinted.
+                LabeledContent {
+                    HStack(spacing: 5) {
+                        Text(modelSummary).lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.medium)).accessibilityHidden(true)
+                    }
+                    .foregroundStyle(JerreaderTheme.accent)
+                } label: {
+                    Text("学习用的模型").foregroundStyle(JerreaderTheme.text)
+                }
             }
             .accessibilityIdentifier("learning-model")
             NavigationLink("AI 大模型") { AIModelsView(store: translationSettings).settingsSubpage() }
