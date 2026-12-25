@@ -114,6 +114,8 @@ abstract class U6ShotsCase {
             "G07" -> state in setOf("cap-menu", "model-menu", "reminder")
             "G10", "G12" -> true
             "G16" -> state == "default"
+            "H09" -> state == "default"
+            "H10", "H10a", "H10b" -> true
             "H03", "H04", "H05", "H06", "H07", "H08", "H11", "H18", "H19", "H20", "H21" -> true
             "S02", "S03", "S08" -> true
             "S06" -> dark
@@ -128,6 +130,7 @@ abstract class U6ShotsCase {
             "D12", "D13", "D15" -> true
             "D25" -> state == "detail"
             "D31" -> state == "unknown"
+            "D43", "D44", "D45", "D53" -> true
             "D50" -> state == "outside-menu"
             "D51" -> state.startsWith("scroll-")
             "D52" -> name == "settings-learning"

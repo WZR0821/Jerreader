@@ -255,7 +255,11 @@ class LearningUiFixtureActivity : ComponentActivity() {
                                 .jerreaderCanvasBackground(home = intent.getBooleanExtra("storeBackgroundOnly", false)))
                         } else if (intent.getBooleanExtra("contextual", false)) {
                             ContextualLookupSheet(
-                                input = ContextualLookupInput(intent.getStringExtra("word") ?: "食べました", "昨日、家でご飯を食べました。", LanguageCode.JAPANESE),
+                                input = ContextualLookupInput(
+                                    intent.getStringExtra("word") ?: "食べました",
+                                    intent.getStringExtra("wordContext") ?: "昨日、家でご飯を食べました。",
+                                    LanguageCode.JAPANESE
+                                ),
                                 dictionary = { graph.offlineDictionary.japaneseChinese },
                                 lookup = com.jerreader.shared.lexical.MockLexicalLookupService(),
                                 explanationService = object : com.jerreader.shared.translation.ContextExplanationService {

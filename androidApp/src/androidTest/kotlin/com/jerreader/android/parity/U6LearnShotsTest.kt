@@ -756,9 +756,11 @@ class U6LearnShotsTest : U6ShotsCase() {
     fun contextualLookup() = eachAppearance {
         val intent = Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
             .putExtra("contextual", true).putExtra("dark", dark)
+            .putExtra("word", "匂い").putExtra("wordContext", "図書館の扉を開けると、紙の匂いがふわりと広がった。")
         ActivityScenario.launch<LearningUiFixtureActivity>(intent).use {
-            if (waitUntil(20) { containing("食べました") != null }) {
-                pause(1500)
+            if (waitUntil(30) { containing("匂い") != null && containing("正在查询") == null &&
+                    (containing("加入生词本") != null || containing("取消收藏") != null) }) {
+                pause(600)
                 shot("T01", "contextual-lookup")
                 pages("T01", "contextual-lookup", 3)
             } else miss("T01", "lookup sheet not shown")

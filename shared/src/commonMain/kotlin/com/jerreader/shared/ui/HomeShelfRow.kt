@@ -208,8 +208,15 @@ internal fun HomeShelfRow(
                 .then(if (dark) Modifier.background(p.homePaper, card).border(1.dp, p.separator, card)
                     else Modifier.storePanel(StorePanelKind.LABEL))
                 .clickable(onClick = add), contentAlignment = Alignment.Center) {
-                Text("＋\n" + kind.importTitle, fontSize = 13.sp, color = if (dark) p.paperText else p.shelfLabelText,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                val ink = if (dark) p.paperText else p.shelfLabelText
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(22.dp).border(1.5.dp, ink, androidx.compose.foundation.shape.CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        JerreaderGlyph(JerreaderIcon.PLUS, ink, Modifier.size(13.dp))
+                    }
+                    Text(kind.importTitle, fontSize = 13.sp, color = ink,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
             }
         } else {
             Box(Modifier.fillMaxWidth().height((floor + caption).dp)

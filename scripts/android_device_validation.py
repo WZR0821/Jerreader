@@ -251,13 +251,13 @@ U6_FIFTY = "reader.ReaderWindowAcceptanceTest#englishFifty"
 # applied by U6ShotsCase, including the two transient frame capture paths.
 U6_RETAKE_METHODS = {
     "Settings": "translation learningAI learningAIDialogs backupPage backupMoreOptions backupRowsAndResults",
-    "Home": ("cardMenusAndDelete allPageMenus allPageSearch dockSearch folderBrowser editBook batchEdit photoReview "
+    "Home": ("cardMenusAndDelete allPageMenus allPageSearch dockSearch emptyLibrary importSheet importWrongFile folderBrowser editBook batchEdit photoReview "
              "photoFrame photoFrameDark confirmAndEdit confirmAndEditDark"),
     "Learn": ("todayPage todayDialogs demoSuggestions notebookMenus notebookWords notebookSentencesAndGrammar wordDetailAndNotes "
               "quizSetupHistoryAndAnswerSheet quizWalk reviewWords reviewSentencesAndComic reviewPicker "
               "translateSentence translateWordAndNoAI contextualLookup"),
     "Reader": ("textPages openFailure translationWindow sourceSection cardFailureAndLoading wordWindow previousEncounter "
-               "navigationRecords ruler aiReading aiReadingStates settingsMenus settingsPages comicWindow "
+               "navigationRecords ruler aiReading aiReadingStates settings settingsMenus settingsPages comicWindow comicNavigationAndSettings "
                "comicAlreadyChinese scannedPdf"),
     "AIModels": ("home switcherAndHelp addPreset addCustom customFetch credentials addModel modelDetail usage "
                  "planPage planWelcome planDetail"),

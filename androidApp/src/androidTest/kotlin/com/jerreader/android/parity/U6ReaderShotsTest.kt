@@ -138,12 +138,25 @@ class U6ReaderShotsTest : U6ShotsCase() {
     private var comic: ActivityScenario<ComicReaderActivity>? = null
     private var activity: ReaderActivity? = null
     private lateinit var answerService: U6ReaderService
+    private val readerPrefs by lazy { instrumentation.targetContext.getSharedPreferences("reader.surface", 0) }
+    private var originalEffect: Int? = null
+
+    @org.junit.Before fun setStandardPageTurn() {
+        originalEffect = readerPrefs.all["turnEffect"] as? Int
+        readerPrefs.edit().putInt("turnEffect", 1).commit()
+    }
 
     /** Runs before the base's restore, which closes the database these screens read. */
     @After
     fun closeReader() {
-        leave()
-        sources.deleteRecursively()
+        try {
+            leave()
+            sources.deleteRecursively()
+        } finally {
+            val edit = readerPrefs.edit()
+            originalEffect?.let { edit.putInt("turnEffect", it) } ?: edit.remove("turnEffect")
+            edit.commit()
+        }
     }
 
     private fun leave() {
