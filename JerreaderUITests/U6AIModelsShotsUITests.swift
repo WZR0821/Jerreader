@@ -119,6 +119,11 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
                     shot("M01", "ai-models", "switched-model")
                 }
             }
+        }
+    }
+
+    func testHelp() {
+        eachAppearance {
             open()
             if tap(element("aiHelpButton"), "help"), wait(element("closeAIHelp"), "help sheet") {
                 shot("M03", "ai-help")
@@ -146,11 +151,13 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
 
     func testAddPreset() {
         eachAppearance {
-            openAdd()
-            shot("M04", "add-provider")
-            if !dark {
-                bottom()
-                shot("M04", "add-provider", "bottom")
+            if needsShot("M04", "add-provider") || (!dark && needsShot("M04", "add-provider", "bottom")) {
+                openAdd()
+                shot("M04", "add-provider")
+                if !dark {
+                    bottom()
+                    shot("M04", "add-provider", "bottom")
+                }
             }
             openPreset()
             shot("M04", "add-provider", "preset-form", darkToo: true)
@@ -170,17 +177,20 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
                 if tap(element("testConnectionButton"), "test"), wait(element("settingsNotice"), "test passed") {
                     shot("M04", "add-provider", "preset-passed")
                 }
-                openPreset(status: 401)
-                if fill("apiKeyField", "sk-u6-fake-key") {
-                    hideKeyboard()
-                    if tap(element("testConnectionButton"), "test"), wait(element("errorBanner"), "test refused") {
-                        shot("M04", "add-provider", "preset-error")
-                    }
-                }
-                openAdd("extra")
-                shot("M04", "add-provider", "added")
             }
         }
+    }
+
+    func testPresetRejection() {
+        openPreset(status: 401)
+        if fill("apiKeyField", "sk-u6-fake-key") {
+            hideKeyboard()
+            if tap(element("testConnectionButton"), "test"), wait(element("errorBanner"), "test refused") {
+                shot("M04", "add-provider", "preset-error")
+            }
+        }
+        openAdd("extra")
+        shot("M04", "add-provider", "added")
     }
 
     private func openCustom(status: Int = 200) {
@@ -196,6 +206,7 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
 
     func testAddCustom() {
         eachAppearance {
+            if !dark && !needsShot("M04", "add-provider", "custom-error") { return }
             openCustom()
             shot("M04", "add-provider", "custom", darkToo: true)
             if !dark {
@@ -214,17 +225,20 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
                 if tap(element("testConnectionButton"), "test"), wait(element("errorBanner"), "address refused") {
                     shot("M04", "add-provider", "custom-error")
                 }
-                openCustom()
-                fillCustom("https://fixture.invalid/v1")
-                if tap(element("fetchModelsButton"), "fetch"), wait(element("model-demo-lite"), "model list") {
-                    shot("M04", "add-provider", "custom-fetched")
-                }
-                openCustom(status: 401)
-                fillCustom("https://fixture.invalid/v1")
-                if tap(element("fetchModelsButton"), "fetch"), wait(element("errorBanner"), "list refused") {
-                    shot("M04", "add-provider", "custom-fetch-error")
-                }
             }
+        }
+    }
+
+    func testCustomCatalog() {
+        openCustom()
+        fillCustom("https://fixture.invalid/v1")
+        if tap(element("fetchModelsButton"), "fetch"), wait(element("model-demo-lite"), "model list") {
+            shot("M04", "add-provider", "custom-fetched")
+        }
+        openCustom(status: 401)
+        fillCustom("https://fixture.invalid/v1")
+        if tap(element("fetchModelsButton"), "fetch"), wait(element("errorBanner"), "list refused") {
+            shot("M04", "add-provider", "custom-fetch-error")
         }
     }
 
@@ -303,14 +317,17 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
                         shot("M06", "provider-credentials", "error")
                     }
                 }
-                openCredentials(deepSeek, "extra")
-                shot("M06", "provider-credentials", "preset")
-                if fill("apiURLField", "https://api.deepseek.com/v1", replacing: true) {
-                    hideKeyboard()
-                    if wait(button("恢复官方地址"), "official address") {
-                        shot("M06", "provider-credentials", "preset-reset")
-                    }
-                }
+            }
+        }
+    }
+
+    func testPresetCredentials() {
+        openCredentials(deepSeek, "extra")
+        shot("M06", "provider-credentials", "preset")
+        if fill("apiURLField", "https://api.deepseek.com/v1", replacing: true) {
+            hideKeyboard()
+            if wait(button("恢复官方地址"), "official address") {
+                shot("M06", "provider-credentials", "preset-reset")
             }
         }
     }
@@ -325,6 +342,7 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
 
     func testAddModel() {
         eachAppearance {
+            if !dark && !needsShot("M07", "add-model", "keyboard") { return }
             openAddModel(demo)
             shot("M07", "add-model")
             if !dark {
@@ -340,18 +358,23 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
                         shot("M05", "provider-detail", "added")
                     }
                 }
-                openAddModel(demo)
-                if tap(element("fetchModelsButton"), "fetch"), wait(element("model-demo-lite"), "model list") {
-                    shot("M07", "add-model", "fetched")
-                }
-                openAddModel(demo, status: 401)
-                if tap(element("fetchModelsButton"), "fetch"), wait(element("errorBanner"), "list refused") {
-                    shot("M07", "add-model", "error")
-                }
-                openAddModel(deepSeek, "extra")
-                shot("M07", "add-model", "presets")
             }
         }
+    }
+
+    func testModelCatalog() {
+        if needsShot("M07", "add-model", "fetched") || needsShot("M07", "add-model", "error") {
+            openAddModel(demo)
+            if tap(element("fetchModelsButton"), "fetch"), wait(element("model-demo-lite"), "model list") {
+                shot("M07", "add-model", "fetched")
+            }
+            openAddModel(demo, status: 401)
+            if tap(element("fetchModelsButton"), "fetch"), wait(element("errorBanner"), "list refused") {
+                shot("M07", "add-model", "error")
+            }
+        }
+        openAddModel(deepSeek, "extra")
+        shot("M07", "add-model", "presets")
     }
 
     // MARK: M08, M09
@@ -386,16 +409,19 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
                 }
                 if tap(element("disclosure-高级"), "advanced") { shot("M08", "model-detail", "collapsed") }
                 connect("passed", "连接正常")
-                openModel("demo-mini", status: 401)
-                if tap(element("testConnectionButton"), "test") {
-                    Thread.sleep(forTimeInterval: 1.5)
-                    if element("connectionResult").label.contains("还没有测试") { miss("M08 failed", "no result") }
-                    else { shot("M08", "model-detail", "failed") }
-                }
-                openModel("demo-pro")
-                shot("M08", "model-detail", "other")
             }
         }
+    }
+
+    func testModelAlternatives() {
+        openModel("demo-mini", status: 401)
+        if tap(element("testConnectionButton"), "test") {
+            Thread.sleep(forTimeInterval: 1.5)
+            if element("connectionResult").label.contains("还没有测试") { miss("M08 failed", "no result") }
+            else { shot("M08", "model-detail", "failed") }
+        }
+        openModel("demo-pro")
+        shot("M08", "model-detail", "other")
     }
 
     func testDeleteConfirms() {
@@ -509,20 +535,23 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
                 if tap(element("model-gpt-6.1-sol"), "plan model"), wait(element("setActiveModelButton"), "model page") {
                     shot("M08", "model-detail", "plan")
                 }
-                openPlanDetail("plan-active")
-                bottom()
-                shot("M13", "plan-detail", "in-use")
-                openPlanDetail("plan-out")
-                shot("M13", "plan-detail", "signed-out")
-                openPlanDetail()
-                if tap(element("planRefreshModels"), "refresh"), wait(element("settingsNotice"), "refreshed") {
-                    shot("M13", "plan-detail", "refreshed")
-                }
-                openPlanDetail(status: 500)
-                if tap(element("planRefreshModels"), "refresh"), wait(element("errorBanner"), "refresh refused") {
-                    shot("M13", "plan-detail", "error")
-                }
             }
+        }
+    }
+
+    func testPlanVariants() {
+        openPlanDetail("plan-active")
+        bottom()
+        shot("M13", "plan-detail", "in-use")
+        openPlanDetail("plan-out")
+        shot("M13", "plan-detail", "signed-out")
+        openPlanDetail()
+        if tap(element("planRefreshModels"), "refresh"), wait(element("settingsNotice"), "refreshed") {
+            shot("M13", "plan-detail", "refreshed")
+        }
+        openPlanDetail(status: 500)
+        if tap(element("planRefreshModels"), "refresh"), wait(element("errorBanner"), "refresh refused") {
+            shot("M13", "plan-detail", "error")
         }
     }
 
