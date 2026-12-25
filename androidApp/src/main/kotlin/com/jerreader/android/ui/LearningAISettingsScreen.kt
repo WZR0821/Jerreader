@@ -116,7 +116,7 @@ internal fun LearningAISettingsPage(
     LaunchedEffect(Unit) {
         reload()
         books = runCatching { graph.database.bookDao().allBooks() }.getOrDefault(emptyList())
-            .sortedBy { it.title }.map { it.id to it.title }
+            .sortedWith(compareBy(com.jerreader.shared.library.LibraryNaturalOrder) { it.title }).map { it.id to it.title }
     }
 
     suspend fun eraseHistory(book: String?) {
@@ -289,7 +289,7 @@ internal fun LearningAISettingsPage(
                             ).show()
                         }
                         .testTag("learningAI-reminderTime"),
-                    compact = false
+                    actionable = true, compact = false
                 )
                 SettingsActionRow(
                     title = "发一条测试通知",

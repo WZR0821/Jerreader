@@ -406,7 +406,7 @@ private fun AISectionFooter(text: String, warn: Boolean) {
     ) {
         // 2.0: the missing-key hint leads with a 15-point triangle.
         if (warn) JerreaderGlyph(JerreaderIcon.WARNING, aiWarning(), Modifier.padding(top = 1.dp).size(15.dp))
-        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+        Text(text, style = MaterialTheme.typography.bodySmall, color = if (warn) aiWarning() else MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -832,7 +832,10 @@ internal fun AITextField(
         decorationBox = { input ->
             Box(contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) {
-                    Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = aiTertiary(), maxLines = 1)
+                    // A second spoken node would split the name from the editable
+                    // field. The field keeps its stable label even when filled.
+                    Text(placeholder, modifier = Modifier.clearAndSetSemantics {},
+                        style = MaterialTheme.typography.bodyLarge, color = aiTertiary(), maxLines = 1)
                 }
                 input()
             }
@@ -863,7 +866,7 @@ internal fun AIAPIKeyField(key: String, onKeyChange: (String) -> Unit, modifier:
         ) {
             AIGlyphIcon(
                 if (revealed) AIGlyph.EYE_SLASH else AIGlyph.EYE,
-                MaterialTheme.colorScheme.onSurfaceVariant,
+                MaterialTheme.colorScheme.primary,
                 Modifier.size(21.dp)
             )
         }
@@ -1100,6 +1103,7 @@ internal fun <T : Any> AISheetHost(value: T?, onDismiss: () -> Unit, content: @C
             exit = slideOutVertically { it }
         ) {
             if (shown != null) {
+                com.jerreader.shared.ui.CoverDockWhileVisible()
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -1285,6 +1289,12 @@ internal class AIProviderRequests(
 
         /** What to show for a failed request: the provider's or the settings' own words. */
         fun message(error: Throwable): String = when (error) {
+            is TranslationFailure.ProviderRejected -> {
+                val details = error.cause as? com.jerreader.shared.translation.ProviderFailureDetails
+                if (details?.kind == com.jerreader.shared.translation.ProviderFailureKind.AUTHENTICATION)
+                    "翻译服务拒绝了访问，请检查设置中的 API Key 或代理凭据。"
+                else error.message?.takeIf { it.isNotBlank() } ?: FALLBACK
+            }
             is TranslationFailure, is AIModelCatalogException, is AIProviderSettingsError,
             is ChatGPTPlanError, is ChatGPTPlanServiceFailure ->
                 error.message?.takeIf { it.isNotBlank() } ?: FALLBACK

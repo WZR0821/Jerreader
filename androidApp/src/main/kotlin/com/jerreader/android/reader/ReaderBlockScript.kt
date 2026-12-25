@@ -27,4 +27,35 @@ internal object ReaderBlockScript {
           return null;
         };
     """.trimIndent()
+
+    // Readium exposes TXT single line breaks as BR. Keep the contiguous
+    // text run containing the caret, including inline markup and ruby bases.
+    // Use this same list to compute the offset and to paint the result.
+    val RUN = """
+        const readerTextRun = (root, anchor) => {
+          const nodes = [];
+          let found = false;
+          const boundary = () => {
+            if (found) return true;
+            nodes.length = 0;
+            return false;
+          };
+          const visit = parent => {
+            for (let node = parent.firstChild; node; node = node.nextSibling) {
+              if (node.nodeType === Node.TEXT_NODE) {
+                nodes.push(node);
+                if (node === anchor) found = true;
+              } else if (node.nodeType === Node.ELEMENT_NODE) {
+                if (node.matches('rt,rp,script,style,noscript')) continue;
+                if (node.matches('br,hr') || readerBlockOf(node) === node) {
+                  if (boundary()) return true;
+                } else if (visit(node)) return true;
+              }
+            }
+            return false;
+          };
+          visit(root);
+          return found ? nodes : [];
+        };
+    """.trimIndent()
 }

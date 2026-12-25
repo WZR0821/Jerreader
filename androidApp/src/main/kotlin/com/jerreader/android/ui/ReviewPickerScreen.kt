@@ -65,7 +65,7 @@ private suspend fun reviewOptions(graph: AppGraph): List<ReviewPick> {
             schedule?.reps ?: 0, schedule?.dueAtEpochMillis ?: Long.MAX_VALUE, item.createdAtEpochMillis)
         result += ReviewPick(candidate, item.canonical, books, candidate.isDue(now), schedule != null && schedule.state != "review")
     }
-    return result.sortedWith(compareByDescending<ReviewPick> { it.due }.thenBy { it.title })
+    return result.sortedWith(compareByDescending<ReviewPick> { it.due }.thenBy(com.jerreader.shared.library.LibraryNaturalOrder) { it.title })
 }
 
 @Composable
@@ -83,6 +83,7 @@ internal fun ReviewPickerScreen(graph: AppGraph, start: (String?, List<ReviewCan
         try {
             rows = reviewOptions(graph)
             shelf = graph.database.bookDao().allBooks().map { it.id to it.title }
+                .sortedWith(compareBy(com.jerreader.shared.library.LibraryNaturalOrder) { it.second })
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -99,17 +100,20 @@ internal fun ReviewPickerScreen(graph: AppGraph, start: (String?, List<ReviewCan
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             item(key = "filters") {
                 Column(Modifier.fillMaxWidth().storePanel().padding(12.dp)) {
-                    Box {
-                        TextButton({ expanded = true }) {
-                            Text(shelf.firstOrNull { it.first == book }?.second ?: "全部书籍",
-                                modifier = Modifier.weight(1f, fill = false))
-                            Spacer(Modifier.width(6.dp))
-                            JerreaderGlyph(JerreaderIcon.CHEVRON_DOWN, LocalContentColor.current, Modifier.size(14.dp))
-                        }
-                        JerreaderMenu(expanded, { expanded = false }) {
-                            for ((id, title) in listOf("" to "全部书籍") + shelf)
-                                JerreaderMenuItem(title, { book = id; expanded = false },
-                                    lead = JerreaderMenuLead.CHECK, checked = id == book)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("按书", modifier = Modifier.weight(1f))
+                        Box {
+                            TextButton({ expanded = true }) {
+                                Text(shelf.firstOrNull { it.first == book }?.second ?: "全部书籍",
+                                    modifier = Modifier.weight(1f, fill = false))
+                                Spacer(Modifier.width(6.dp))
+                                JerreaderGlyph(JerreaderIcon.CHEVRON_DOWN, LocalContentColor.current, Modifier.size(14.dp))
+                            }
+                            JerreaderMenu(expanded, { expanded = false }) {
+                                for ((id, title) in listOf("" to "全部书籍") + shelf)
+                                    JerreaderMenuItem(title, { book = id; expanded = false },
+                                        lead = JerreaderMenuLead.CHECK, checked = id == book)
+                            }
                         }
                     }
                     ReviewFilters(listOf("" to "全部", "word" to "词", "sentence" to "句子", "grammar" to "语法"), kind) { kind = it }

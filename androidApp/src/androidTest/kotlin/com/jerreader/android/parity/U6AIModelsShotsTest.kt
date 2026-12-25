@@ -218,12 +218,18 @@ class U6AIModelsShotsTest : U6ShotsCase() {
 
     // ----- text fields -----------------------------------------------------------------------------
 
-    private fun editableIn(node: AccessibilityNodeInfo): AccessibilityNodeInfo? =
-        if (node.isEditable) node
-        else (0 until node.childCount).firstNotNullOfOrNull { index -> node.getChild(index)?.let(::editableIn) }
-
-    private fun field(label: String): AccessibilityNodeInfo? =
-        nodes.findNode { it.contentDescription?.toString() == label && editableIn(it) != null }?.let(::editableIn)
+    // A merged field can expose its spoken label on a virtual child. Never
+    // match a neighbouring title, an arbitrary EditText, or the field's value.
+    private fun field(label: String): AccessibilityNodeInfo? {
+        fun named(node: AccessibilityNodeInfo): Boolean =
+            node.contentDescription?.toString() == label ||
+                (0 until node.childCount).any { node.getChild(it)?.let(::named) == true }
+        return nodes.findNode { node ->
+            node.isVisibleToUser && node.isEnabled && node.isEditable && named(node) &&
+                node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT } &&
+                (label != "API Key" || node.isPassword)
+        }
+    }
 
     private fun waitField(label: String): Boolean {
         if (soon(15) { field(label) } != null) return true
@@ -245,6 +251,12 @@ class U6AIModelsShotsTest : U6ShotsCase() {
             return false
         }
         SystemClock.sleep(600)
+        if (soon(4) {
+                field(label)?.takeIf { it.isFocused && (it.isPassword || it.text?.toString() == words) }
+            } == null) {
+            miss(label, "focus, password state or edited value not confirmed")
+            return false
+        }
         return true
     }
 
@@ -360,7 +372,7 @@ class U6AIModelsShotsTest : U6ShotsCase() {
             openPreset(status = 401)
             if (fill("API Key", "sk-u6-fake-key")) {
                 hideKeyboard()
-                if (tap("测试连接") && waitStarting("翻译服务返回")) shot("M04", "add-provider", "preset-error")
+                if (tap("测试连接") && waitStarting("翻译服务拒绝了访问")) shot("M04", "add-provider", "preset-error")
             }
             openAdd("extra")
             shot("M04", "add-provider", "added")
@@ -398,14 +410,18 @@ class U6AIModelsShotsTest : U6ShotsCase() {
             if (tap("测试连接") && waitFor("API 地址必须是带完整主机名的 HTTPS 地址。")) {
                 shot("M04", "add-provider", "custom-error")
             }
-            openCustom()
-            fillCustom("https://fixture.invalid/v1")
-            if (tap("获取可用模型") && waitFor("demo-lite")) shot("M04", "add-provider", "custom-fetched")
-            openCustom(status = 401)
-            fillCustom("https://fixture.invalid/v1")
-            if (tap("获取可用模型") && waitStarting("模型列表验证失败")) {
-                shot("M04", "add-provider", "custom-fetch-error")
-            }
+        }
+    }
+
+    @Test
+    fun customFetch() = eachAppearance(false) {
+        openCustom()
+        fillCustom("https://fixture.invalid/v1")
+        if (tap("获取可用模型") && waitFor("demo-lite")) shot("M04", "add-provider", "custom-fetched")
+        openCustom(status = 401)
+        fillCustom("https://fixture.invalid/v1")
+        if (tap("获取可用模型") && waitStarting("模型列表验证失败")) {
+            shot("M04", "add-provider", "custom-fetch-error")
         }
     }
 
@@ -526,7 +542,7 @@ class U6AIModelsShotsTest : U6ShotsCase() {
             if (tap("高级")) shot("M08", "model-detail", "collapsed")
             connect("passed", "连接正常")
             openModel("demo-mini", status = 401)
-            connect("failed", "翻译服务返回")
+            connect("failed", "翻译服务拒绝了访问")
             openModel("demo-pro")
             shot("M08", "model-detail", "other")
         }

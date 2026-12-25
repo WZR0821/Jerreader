@@ -332,7 +332,7 @@ internal fun AIUsagePage(
                 row {
                     AIActionRow(
                         "清空用量记录",
-                        enabled = repository != null && (total.requests > 0 || events.isNotEmpty()),
+                        enabled = repository != null,
                         destructive = true,
                         modifier = Modifier.testTag("clearUsageButton"),
                         popover = {

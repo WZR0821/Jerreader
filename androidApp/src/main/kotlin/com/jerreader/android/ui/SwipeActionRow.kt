@@ -23,6 +23,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
@@ -94,7 +97,9 @@ internal fun SwipeActionRow(
             contentAlignment = if (x > 0) Alignment.CenterStart else Alignment.CenterEnd
         ) {
             Column(
-                Modifier.width(with(density) { abs(x).toDp() }).fillMaxHeight().background(action.color)
+                Modifier.width(with(density) { abs(x).toDp() }).fillMaxHeight()
+                    .padding(horizontal = 4.dp, vertical = 5.dp)
+                    .clip(RoundedCornerShape(16.dp)).background(action.color)
                     .clickable(role = Role.Button) {
                         close()
                         action.run()

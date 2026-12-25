@@ -172,7 +172,9 @@ fun LearningScreen(
     bottomBar: @Composable () -> Unit
 ) {
     com.jerreader.shared.ui.DockPage(bottomBar) { reserve ->
-        LearningContent(graph, initialSection, initialWordKey, openReview, onGoLibrary, reserve)
+        LearningFormHost {
+            LearningContent(graph, initialSection, initialWordKey, openReview, onGoLibrary, reserve)
+        }
     }
 }
 
@@ -603,7 +605,11 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
         status = null
     }
 
+    val inputFocus = LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val runTranslation: () -> Unit = {
+        inputFocus.clearFocus()
+        keyboard?.hide()
         clearOutput()
         session.launch(
             timeoutMillis = 30_000,
@@ -776,7 +782,8 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
             )
             Text("→", color = secondary)
             JerreaderInlineMenu(
-                options = LanguageCode.entries.map { it to languageName(it) },
+                options = listOf(LanguageCode.JAPANESE, LanguageCode.ENGLISH, LanguageCode.CHINESE_SIMPLIFIED)
+                    .map { it to languageName(it) },
                 selected = targetLanguage,
                 onSelect = {
                     targetLanguage = it

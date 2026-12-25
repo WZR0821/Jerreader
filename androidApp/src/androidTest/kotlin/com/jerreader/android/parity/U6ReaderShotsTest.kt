@@ -69,6 +69,8 @@ private enum class U6ReaderAnswer { NORMAL, LONG, LOADING, FAIL }
 private class U6ReaderService(private val fixture: JSONObject, private val answer: U6ReaderAnswer) :
     StreamingTranslationService, StreamingContextExplanationService, AIReadingActionService {
     override val identifier: String = "u6-reader"
+    @Volatile var requestedText: String? = null
+        private set
 
     private suspend fun gate() {
         if (answer == U6ReaderAnswer.LOADING) awaitCancellation()
@@ -82,6 +84,7 @@ private class U6ReaderService(private val fixture: JSONObject, private val answe
     }
 
     override suspend fun translate(request: TranslationRequest): TranslationResult {
+        requestedText = request.text
         gate()
         return TranslationResult(
             translatedText = translationText(), sourceLanguage = request.sourceLanguage ?: LanguageCode.JAPANESE,
@@ -134,6 +137,7 @@ class U6ReaderShotsTest : U6ShotsCase() {
     private var reader: ActivityScenario<ReaderActivity>? = null
     private var comic: ActivityScenario<ComicReaderActivity>? = null
     private var activity: ReaderActivity? = null
+    private lateinit var answerService: U6ReaderService
 
     /** Runs before the base's restore, which closes the database these screens read. */
     @After
@@ -175,7 +179,8 @@ class U6ReaderShotsTest : U6ShotsCase() {
                     else ReaderTextOrientation.PUBLICATION
                 )
             )
-            translationService = U6ReaderService(fixture, answer)
+            answerService = U6ReaderService(fixture, answer)
+            translationService = answerService
             pageTranslationService = MockPageTranslationService(
                 streams = slowPages, pieceDelayMillis = if (slowPages) 2_000L else 80L
             )
@@ -513,6 +518,44 @@ class U6ReaderShotsTest : U6ShotsCase() {
         return false
     }
 
+    private fun checkSentence(direction: String) {
+        val expected = fixture.getJSONObject("textBook").getString("body")
+            .substringAfter('\n').substringBefore('。') + "。"
+        val actual = answerService.requestedText?.trim()
+        if (actual != expected) miss(direction, "wrong sentence in offline request: $actual")
+    }
+
+    // Compare glyph pixels, not just the requested CSS family. Generic serif
+    // can fall back to sans-serif for all of the CJK characters in WebView.
+    private fun probeFont(direction: String) {
+        val shown = activity ?: return
+        val script = """
+            (() => {
+              const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+              while (walker.nextNode()) {
+                if (!walker.currentNode.data.includes('春の朝')) continue;
+                const style = getComputedStyle(walker.currentNode.parentElement);
+                const raster = family => {
+                  const c = document.createElement('canvas');
+                  c.width = 480; c.height = 80;
+                  const g = c.getContext('2d');
+                  g.font = '56px ' + family;
+                  g.fillText('春の朝と図書館', 0, 60);
+                  return c.toDataURL();
+                };
+                const actual = raster(style.fontFamily);
+                return JSON.stringify({family:style.fontFamily, mode:style.writingMode,
+                  equalsSans:actual === raster('sans-serif'), equalsSerif:actual === raster('serif')});
+              }
+              return null;
+            })()
+        """.trimIndent()
+        val result = runBlocking { withContext(Dispatchers.Main) { navigator(shown)?.evaluateJavascript(script) } }
+        val folder = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }
+        File(folder, "u6-font-$direction.txt").appendText("$result\n")
+        if (result == null || result == "null") miss(direction, "no computed font")
+    }
+
     private fun openWord(word: String, needle: String, offset: Int): Boolean {
         val point = textPoint(needle, offset) ?: return false
         tapAt(point)
@@ -539,8 +582,9 @@ class U6ReaderShotsTest : U6ShotsCase() {
     }
 
     /** One picture at once, for a state that does not last. */
-    private fun quickShot(id: String, name: String, state: String = "default") {
-        if (dark && state != "default") return
+    private fun quickShot(id: String, name: String, state: String = "default", darkToo: Boolean = false) {
+        if (!requested(id, name, state)) return
+        if (dark && state != "default" && !darkToo) return
         val bitmap = checkNotNull(automation.takeScreenshot())
         val folder = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }
         try {
@@ -555,8 +599,14 @@ class U6ReaderShotsTest : U6ShotsCase() {
     fun textPages() = eachAppearance {
         open(Book.TEXT)
         shot("D00", "page-novel")
+        probeFont("horizontal")
         open(Book.VERTICAL)
         shot("D00", "page-vertical")
+        probeFont("vertical")
+        if (openCard()) {
+            checkSentence("vertical")
+            shot("D16", "card-vertical")
+        }
     }
 
     @Test
@@ -573,6 +623,7 @@ class U6ReaderShotsTest : U6ShotsCase() {
     fun translationWindow() = eachAppearance {
         open(Book.TEXT)
         if (openCard()) {
+            checkSentence("horizontal")
             shot("D16", "card")
             if (!dark && press("收藏译文")) shot("D16", "card", "favorite")
             if (more()) {
@@ -630,7 +681,7 @@ class U6ReaderShotsTest : U6ShotsCase() {
     @Test
     fun cardFailureAndLoading() = eachAppearance {
         open(Book.TEXT, answer = U6ReaderAnswer.FAIL)
-        if (openCard() && see("重试", 20) != null) shot("D24", "card-failed")
+        if (openCard() && see("重新翻译", 20) != null) shot("D24", "card-failed")
         open(Book.TEXT, answer = U6ReaderAnswer.LOADING)
         if (openCard(settle = 0)) {
             quickShot("D24", "card-loading")
@@ -684,12 +735,14 @@ class U6ReaderShotsTest : U6ShotsCase() {
                 shot("D33", "lookup")
             }
         }
+        if (dark) return@eachAppearance
         open(Book.TEXT, quick = false)
         val unknown = words.getString("unknown")
         textPoint("${unknown}は駅前", 0)?.let {
             tapAt(it)
-            if (see("发音") != null) {
-                SystemClock.sleep(1_500)
+            // A dictionary miss has a headword and a reason, no sound button.
+            if (see("关闭查词") != null && see(unknown) != null &&
+                see(com.jerreader.shared.ui.ReaderWordWindowText.NOT_FOUND) != null) {
                 shot("D31", "word", "unknown")
             }
         }
@@ -706,13 +759,14 @@ class U6ReaderShotsTest : U6ShotsCase() {
                 shot("D25", "previous")
                 closeWord()
             }
-            if (openCard(known, 1, long = true) && more() && otherActions()) {
+            if (openCard(known, 1, long = true, settle = 2_500) && more() && otherActions() &&
+                poll(8) { it.begins("上次见") } != null) {
                 shot("D25", "previous", "card")
                 if (pressStarting("上次见")) {
                     SystemClock.sleep(1_500)
                     shot("D25", "previous", "detail", darkToo = true)
                 }
-            }
+            } else miss("上次见", "no previous occurrence on single-word card")
         }
     }
 
@@ -814,7 +868,8 @@ class U6ReaderShotsTest : U6ShotsCase() {
     fun navigationRecords() = eachAppearance {
         open(Book.TEXT)
         press("添加当前书签")
-        if (openCard(SECOND, 1, long = true) && more() && press("划线与笔记")) {
+        if (openCard(SECOND, 1, long = true) && more() &&
+            (there("划线与笔记", 1) || otherActions()) && press("划线与笔记")) {
             SystemClock.sleep(1_500)
             shot("D15", "annotate")
             if (type(fixture.getString("note"))) {
@@ -894,9 +949,15 @@ class U6ReaderShotsTest : U6ShotsCase() {
             drag(PointF(frame.left + 11 * density, y), PointF(frame.left + frame.width() * 0.62f, y)) {
                 shot("D08", "ruler", "dragging")
             }
-            SystemClock.sleep(1_500)
-            if (poll(8) { it.begins("回到原处") } != null) shot("D08", "ruler", "return", darkToo = true)
-            else miss("回到原处", "not on screen")
+            val origin = poll(20) {
+                it.text?.contains("回到原处") == true || it.contentDescription?.contains("回到原处") == true
+            }
+            if (origin == null) miss("回到原处", "not on screen") else {
+                val box = bounds(origin)
+                quickShot("D08", "ruler", "return", darkToo = true)
+                tapAt(PointF(box.exactCenterX(), box.exactCenterY()))
+                if (poll(4) { it.begins("回到原处") } != null) miss("回到原处", "return pill still visible")
+            }
         }
     }
 
@@ -947,10 +1008,17 @@ class U6ReaderShotsTest : U6ShotsCase() {
 
     private fun shootSubpages(vararg pages: Pair<String, String>) {
         for ((row, name) in pages) {
-            if (openTranslationPage(models = name == "settings-models") && tap(row)) {
+            if (!openTranslationPage(models = name == "settings-models")) continue
+            // The 服务 picker has the very same value. Pick the later
+            // navigation row, then verify an action unique to the destination.
+            val entered = if (name != "settings-models") tap(row) else {
+                val route = nodes().filter { it.reads(row) }.maxByOrNull { bounds(it).centerY() }
+                route != null && click(route, row) && see("换模型") != null
+            }
+            if (entered) {
                 SystemClock.sleep(1_000)
                 shot("D52", name)
-            }
+            } else miss(row, "destination not reached")
         }
     }
 
@@ -960,7 +1028,7 @@ class U6ReaderShotsTest : U6ShotsCase() {
             SystemClock.sleep(1_000)
             shot("D51", "settings-translation-page")
             if (!dark) for (page in 2..4) {
-                if (!scroll()) break
+                if (!scroll(0.17f)) break
                 shot("D51", "settings-translation-page", "scroll-$page")
             }
         }
@@ -1000,9 +1068,10 @@ class U6ReaderShotsTest : U6ShotsCase() {
             }
             open(Book.COMIC)
             if (tapBalloon() && more() && otherActions() && pressStarting("这不是字")) {
-                if (poll(5) { it.begins("撤销") } != null) {
-                    shot("D06", "comic-notice")
-                    pressStarting("撤销")
+                val undo = poll(5) { it.begins("撤销") }
+                if (undo != null) {
+                    quickShot("D06", "comic-notice")
+                    click(undo, "撤销")
                 } else {
                     miss("comic notice", "not on screen")
                 }
@@ -1045,7 +1114,12 @@ class U6ReaderShotsTest : U6ShotsCase() {
     @Test
     fun comicAlreadyChinese() = eachAppearance {
         open(Book.COMIC_CHINESE)
-        if (tapBalloon()) shot("D24", "card-chinese")
+        // Centre the tap on ink. This balloon is shorter than the Japanese
+        // one and its last character ends above the geometric centre.
+        tapAt(PointF(middle.x, middle.y - screen.widthPixels * 0.05f))
+        if (poll(35) { it.text?.contains("已是中文") == true || it.contentDescription?.contains("已是中文") == true } != null)
+            shot("D24", "card-chinese")
+        else miss("中文气泡", "no already-Chinese caption")
     }
 
     // ----- PDF -------------------------------------------------------------------------------------
@@ -1111,8 +1185,7 @@ class U6ReaderShotsTest : U6ShotsCase() {
         open(Book.PDF_SCAN)
         pdfPoint(3)?.let {
             tapAt(it)
-            SystemClock.sleep(200)
-            quickShot("D55", "pdf-ocr")
+            if (there("正在识别本页文字…", 3)) quickShot("D55", "pdf-ocr")
             if (see("更多翻译操作", 40) != null) {
                 SystemClock.sleep(1_500)
                 shot("D55", "pdf-ocr", "card")

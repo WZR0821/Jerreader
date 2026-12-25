@@ -219,11 +219,11 @@ SCREEN_CLASSES = [
         "home", "homeMenus", "cardMenusAndDelete", "allPageMenus", "allPageSearch", "dockSearch",
         "emptyLibrary", "importSheet", "importWrongFile", "folderBrowser", "importing", "batchImport",
         "importResults", "comicRefusal", "regenerateConfirm", "editBook", "batchEdit", "photoReview",
-        "photoReviewStates", "photoFrame", "confirmAndEdit", "targetChoice", "readFailure"
+        "photoReviewStates", "photoFrame", "photoFrameDark", "confirmAndEdit", "confirmAndEditDark", "targetChoice", "readFailure"
     )),
     # 设置 → AI 大模型 (parity/U6AIModelsShotsTest.kt).
     *("parity.U6AIModelsShotsTest#" + name for name in (
-        "home", "switcherAndHelp", "addPreset", "addCustom", "providerDetail", "credentials", "addModel",
+        "home", "switcherAndHelp", "addPreset", "addCustom", "customFetch", "providerDetail", "credentials", "addModel",
         "modelDetail", "deleteConfirms", "usage", "planPage", "planWelcome", "planDetail", "planConfirms")),
 ]
 # Single-boot U6 review. Keep every probe and every screenshot method in its
@@ -232,6 +232,7 @@ U6_RECHECK_CLASSES = [
     "reader.ReaderPdfTapTranslationTest#textPdfTranslatesOnEveryVisiblePageAndTheSelectionFollowsTheView",
     "comic.ComicPageTranslationTest#aPageTranslatedOnceSwitchesToItsPictureAndBackAndOpensACard",
     "reader.ReaderWindowAcceptanceTest#english",
+    "reader.ReaderWindowAcceptanceTest#englishFifty",
     "reader.ReaderWindowAcceptanceTest#japanese",
     "reader.ReaderWindowAcceptanceTest#selection",
     "learning.FirstGroupUiTest#suggestionsWaitForReleaseInBothDirections",
@@ -245,6 +246,39 @@ U6_SCREEN_CLASSES = [
     for test in SCREEN_CLASSES if test.startswith("parity.U6" + area + "ShotsTest#")
 ]
 U6_ROUND = U6_RECHECK_CLASSES + U6_SCREEN_CLASSES
+U6_FIFTY = "reader.ReaderWindowAcceptanceTest#englishFifty"
+# Each method stays in its own instrumentation. The per-frame subset is
+# applied by U6ShotsCase, including the two transient frame capture paths.
+U6_RETAKE_METHODS = {
+    "Settings": "translation learningAI learningAIDialogs backupPage backupMoreOptions backupRowsAndResults",
+    "Home": ("cardMenusAndDelete allPageMenus allPageSearch dockSearch folderBrowser editBook batchEdit photoReview "
+             "photoFrame photoFrameDark confirmAndEdit confirmAndEditDark"),
+    "Learn": ("todayPage todayDialogs demoSuggestions notebookMenus notebookWords notebookSentencesAndGrammar wordDetailAndNotes "
+              "quizSetupHistoryAndAnswerSheet quizWalk reviewWords reviewSentencesAndComic reviewPicker "
+              "translateSentence translateWordAndNoAI contextualLookup"),
+    "Reader": ("textPages openFailure translationWindow sourceSection cardFailureAndLoading wordWindow previousEncounter "
+               "navigationRecords ruler aiReading aiReadingStates settingsMenus settingsPages comicWindow "
+               "comicAlreadyChinese scannedPdf"),
+    "AIModels": ("home switcherAndHelp addPreset addCustom customFetch credentials addModel modelDetail usage "
+                 "planPage planWelcome planDetail"),
+}
+
+
+def u6_round(env):
+    if env.get("JERREADER_U6_RETAKE") != "1":
+        return list(U6_ROUND)
+    return [U6_FIFTY] + [
+        f"parity.U6{area}ShotsTest#{method}"
+        for area, methods in U6_RETAKE_METHODS.items() for method in methods.split()
+    ]
+
+
+def u6_limit(scope, names, normal):
+    if scope == "u6" and names == [U6_FIFTY]:
+        return 600
+    if scope == "u6" and names[0].startswith("parity.U6AIModelsShotsTest#"):
+        return min(normal, 240)
+    return normal
 
 # The instrumentation runner of the test package (androidApp/src/androidTest/.../test/JerreaderTestRunner.kt).
 TEST_RUNNER = "com.jerreader.android.test/com.jerreader.android.test.JerreaderTestRunner"
@@ -389,7 +423,7 @@ def probe_animation_scale(command, test_class):
     """Only the motion probes in this disposable guest need real animator time."""
     if test_class not in ("ui.U0ProbeTest#lensDockAndReveal", "ui.U0ProbeTest#shelfTouchAndMenu",
                           "reader.U0BookProbeTest#cold", "reader.ReaderWindowAcceptanceTest",
-                          "reader.ReaderWindowAcceptanceTest#english", "reader.ReaderWindowAcceptanceTest#japanese",
+                          U6_FIFTY, "reader.ReaderWindowAcceptanceTest#english", "reader.ReaderWindowAcceptanceTest#japanese",
                           "reader.ReaderWindowAcceptanceTest#sentenceClip", "reader.ReaderWindowAcceptanceTest#chapters",
                           "reader.ReaderWindowTest#turnEnglishPaper", "reader.ReaderWindowTest#turnJapanesePaper",
                           "reader.ReaderWindowTest#sentenceOpeningClip", "reader.ReaderWindowTest#turnAcrossChaptersAndBack",
@@ -955,9 +989,7 @@ def main():
                 try:
                     # Model screenshots install a process-wide offline HTTPS handler.
                     # Each has its own invocation and the four-minute U6 allowance.
-                    limit = class_limit
-                    if scope == "u6" and names[0].startswith("parity.U6AIModelsShotsTest#"):
-                        limit = min(limit, 240)
+                    limit = u6_limit(scope, names, class_limit)
                     report = command(args + [TEST_RUNNER], timeout=limit)
                 except subprocess.TimeoutExpired as error:
                     timed_out = True
@@ -1026,7 +1058,7 @@ def main():
             named = os.environ.get("JERREADER_ANDROID_TEST_CLASSES", "").split(",") if scope == "classes" else []
             ui_classes = SCREEN_CLASSES if scope == "screens" else UI_CLASSES if scope in ("full", "ui") else named
             if scope == "u6":
-                ui_classes = U6_ROUND
+                ui_classes = u6_round(os.environ)
             if scope == "classes" and not all(named): raise RuntimeError("Scope classes needs JERREADER_ANDROID_TEST_CLASSES")
             if any(test in U0_BOOK_PROBES for test in named) and not real_ruby_book:
                 raise RuntimeError("U0 reading probes need their staged EPUB")
@@ -1034,6 +1066,8 @@ def main():
             if named_book:
                 command(["push", str(real_ruby_book), REAL_RUBY_DEVICE_PATH], timeout=180)
             book_extra = ["-e", "jerreaderRealRubyBytes", str(real_ruby_book.stat().st_size)] if named_book else []
+            if scope == "u6" and os.environ.get("JERREADER_U6_RETAKE") == "1":
+                book_extra += ["-e", "jerreaderU6Retake", "true"]
             named_photos = scope == "classes" and photo_folder
             if named_photos:
                 command(["shell", "rm", "-rf", PHOTO_DIR_DEVICE_PATH], timeout=60)

@@ -900,7 +900,8 @@ private struct NotebookSentenceRow: View {
                             onNote(PersonalCardNote(word: false, card: item.favoriteKey,
                                 title: item.sourceText, book: item.bookTitle ?? ""))
                         }
-                        .buttonStyle(.borderless).frame(minHeight: 34).fixedSize()
+                        .buttonStyle(.borderless).foregroundStyle(JerreaderTheme.accent)
+                        .frame(minHeight: 34).fixedSize()
                     }
                     if canOpen {
                         Button("回到原文", action: onOpen)

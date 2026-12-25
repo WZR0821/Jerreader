@@ -499,7 +499,7 @@ fun ReaderBottomChrome(
                 )
                 if (onSelectBox != null) {
                     ReaderPageButton(
-                        icon = JerreaderIcon.CROP,
+                        icon = JerreaderIcon.VIEWFINDER,
                         label = "框选识字",
                         onClick = {
                             onInteraction()

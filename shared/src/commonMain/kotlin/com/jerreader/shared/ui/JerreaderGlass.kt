@@ -141,22 +141,38 @@ fun Modifier.glassSource(): Modifier = composed {
 /** Zero for sheets and the reader. Scrolling pages put this space inside the scroll range. */
 val LocalDockClearance = compositionLocalOf { 0.dp }
 
+// Sheet overlays are drawn inside the content layer, below the dock.
+// Keep its measured clearance stable, but remove the actual tappable bar.
+private val LocalDockSheets = compositionLocalOf<androidx.compose.runtime.MutableIntState?> { null }
+
+@Composable
+fun CoverDockWhileVisible() {
+    val count = LocalDockSheets.current ?: return
+    androidx.compose.runtime.DisposableEffect(count) {
+        count.intValue++
+        onDispose { count.intValue-- }
+    }
+}
+
 @Composable
 fun DockPage(bar: @Composable () -> Unit, content: @Composable (@Composable () -> Unit) -> Unit) {
     val density = LocalDensity.current
+    val sheets = remember { mutableIntStateOf(0) }
     var barPixels by remember { mutableIntStateOf(0) }
     val inset = with(density) { barPixels.toDp() }
     JerreaderGlassScope {
         Box(Modifier.fillMaxSize()) {
             ShelfGlassSource { _, record ->
                 Box(Modifier.fillMaxSize().then(record)) {
-                    CompositionLocalProvider(LocalDockClearance provides
+                    CompositionLocalProvider(LocalDockSheets provides sheets, LocalDockClearance provides
                         if (barPixels > 0) maxOf(108.dp, inset + 25.dp) else 0.dp) {
                         content { Spacer(Modifier.height(inset)) }
                     }
                 }
             }
-            Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { barPixels = it.height }) { bar() }
+            if (sheets.intValue == 0) {
+                Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { barPixels = it.height }) { bar() }
+            }
         }
     }
 }

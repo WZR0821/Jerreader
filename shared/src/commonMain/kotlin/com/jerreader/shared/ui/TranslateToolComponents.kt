@@ -70,7 +70,7 @@ fun <T> JerreaderSegmentedPicker(
     Box(modifier.fillMaxWidth().heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
         Surface(
             modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp),
-            shape = RoundedCornerShape(9.dp),
+            shape = RoundedCornerShape(50),
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
         ) {
             Row(
@@ -83,7 +83,7 @@ fun <T> JerreaderSegmentedPicker(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 28.dp)
-                            .clip(RoundedCornerShape(7.dp))
+                            .clip(RoundedCornerShape(50))
                             .background(
                                 if (isSelected) {
                                     // Light: white. Dark: iOS's mid grey block (about #656871 on the dark ground), a 33% white wash.
@@ -162,13 +162,15 @@ fun <T> JerreaderMenuField(
             )
             JerreaderGlyph(icon = JerreaderIcon.CHEVRON_DOWN, tint = secondary, modifier = Modifier.size(13.dp))
         }
-        JerreaderMenuOptions(
-            expanded = expanded,
-            options = options,
-            selected = selected,
-            onDismiss = { expanded = false },
-            onSelect = onSelect
-        )
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp)) {
+            JerreaderMenuOptions(
+                expanded = expanded,
+                options = options,
+                selected = selected,
+                onDismiss = { expanded = false },
+                onSelect = onSelect
+            )
+        }
     }
 }
 

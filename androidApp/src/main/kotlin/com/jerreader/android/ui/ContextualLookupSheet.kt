@@ -309,7 +309,7 @@ fun ContextualLookupSheet(
     val sheetTop = pageSheetTop()
     LearningTypography {
     val pageDensity = androidx.compose.ui.platform.LocalDensity.current
-    ModalBottomSheet(onDismissRequest = ::dismiss, sheetMaxWidth = 720.dp, dragHandle = null,
+    ModalBottomSheet(onDismissRequest = ::dismiss, sheetMaxWidth = 720.dp,
         shape = PageSheetShape, containerColor = palette.canvas,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
       androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides pageDensity) {
@@ -459,7 +459,7 @@ private fun LookupSheetBar(onClose: () -> Unit, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center
     ) {
         Text("语境查词", Modifier.semantics { heading() }, style = JerreaderLearningType.headline, maxLines = 1)
-        LearningButton(onClick = onClose, modifier = Modifier.align(Alignment.CenterEnd)) {
+        LearningButton(onClick = onClose, kind = LearningButtonKind.TINTED, modifier = Modifier.align(Alignment.CenterEnd)) {
             Text("关闭", fontWeight = FontWeight.SemiBold)
         }
     }

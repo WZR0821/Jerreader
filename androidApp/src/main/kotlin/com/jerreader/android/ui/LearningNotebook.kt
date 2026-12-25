@@ -48,6 +48,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -663,7 +665,7 @@ private fun NotebookWordCard(
             leading = if (recent) SwipeAction(toggleTitle, if (item.isFavorite) JerreaderIcon.STAR_SLASH else JerreaderIcon.STAR_OUTLINE,
                 jerreaderPalette.accent, toggle) else null,
             trailing = SwipeAction(deleteTitle, if (recent) JerreaderIcon.TRASH else JerreaderIcon.STAR_SLASH,
-                jerreaderPalette.vermilion, delete)
+                if (recent) jerreaderPalette.vermilion else jerreaderPalette.accent, delete)
             ) {
             Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true })
                 .heightIn(min = 68.dp).padding(horizontal = 10.dp, vertical = 7.dp),
@@ -838,7 +840,7 @@ private fun NotebookSentenceCard(
         }
     }
     Box(Modifier.testTag("notebook-sentence-${item.favoriteKey}")) {
-        SwipeActionRow(leading = null, trailing = SwipeAction("取消收藏", JerreaderIcon.STAR_SLASH, jerreaderPalette.vermilion, delete)) {
+        SwipeActionRow(leading = null, trailing = SwipeAction("取消收藏", JerreaderIcon.STAR_SLASH, jerreaderPalette.accent, delete)) {
             JerreaderRecordCard(onLongClick = { menuOpen = true }) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
                     item.cropFileName?.let { crop -> LearningCropImage(graph, crop, thumbnail = true) }
@@ -888,6 +890,7 @@ private fun NotebookSentenceCard(
                             }
                             if (!item.favoriteKey.startsWith("demo|")) {
                                 CardNoteButton(graph, PersonalCardNote(false, item.favoriteKey, item.sourceText, bookTitle.orEmpty()))
+                                Spacer(Modifier.weight(1f))
                             }
                             if (canOpen) {
                                 NotebookOutlineButton(
@@ -1292,18 +1295,49 @@ private fun QuizNotebook(graph: AppGraph, search: String, setSearch: (String) ->
     }
 }
 
-/** A page iOS pushes, as a grouped form under a back button: a full-screen window over the page that opened it. */
+// Push detail pages inside DockPage. A child can be a lazy list row,
+// so its page must use the learning viewport, not the row's constraints.
+private typealias FormLayer = @Composable () -> Unit
+private val LocalFormStack = androidx.compose.runtime.staticCompositionLocalOf<
+    androidx.compose.runtime.snapshots.SnapshotStateList<FormLayer>?> { null }
+
+@Composable
+internal fun LearningFormHost(content: @Composable () -> Unit) {
+    val pages = remember { androidx.compose.runtime.mutableStateListOf<FormLayer>() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalFormStack provides pages) {
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().then(if (pages.isEmpty()) Modifier else Modifier.clearAndSetSemantics {})) {
+                content()
+            }
+            pages.forEachIndexed { index, page ->
+                androidx.compose.runtime.key(page) {
+                    Box(Modifier.fillMaxSize().imePadding()
+                        .then(if (index == pages.lastIndex) Modifier else Modifier.clearAndSetSemantics {})) {
+                        page()
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun LearningFormPage(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
-    // A dialog window reads the system density again, so hand the app's in.
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = onBack,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides density) {
-            SettingsPage(title = title, onBack = onBack, backTitle = "", content = content)
-        }
+    val pages = LocalFormStack.current
+    val current by androidx.compose.runtime.rememberUpdatedState<FormLayer> {
+        androidx.activity.compose.BackHandler(onBack = onBack)
+        SettingsPage(title = title, onBack = onBack, backTitle = "", content = content)
+    }
+    if (pages == null) {
+        // Some standalone quiz hosts have no learning navigation stack.
+        androidx.compose.ui.window.Dialog(onDismissRequest = onBack,
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) { current() }
+        return
+    }
+    val layer: FormLayer = remember { @Composable { current() } }
+    androidx.compose.runtime.DisposableEffect(pages, layer) {
+        pages.add(layer)
+        onDispose { pages.remove(layer) }
     }
 }
 
@@ -1482,11 +1516,15 @@ internal fun CardNoteButton(graph: AppGraph, seed: PersonalCardNote, preview: Bo
             Text(seed.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
     } else {
-        TextButton(onClick = { editing = true }) { Text(if (seed.word) "个人笔记与标签" else "笔记", style = JerreaderLearningType.body) }
+        TextButton(onClick = { editing = true }) {
+            Text(if (seed.word) "个人笔记与标签" else "笔记", style = JerreaderLearningType.body)
+            if (!seed.word) com.jerreader.shared.ui.JerreaderNavigationChevron()
+        }
     }
     if (!editing) return
     val dao = graph.database.sessionDao()
     val scope = rememberCoroutineScope()
+    var original by rememberSaveable(seed.key) { mutableStateOf("") }
     var draft by rememberSaveable(seed.key) { mutableStateOf<String?>(null) }
     var hasNote by rememberSaveable(seed.key) { mutableStateOf(false) }
     var deleting by rememberSaveable(seed.key) { mutableStateOf(false) }
@@ -1498,7 +1536,8 @@ internal fun CardNoteButton(graph: AppGraph, seed: PersonalCardNote, preview: Bo
                 val value = dao.value(seed.key).orEmpty()
                 val note = PersonalCardNote.read(com.jerreader.android.data.LearningLink(seed.key, value))
                 hasNote = note != null
-                draft = note?.text.orEmpty()
+                original = note?.text.orEmpty()
+                draft = original
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { failed = true }
         }
@@ -1516,38 +1555,31 @@ internal fun CardNoteButton(graph: AppGraph, seed: PersonalCardNote, preview: Bo
             finally { busy = false }
         }
     }
-    // iOS pushes a whole page. A dialog window reads the system density again, so hand the app's in.
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = { if (!busy) editing = false },
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides density) {
-            SettingsPage(title = "个人笔记", onBack = { if (!busy) editing = false }, backTitle = "") {
-                SettingsGroup(if (seed.word) "词" else "句子与台词") {
-                    SettingsInsetRow(showDivider = seed.book.isNotBlank()) { Text(seed.title, style = MaterialTheme.typography.bodyLarge) }
-                    if (seed.book.isNotBlank()) SettingsInsetRow(showDivider = false) {
-                        Text(seed.book, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                SettingsGroup("个人笔记") {
-                    SettingsInsetRow {
-                        androidx.compose.foundation.text.BasicTextField(
-                            value = draft.orEmpty(), onValueChange = { draft = it }, enabled = !busy && draft != null,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).semantics { contentDescription = "个人笔记" },
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary)
-                        )
-                    }
-                    SettingsInsetRow {
-                        Text("用 #标签 方便查找。笔记不会发给 AI。", style = JerreaderLearningType.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (failed) SettingsInsetRow { Text("无法读写笔记，请返回后重试。", color = MaterialTheme.colorScheme.error) }
-                    SettingsActionRow("保存修改", onClick = { save(false) }, enabled = !busy && !draft.isNullOrBlank())
-                    SettingsActionRow("取消", onClick = { editing = false }, enabled = !busy, showDivider = hasNote)
-                    if (hasNote) SettingsActionRow("删除笔记", onClick = { deleting = true }, enabled = !busy, destructive = true, showDivider = false)
-                }
+    LearningFormPage("个人笔记", { if (!busy) editing = false }) {
+        SettingsGroup(if (seed.word) "词" else "句子与台词") {
+            SettingsInsetRow(showDivider = seed.book.isNotBlank()) { Text(seed.title, style = MaterialTheme.typography.bodyLarge) }
+            if (seed.book.isNotBlank()) SettingsInsetRow(showDivider = false) {
+                Text(seed.book, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+        SettingsGroup("个人笔记") {
+            SettingsInsetRow {
+                androidx.compose.foundation.text.BasicTextField(
+                    value = draft.orEmpty(), onValueChange = { draft = it }, enabled = !busy && draft != null,
+                    modifier = Modifier.fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .055f), RoundedCornerShape(12.dp))
+                        .padding(8.dp).heightIn(min = 120.dp).semantics { contentDescription = "个人笔记" },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary)
+                )
+            }
+            SettingsInsetRow {
+                Text("用 #标签 方便查找。笔记不会发给 AI。", style = JerreaderLearningType.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (failed) SettingsInsetRow { Text("无法读写笔记，请返回后重试。", color = MaterialTheme.colorScheme.error) }
+            SettingsActionRow("保存修改", onClick = { save(false) }, enabled = !busy && !draft.isNullOrBlank() && draft.orEmpty().trim() != original.trim())
+            SettingsActionRow("取消", onClick = { editing = false }, enabled = !busy, showDivider = hasNote)
+            if (hasNote) SettingsActionRow("删除笔记", onClick = { deleting = true }, enabled = !busy, destructive = true, showDivider = false)
         }
     }
     if (deleting) com.jerreader.shared.ui.JerreaderAlertDialog(

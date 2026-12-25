@@ -275,9 +275,9 @@ fun ImportFolderScreen(
                             if (hasFolder) "换文件夹" else "选择文件夹",
                             onChangeFolder,
                             Modifier.testTag("import-folder-change"),
-                            showDivider = hasFolder
+                            showDivider = hasFolder || model.problem != null
                         )
-                        if (hasFolder) SettingsActionRow("忘记授权", onForget, destructive = true, showDivider = false)
+                        if (hasFolder || model.problem != null) SettingsActionRow("忘记授权", onForget, destructive = true, showDivider = false)
                     }
                 }
                 if (stage == ImportFolderViewModel.Stage.Scanning || model.checking) item {
@@ -293,7 +293,7 @@ fun ImportFolderScreen(
                 model.problem?.let { message ->
                     item {
                         SettingsGroup("", modifier = Modifier.padding(top = 20.dp)) {
-                            SettingsInsetRow(showDivider = model.treeUri != null) {
+                            SettingsInsetRow(showDivider = true) {
                                 Text(
                                     message,
                                     style = MaterialTheme.typography.bodyLarge,
@@ -301,9 +301,10 @@ fun ImportFolderScreen(
                                     modifier = Modifier.padding(vertical = 8.dp).testTag("import-folder-problem")
                                 )
                             }
-                            model.treeUri?.let { tree ->
-                                SettingsActionRow("重试", { model.open(tree, request) }, showDivider = false)
-                            }
+                            SettingsActionRow("重试", {
+                                val tree = model.treeUri
+                                if (tree == null) onChangeFolder() else model.open(tree, request)
+                            }, showDivider = false)
                         }
                     }
                 }
@@ -372,7 +373,7 @@ private fun FolderListRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             JerreaderGlyph(icon, colors.accent, Modifier.size(20.dp))
-            Text(path, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(path, style = MaterialTheme.typography.bodyLarge, color = colors.accent, modifier = Modifier.weight(1f))
         }
         if (index < count - 1) JerreaderRowSeparator(start = 54.dp)
       }

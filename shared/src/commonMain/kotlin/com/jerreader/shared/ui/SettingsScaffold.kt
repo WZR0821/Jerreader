@@ -288,17 +288,22 @@ fun SettingsNavigationRow(
 
 /** Read-only values use compact cards at the root and standard Form rows below it. */
 @Composable
-fun SettingsValueRow(label: String, value: String, modifier: Modifier = Modifier, highlightsValue: Boolean = false, compact: Boolean = true, showDivider: Boolean = true) {
+fun SettingsValueRow(label: String, value: String, modifier: Modifier = Modifier, highlightsValue: Boolean = false, compact: Boolean = true, showDivider: Boolean = true, actionable: Boolean = false) {
     val content: @Composable RowScope.() -> Unit = {
         val style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge
         Text(label, modifier = Modifier.weight(1f), style = style)
         Text(value,
-            modifier = if (compact) Modifier else Modifier.weight(1.2f),
+            modifier = when {
+                actionable -> Modifier.background(jerreaderPalette.secondaryText.copy(alpha = 0.12f), RoundedCornerShape(9.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                compact -> Modifier
+                else -> Modifier.weight(1.2f)
+            },
             textAlign = androidx.compose.ui.text.style.TextAlign.End,
             style = style,
             fontFamily = if (highlightsValue) FontFamily.Serif else null,
             fontWeight = if (highlightsValue) FontWeight.SemiBold else null,
-            color = if (highlightsValue) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            color = if (highlightsValue) MaterialTheme.colorScheme.primary else jerreaderPalette.secondaryText)
     }
     if (compact) Row(
         modifier = modifier.fillMaxWidth().heightIn(min = 52.dp).padding(vertical = 8.dp, horizontal = 13.dp),
@@ -384,7 +389,7 @@ fun <T> SettingsMenuRow(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxWidth()) {
-        Box {
+        Box(Modifier.alpha(if (enabled) 1f else 0.42f)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -420,18 +425,20 @@ fun <T> SettingsMenuRow(
                     modifier = Modifier.padding(start = 4.2.dp).size(13.dp)
                 )
             }
-            JerreaderMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                options.forEach { (value, label) ->
-                    JerreaderMenuItem(
-                        text = label,
-                        onClick = {
-                            expanded = false
-                            onSelect(value)
-                        },
-                        // A `Picker` checks the current choice; a `Menu` of actions has nothing to check.
-                        lead = if (menuLabel) JerreaderMenuLead.NONE else JerreaderMenuLead.CHECK,
-                        checked = value == selected
-                    )
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = 20.dp)) {
+                JerreaderMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    options.forEach { (value, label) ->
+                        JerreaderMenuItem(
+                            text = label,
+                            onClick = {
+                                expanded = false
+                                onSelect(value)
+                            },
+                            // A `Picker` checks the current choice; a `Menu` of actions has nothing to check.
+                            lead = if (menuLabel) JerreaderMenuLead.NONE else JerreaderMenuLead.CHECK,
+                            checked = value == selected
+                        )
+                    }
                 }
             }
         }
@@ -721,7 +728,7 @@ fun SettingsActionRow(
     popover: (@Composable () -> Unit)? = null
 ) {
     SettingsRowFrame(
-        modifier = modifier,
+        modifier = modifier.alpha(if (enabled) 1f else 0.42f),
         showDivider = showDivider,
         onClick = if (enabled) onClick else null,
         // A `Label` row on iOS: the icon centred 34 points in, the title and
@@ -898,7 +905,7 @@ fun SettingsTextFieldRow(title: String, value: String, onChange: (String) -> Uni
             singleLine = !multiline, maxLines = maxLines, minLines = minLines, decorationBox = { input ->
                 Box(contentAlignment = if (multiline) Alignment.TopStart else Alignment.CenterStart) {
                     if (value.isEmpty()) Text(title, style = style,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                     input()
                 }
             })

@@ -6,7 +6,18 @@ import SwiftUI
 struct LearningSuggestionsView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(filter: #Predicate<LearningItemRecord> { $0.status == "suggested" }, sort: \LearningItemRecord.updatedAt, order: .reverse)
-    private var items: [LearningItemRecord]
+    private var records: [LearningItemRecord]
+    // Demo rows share a timestamp used to verify ownership on cleanup.
+    // Keep their source order without changing saved dates or real items.
+    private var items: [LearningItemRecord] {
+        let order = Dictionary(uniqueKeysWithValues: DemoLearningData.items.enumerated().map { ($0.element.canonical, $0.offset) })
+        return records.sorted { lhs, rhs in
+            if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+            let a = lhs.itemKey.hasPrefix("demo|") ? order[lhs.canonical] : nil
+            let b = rhs.itemKey.hasPrefix("demo|") ? order[rhs.canonical] : nil
+            return (a ?? Int.max) < (b ?? Int.max)
+        }
+    }
     @State private var expanded: UUID?
     @State private var failed: String?
 

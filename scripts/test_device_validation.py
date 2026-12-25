@@ -18,6 +18,23 @@ import validation_report as reports
 
 
 class DevicePlans(unittest.TestCase):
+    def test_u6_retake_is_explicit_and_only_fifty_gets_ten_minutes(self):
+        opts = {"mode": "android-test", "android_scope": "u6"}
+        self.assertEqual(guard.named_device_tests(opts, {}), android.U6_ROUND)
+        env = {"JERREADER_U6_RETAKE": "1"}
+        selected = guard.named_device_tests(opts, env)
+        guard.verify_device_names(guard.ROOT, selected)
+        self.assertEqual(selected, android.u6_round(env))
+        self.assertEqual(len(set(selected)), len(selected))
+        self.assertNotIn("reader.ReaderWindowAcceptanceTest#english", selected)
+        self.assertEqual(selected[0], android.U6_FIFTY)
+        self.assertEqual(android.u6_limit("u6", selected[:1], 240), 600)
+        self.assertEqual(android.u6_limit("classes", selected[:1], 240), 240)
+        self.assertEqual(android.u6_limit("u6", selected[:2], 240), 240)
+        for test in selected[1:]:
+            self.assertEqual(android.u6_limit("u6", [test], 240), 240)
+        self.assertEqual(android.u6_limit("u6", [selected[-1]], 900), 240)
+
     def test_private_fixture_identity_covers_direct_runner_and_album(self):
         for field in ("LAYOUT_PDF_PATH", "BOX_FIXTURES", "RUBY_EPUB_PATH", "RUBY_EPUB_RESOURCE",
                       "RUBY_FIXTURE_PATH", "RUBY_FIXTURE_BASE64", "LAYOUT_EPUB_PATH",
@@ -111,13 +128,13 @@ class DevicePlans(unittest.TestCase):
     def test_u6_round_orders_rechecks_before_all_five_areas(self):
         names = guard.named_device_tests({"mode": "android-test", "android_scope": "u6"}, {})
         guard.verify_device_names(guard.ROOT, names)
-        self.assertEqual(names[:10], android.U6_RECHECK_CLASSES)
-        self.assertEqual(len(names), 104)
+        self.assertEqual(names[:11], android.U6_RECHECK_CLASSES)
+        self.assertEqual(len(names), 108)
         self.assertEqual(len(set(names)), len(names))
-        self.assertEqual(set(names[10:]), {n for n in android.SCREEN_CLASSES if n.startswith("parity.U6")})
-        self.assertEqual([name.split("#")[0] for name in names[10:]], [
+        self.assertEqual(set(names[11:]), {n for n in android.SCREEN_CLASSES if n.startswith("parity.U6")})
+        self.assertEqual([name.split("#")[0] for name in names[11:]], [
             "parity.U6" + area + "ShotsTest"
-            for area, count in (("Settings", 11), ("Home", 23), ("Learn", 20), ("Reader", 26), ("AIModels", 14))
+            for area, count in (("Settings", 11), ("Home", 25), ("Learn", 20), ("Reader", 26), ("AIModels", 15))
             for _ in range(count)
         ])
 

@@ -623,21 +623,7 @@ class ReaderTapTranslationController(
     private fun blockTextScript(point: PointF): String = """
         (() => {
               ${ReaderBlockScript.FUNCTION}
-              const textNodes = (root) => {
-                const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-                  acceptNode(node) {
-                    const parent = node.parentElement;
-                    if (!parent || parent.closest('rt,rp,script,style,noscript')) {
-                      return NodeFilter.FILTER_REJECT;
-                    }
-                    return NodeFilter.FILTER_ACCEPT;
-                  }
-                });
-                const list = [];
-                let node = walker.nextNode();
-                while (node) { list.push(node); node = walker.nextNode(); }
-                return list;
-              };
+              ${ReaderBlockScript.RUN}
               const rubyBaseNodes = (ruby) => {
                 if (!ruby) return [];
                 const walker = document.createTreeWalker(ruby, NodeFilter.SHOW_TEXT, {
@@ -734,7 +720,7 @@ class ReaderTapTranslationController(
               };
           const hit = blockAt(${point.x}, ${point.y});
           if (!hit) return null;
-          const nodes = textNodes(hit.block);
+          const nodes = readerTextRun(hit.block, hit.caret.startContainer);
           if (!nodes.length || nodes.indexOf(hit.caret.startContainer) < 0) return null;
           let text = '';
           let offset = 0;
@@ -770,21 +756,7 @@ class ReaderTapTranslationController(
               ${ReaderSelectionTileScript.ALL}
               ${ReaderTapEffect.SCRIPT}
               ${ReaderBlockScript.FUNCTION}
-              const textNodes = (root) => {
-                const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-                  acceptNode(node) {
-                    const parent = node.parentElement;
-                    if (!parent || parent.closest('rt,rp,script,style,noscript')) {
-                      return NodeFilter.FILTER_REJECT;
-                    }
-                    return NodeFilter.FILTER_ACCEPT;
-                  }
-                });
-                const list = [];
-                let node = walker.nextNode();
-                while (node) { list.push(node); node = walker.nextNode(); }
-                return list;
-              };
+              ${ReaderBlockScript.RUN}
               const rubyBaseNodes = (ruby) => {
                 if (!ruby) return [];
                 const walker = document.createTreeWalker(ruby, NodeFilter.SHOW_TEXT, {
@@ -881,7 +853,7 @@ class ReaderTapTranslationController(
               };
           const hit = blockAt(${point.x}, ${point.y});
           if (!hit) return JSON.stringify({ok: false});
-          const nodes = textNodes(hit.block);
+          const nodes = readerTextRun(hit.block, hit.caret.startContainer);
           if (!nodes.length) return JSON.stringify({ok: false});
           const locate = (offset, isEnd) => {
             let consumed = 0;

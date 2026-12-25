@@ -143,6 +143,7 @@ class U6HomeShotsTest : U6ShotsCase() {
     fun allPageSearch() = eachAppearance {
         launch()
         if (!openAll("全部小说")) return@eachAppearance
+        scroll(-0.26f)
         shot("H07", "all-search")
         if (!focusField("搜索框")) return@eachAppearance
         shot("H07", "all-search", "keyboard")
@@ -214,9 +215,9 @@ class U6HomeShotsTest : U6ShotsCase() {
         launch()
         if (openFolder(LibraryShelfKind.BOOKS)) {
             shot("H11", "folder")
-            if (tap("包含子文件夹") && waitFor("8 子文件夹/夜の手紙.txt")) {
+            if (setSwitch("包含子文件夹", true) && waitFor("8 子文件夹/夜の手紙.txt")) {
                 shot("H11", "folder", "subfolders")
-                tap("包含子文件夹")
+                setSwitch("包含子文件夹", false)
             }
             if (tap("8 子文件夹") && waitFor("上一级")) {
                 shot("H11", "folder", "subfolder")
@@ -333,7 +334,7 @@ class U6HomeShotsTest : U6ShotsCase() {
         }
         if (openEditor("汉字与阅读 讲义")) {
             shot("H19", "edit-book", "pdf")
-            if (tap("按漫画阅读") && tap("保存")) {
+            if (setSwitch("按漫画阅读", true) && tap("保存")) {
                 if (soon(10) { find("已移到漫画") } != null) snap("H21", "toast")
                 else miss("提示条", "not on screen")
             }
@@ -346,7 +347,7 @@ class U6HomeShotsTest : U6ShotsCase() {
         if (!tap("书架更多操作") || !tapStarting("批量整理小说") || !waitFor("全选")) return@eachAppearance
         shot("H20", "batch-edit")
         if (tap("全选")) shot("H20", "batch-edit", "selected")
-        if (tap("修改文件夹") && tap("追加标签")) {
+        if (setSwitch("修改文件夹", true) && setSwitch("追加标签", true)) {
             shot("H20", "batch-edit", "fields")
             if (focusField("批量整理输入框")) shot("H20", "batch-edit", "keyboard")
         }
@@ -383,16 +384,30 @@ class U6HomeShotsTest : U6ShotsCase() {
     }
 
     @Test
-    fun photoFrame() = eachAppearance {
+    fun photoFrame() = frame(false)
+
+    @Test fun photoFrameDark() = frame(true)
+
+    private fun frame(night: Boolean) = eachAppearance(night) {
         val photos = makePhotos(broken = false)
         if (openReview(photos) && tap("调整边框，第 1 页") && waitFor("完成")) {
             shot("S10", "frame-editor")
-            if (find("调框") != null && tap("调框")) {
-                shot("S10", "frame-editor", "menu")
-                back()
+            if (!dark) {
+                // Exercise the actual fit condition at a narrow activity width.
+                // Keep the emulator display and other tasks untouched.
+                onActivity { main ->
+                    val content = main.findViewById<android.view.View>(android.R.id.content)
+                    content.layoutParams = content.layoutParams.apply {
+                        width = (main.resources.displayMetrics.density * 300).toInt()
+                    }
+                }
+                if (waitFor("调框") && tap("调框") && waitFor("整张")) {
+                    shot("S10", "frame-editor", "menu")
+                    back()
+                }
             }
         }
-        if (openReview(photos, magnifier = true) && tap("调整边框，第 1 页") && waitFor("放大镜")) {
+        if (!dark && openReview(photos, magnifier = true) && tap("调整边框，第 1 页") && waitFor("放大镜")) {
             shot("S10", "frame-editor", "dragging")
         }
     }
@@ -400,15 +415,21 @@ class U6HomeShotsTest : U6ShotsCase() {
     // ----- 截图成册 ---------------------------------------------------------------------------------
 
     @Test
-    fun confirmAndEdit() = eachAppearance {
+    fun confirmAndEdit() = confirmPhotos(false)
+
+    @Test fun confirmAndEditDark() = confirmPhotos(true)
+
+    private fun confirmPhotos(night: Boolean) = eachAppearance(night) {
         if (!openReview(makePhotos(broken = false)) || !tap("继续") || !waitFor("确认照片", 90)) return@eachAppearance
         SystemClock.sleep(2_000)
         shot("S03", "confirm-pages")
         if (tap("编辑页面") && waitFor("应用", 30)) {
             SystemClock.sleep(2_000)
             shot("S06", "page-editor")
-            scroll(0.3f)
-            shot("S06", "page-editor", "bottom")
+            if (!dark) {
+                scroll(0.3f)
+                shot("S06", "page-editor", "bottom")
+            }
             tap("取消")
         }
         scroll()
@@ -508,6 +529,7 @@ class U6HomeShotsTest : U6ShotsCase() {
 
     /** A still frame without the base's wait for the screen to settle, for what is up only for a moment. */
     private fun snap(id: String, name: String, state: String = "default") {
+        if (!requested(id, name, state)) return
         if (dark && state != "default") return
         val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return
         val output = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }

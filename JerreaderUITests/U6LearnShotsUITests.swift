@@ -58,6 +58,38 @@ final class U6LearnShotsUITests: U6ShotsCase {
 
     // MARK: 今天 and 练习 (L)
 
+    // A delta run must not walk through unrelated dialogs or repeat existing shots.
+    func testRetakeLearningRows() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["JERREADER_U6_COMPLETED"] != nil)
+        open("练习")
+        tap(element("practice-cloze"), "原句挖空")
+        let make = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "制作练习卡")).firstMatch
+        if tap(make, "new card"), wait(text("题面，可编辑"), "练习卡编辑器") {
+            pause()
+            shot("L15", "sentence-practice", "new-card")
+        }
+        eachAppearance {
+            open(environment: ["JERREADER_U6_VERIFY_ORDER": "1"])
+            if tap(button("AI 整理"), "AI 整理"), wait(button("确认发送"), "organize sheet") {
+                shot("L05", "organize-confirm")
+            }
+            open("词句本")
+            if tap(segment("notebook-segments", "句子与台词"), "句子与台词") {
+                pause()
+                shot("N00", "notebook", "sentences", darkToo: true)
+            }
+            open("词句本")
+            if tap(element("notebook-filter-menu"), "filter menu"), tap(button("最近查过"), "最近查过") {
+                pause()
+                shot("N01", "notebook-filter", "filtered", darkToo: true)
+                if tap(element("notebook-filter-menu"), "filter menu"), tap(button("清空历史"), "清空历史") {
+                    pause()
+                    shot("N05", "notebook-clear-history")
+                }
+            }
+        }
+    }
+
     func testTodayPage() {
         eachAppearance {
             open()
@@ -285,9 +317,12 @@ final class U6LearnShotsUITests: U6ShotsCase {
                 }
                 back()
             }
-            if !dark, tap(labelled("制作练习卡"), "new card") {
-                pause()
-                shot("L15", "sentence-practice", "new-card")
+            if !dark, needsShot("L15", "sentence-practice", "new-card") {
+                let make = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "制作练习卡")).firstMatch
+                if tap(make, "new card"), wait(text("题面，可编辑"), "练习卡编辑器") {
+                    pause()
+                    shot("L15", "sentence-practice", "new-card")
+                }
             }
         }
     }
@@ -691,13 +726,17 @@ final class U6LearnShotsUITests: U6ShotsCase {
 
     func testReviewPicker() {
         eachAppearance {
-            guard needsShot("Q12", "review-picker") || (!dark && needsShot("Q12", "review-picker", "empty")) else { return }
+            guard needsShot("Q12", "review-picker") || (!dark && (needsShot("Q12", "review-picker", "empty") ||
+                needsShot("Q12", "review-picker", "checked"))) else { return }
             open()
             guard tap(element("today-manual-review"), "自己选") else { return }
             wait(element("review-manual-start"), "picker")
             shot("Q12", "review-picker")
             if !dark {
-                if tap(labelled("食べる"), "pick a card") { pause(); shot("Q12", "review-picker", "checked") }
+                let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "食べる")).firstMatch
+                guard tap(card, "pick a card"), wait(button("开始复习 · 1 张"), "已选一张卡") else { return }
+                pause()
+                shot("Q12", "review-picker", "checked")
                 if tap(button("语法"), "语法 filter") { pause(); shot("Q12", "review-picker", "grammar") }
                 if tap(button(beginning: "按书"), "按书"), tap(button("春天的河流"), "没有卡片的书"),
                    wait(text("这个范围内还没有卡片。"), "复习空范围") {

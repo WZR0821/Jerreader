@@ -221,11 +221,9 @@ class ReaderWordInteractionController(
         } ?: return null
         val highlight = json.optString("highlight").trim()
         if (highlight.isEmpty()) return null
-        val context = buildString {
-            append(json.optString("before"))
-            append(highlight)
-            append(json.optString("after"))
-        }.trim().takeIf(String::isNotBlank)
+        val context = ReaderWordContext.sentence(
+            json.optString("before"), highlight, json.optString("after"), languageHint()
+        )
         val rects = json.optJSONArray("rects")?.let { array ->
             (0 until array.length()).mapNotNull { index ->
                 val item = array.optJSONObject(index) ?: return@mapNotNull null
@@ -317,11 +315,7 @@ class ReaderWordInteractionController(
         // paragraphs in it; it is used only when the page could not be read.
         val before = if (page != null) page.before else text.before
         val after = if (page != null) page.after else text.after
-        val context = buildString {
-            append(before?.takeLast(CONTEXT_SIDE_LIMIT).orEmpty())
-            append(highlight)
-            append(after?.take(CONTEXT_SIDE_LIMIT).orEmpty())
-        }.trim().takeIf(String::isNotBlank)
+        val context = ReaderWordContext.sentence(before.orEmpty(), highlight, after.orEmpty(), languageHint())
         return analyzer.analyze(
             WordAnalysisRequest(
                 text = highlight,
@@ -422,6 +416,8 @@ class ReaderWordInteractionController(
         val askLiteral = if (askForBreaks) "true" else "false"
         return """
         (() => {
+          ${ReaderBlockScript.FUNCTION}
+          ${ReaderBlockScript.RUN}
           // Undo Readium's DPR scaling in the document that produced the
           // point; the Android display density can differ on scaled WebViews.
           const pointScale = $scale;
@@ -988,14 +984,13 @@ class ReaderWordInteractionController(
           let before = '';
           let after = '';
           if (selectedRange.startContainer === node && selectedRange.endContainer === node) {
-            before = node.data.substring(
-              Math.max(0, selectedRange.startOffset - ${CONTEXT_SIDE_LIMIT}),
-              selectedRange.startOffset
-            );
-            after = node.data.substring(
-              selectedRange.endOffset,
-              Math.min(node.data.length, selectedRange.endOffset + ${CONTEXT_SIDE_LIMIT})
-            );
+            const block = readerBlockOf(node.parentElement) || node.parentElement;
+            const run = readerTextRun(block, node);
+            const at = run.indexOf(node);
+            before = (run.slice(0, Math.max(0, at)).map(n => n.data).join('') +
+                node.data.substring(0, selectedRange.startOffset)).slice(-${CONTEXT_SIDE_LIMIT});
+            after = (node.data.substring(selectedRange.endOffset) +
+                (at < 0 ? '' : run.slice(at + 1).map(n => n.data).join(''))).slice(0, ${CONTEXT_SIDE_LIMIT});
           }
           // The word's boxes, for the word window to keep clear of it (2.10.0).
           const rects = Array.from(selectedRange.getClientRects())

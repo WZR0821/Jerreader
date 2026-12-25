@@ -31,6 +31,7 @@ data class LibraryBackupPolicy(
     val maximumBackupCount: Int = 5,
     val maximumTotalBytes: Long = 2L * 1024 * 1024 * 1024,
     val automaticScopes: Set<LibraryBackupScope> = setOf(
+        LibraryBackupScope.LIBRARY,
         LibraryBackupScope.READING,
         LibraryBackupScope.LEARNING,
         LibraryBackupScope.SETTINGS

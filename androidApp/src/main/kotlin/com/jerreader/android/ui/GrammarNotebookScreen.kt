@@ -168,6 +168,7 @@ fun SaveGrammarNoteButton(draft: GrammarNoteEntity, repository: LearningRecordRe
     var editing by remember { mutableStateOf(false) }
     JerreaderTintedButton(
         text = "保存到语法知识库",
+        tint = jerreaderPalette.accent,
         onClick = { editing = true },
         modifier = modifier,
         icon = JerreaderIcon.BOOKMARK_OUTLINE

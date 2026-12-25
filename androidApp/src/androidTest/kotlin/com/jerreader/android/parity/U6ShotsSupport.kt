@@ -101,6 +101,44 @@ abstract class U6ShotsCase {
     private var scenario: ActivityScenario<MainActivity>? = null
     private val misses = mutableListOf<String>()
     private var taken = 0
+    private val retake by lazy {
+        androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("jerreaderU6Retake") == "true"
+    }
+
+    // The delta pass shares the ordinary offline interactions. Avoid writing
+    // an unrelated frame, including transient frames captured outside shot().
+    protected fun requested(id: String, name: String, state: String): Boolean {
+        if (!retake) return true
+        return when (id) {
+            "G06" -> state == "service-menu" || state.startsWith("scroll-")
+            "G07" -> state in setOf("cap-menu", "model-menu", "reminder")
+            "G10", "G12" -> true
+            "G16" -> state == "default"
+            "H03", "H04", "H05", "H06", "H07", "H08", "H11", "H18", "H19", "H20", "H21" -> true
+            "S02", "S03", "S08" -> true
+            "S06" -> dark
+            "S10" -> dark || state == "menu"
+            "L04", "L06", "L09" -> true
+            "N00" -> state.startsWith("sentences") || state == "words" || state == "grammar"
+            "N01" -> state == "filtered"
+            "N02" -> state.startsWith("swipe-")
+            "N05", "N08", "N10", "N12", "Q01", "Q07", "Q09", "Q10", "Q11", "Q12", "T01", "T02" -> true
+            "D00", "D02", "D05", "D06", "D16", "D18", "D19", "D20", "D21", "D24", "D28", "D33", "D41" -> true
+            "D08" -> state == "return"
+            "D12", "D13", "D15" -> true
+            "D25" -> state == "detail"
+            "D31" -> state == "unknown"
+            "D50" -> state == "outside-menu"
+            "D51" -> state.startsWith("scroll-")
+            "D52" -> name == "settings-learning"
+            "D55" -> state == "default"
+            "M01" -> state == "missing-key"
+            "M02", "M03", "M04", "M06", "M07", "M10", "M11", "M12", "M13" -> true
+            "M05" -> state == "added"
+            "M08" -> state == "failed"
+            else -> false
+        }
+    }
 
     /** Set by [eachAppearance]; frames of the dark pass get `-dark` after the state. */
     protected var dark = false
@@ -137,9 +175,8 @@ abstract class U6ShotsCase {
         assertTrue(note, misses.isEmpty())
     }
 
-    /** The body once in light and once in dark. */
-    protected fun eachAppearance(body: () -> Unit) {
-        for (night in listOf(false, true)) {
+    protected fun eachAppearance(vararg appearances: Boolean, body: () -> Unit) {
+        for (night in (if (appearances.isEmpty()) booleanArrayOf(false, true) else appearances)) {
             dark = night
             body()
         }
@@ -169,6 +206,7 @@ abstract class U6ShotsCase {
         runBlocking {
             withTimeout(20_000) { graph.learningReady.first { it != null } }
             seed.write(graph)
+            graph.translationCacheLimit.maxEntries = 5_000
             graph.appSettings.updateTheme(AppThemeChoice.OCEAN)
             graph.appSettings.updateAppearanceMode(if (dark) JerreaderAppearanceMode.DARK else JerreaderAppearanceMode.LIGHT)
             writeProvider()
@@ -240,6 +278,20 @@ abstract class U6ShotsCase {
     }
 
     /** Scrolls down to [label] if need be, then taps it. A heading with the same words is passed over. */
+    // The row title can bubble up to the sheet's click handler. Require the switch
+    // itself to change state before using the input or list that it reveals.
+    protected fun setSwitch(label: String, checked: Boolean): Boolean {
+        fun toggle() = driver.findNode {
+            it.contentDescription?.toString() == label && it.isCheckable && onScreen(it)
+        }
+        val node = reveal(label, ::toggle) ?: return false
+        if (node.isChecked == checked) return true
+        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK) &&
+            poll(5) { toggle()?.takeIf { it.isChecked == checked } } != null) return true
+        miss(label, "switch did not change state")
+        return false
+    }
+
     protected fun tap(label: String): Boolean = tapFound(label) { findControl { it.said(label) } }
 
     protected fun tapStarting(label: String): Boolean = tapFound(label) {
@@ -366,6 +418,7 @@ abstract class U6ShotsCase {
      * the colours of this state differ.
      */
     protected fun shot(id: String, name: String, state: String = "default", darkToo: Boolean = false) {
+        if (!requested(id, name, state)) return
         if (dark && state != "default" && !darkToo) return
         // The tab bar shrinks a few seconds after the last touch; open it so that timing does not show.
         driver.findNode { it.contentDescription?.toString() == "展开底栏" }?.let {

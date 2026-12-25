@@ -175,7 +175,7 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
         Row(Modifier.fillMaxWidth().storePanel(if (dark) StorePanelKind.PANEL else StorePanelKind.LABEL).heightIn(min = 44.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (lines.isNotEmpty()) {
-                Box(Modifier.weight(1f)) {
+                Box(Modifier.weight(1f, fill = false)) {
                     TextButton(colors = labelColors, onClick = { menu = true }) { Text(if (filter == null) "按书练" else filtered.firstOrNull()?.title ?: "清除筛选", style = labelStyle, maxLines = 1) }
                     JerreaderMenu(menu, { menu = false }) {
                         JerreaderMenuItem("全部书籍", { filter = null; menu = false })
@@ -185,7 +185,8 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
                     }
                 }
                 TextButton(colors = labelColors, onClick = { listing = true }) { Text("已译句", style = labelStyle) }
-            } else Spacer(Modifier.weight(1f))
+            }
+            Spacer(Modifier.weight(1f))
             TextButton(colors = labelColors, onClick = onGuide, modifier = Modifier.testTag("practice-help")) {
                 Text("使用说明", style = labelStyle, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
             }

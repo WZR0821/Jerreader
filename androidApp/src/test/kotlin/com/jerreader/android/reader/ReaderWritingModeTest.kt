@@ -15,6 +15,19 @@ import org.junit.Test
  * the real book is ReaderRealBookWritingModeTest.
  */
 class ReaderWritingModeTest {
+    @Test fun minchoIsOnlyAFallbackForTheExplicitSerifPreferenceOnJapanesePages() {
+        val original = "<html><head></head><body>春の朝</body></html>"
+        val data = original.toByteArray()
+        val served = JapaneseSerif.fit(data)
+        assertEquals(original, data.decodeToString())
+        assertTrue(served.decodeToString().contains("local(\"Noto Serif CJK JP\")"))
+        assertTrue(served.decodeToString().contains("--USER__fontFamily: serif"))
+        assertFalse(served.decodeToString().contains("sans-serif"))
+        assertSame(served, JapaneseSerif.fit(served))
+        val chinese = original.replace("春の朝", "春天的早晨").toByteArray()
+        assertSame(chinese, JapaneseSerif.fit(chinese))
+    }
+
     private fun styleFor(mode: String): String =
         "<style id=\"${ReaderWritingModeCss.STYLE_ID}\">${ReaderWritingModeCss.css(mode)}</style>"
 

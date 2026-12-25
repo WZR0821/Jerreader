@@ -722,8 +722,8 @@ def named_device_tests(opts, env):
     if opts["mode"] in ("test", "ui-test"):
         return [item.split(":", 1)[1] for item in opts["filters"] if "/" in item]
     if opts["mode"] == "android-test" and opts["android_scope"] == "u6":
-        from android_device_validation import U6_ROUND
-        return list(U6_ROUND)
+        from android_device_validation import u6_round
+        return u6_round(env)
     if opts["mode"] == "android-test" and opts["android_scope"] == "classes":
         return env["JERREADER_ANDROID_TEST_CLASSES"].split(",")
     return []

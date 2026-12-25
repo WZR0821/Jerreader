@@ -2256,7 +2256,11 @@ private fun ComicFloatingTranslationLayer(
             // placement is expected to take: the more roomy one, which it keeps once settled).
             rise = if (!useTopBanner && placeBelow) (-12).dp else 12.dp,
             // 窗口不透明度 (2.10.0): the paper over the blurred page, as the book's window.
-            windowOpacity = paperState.opacity, blurLevel = paperState.level
+            // A white balloon stays white after blur. Dark glass needs a
+            // backing tint beneath the user-controlled paper layer.
+            windowOpacity = if (jerreaderPalette.isDark && paperState.available)
+                0.54 + 0.46 * paperState.opacity else paperState.opacity,
+            blurLevel = paperState.level
         ) {
             // 点词对照 (2.10.0): not while it streams, a sound effect's dictionary card or 修订 is open.
             val comicSuccess = translation as? TranslationCardState.Success
@@ -2444,7 +2448,7 @@ private fun ComicFloatingTranslationLayer(
                     }
                 },
                 isInVocabulary = session.vocabularyCardId == cardState.id,
-                onAddToVocabulary = if (soundLookup == null &&
+                onAddToVocabulary = if (session.countedLookupKey(cardState.id) != null &&
                     translation is TranslationCardState.Success &&
                     !translation.isStreaming
                 ) {

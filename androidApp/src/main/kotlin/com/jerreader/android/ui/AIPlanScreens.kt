@@ -822,6 +822,7 @@ internal fun ChatGPTPlanDetailPage(
                     }
                 }
             }
+            AIProviderUsageSection(entryID, entry?.baseURL.orEmpty(), "", openUsage)
             AISection(title = "模型", footer = "列表来自 OpenAI，只列这个账号能用的模型。换了账号或套餐后点“刷新模型”。") {
                 models.forEach { model ->
                     row(key = model.id) {
@@ -861,7 +862,6 @@ internal fun ChatGPTPlanDetailPage(
                 }
             }
             // 2.9.0: what the requests of the plan cost, in tokens (the plan has no balance to show).
-            AIProviderUsageSection(entryID, entry?.baseURL.orEmpty(), "", openUsage)
             AISection {
                 row { AIExternalLinkRow("Sign in with ChatGPT 说明", ChatGPTPlan.DOCUMENTATION_URL) }
             }
@@ -905,7 +905,7 @@ private fun RowScope.PlanValueRowContent(title: String, value: String) {
         value,
         modifier = Modifier.weight(1f),
         style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = jerreaderPalette.secondaryText,
         textAlign = TextAlign.End,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis

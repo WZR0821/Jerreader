@@ -32,7 +32,7 @@ class ReaderWritingModeInjection {
         if (!isHtml(url.toString())) return resource
         return TransformingResource(resource) { bytes ->
             val normalized = HtmlRootStyleNormalizer.normalize(bytes)
-            Try.success(ReaderWritingModeCss.inject(SingleImageCover.fit(VerticalTitlePage.fit(normalized)), mode))
+            Try.success(ReaderWritingModeCss.inject(JapaneseSerif.fit(SingleImageCover.fit(VerticalTitlePage.fit(normalized))), mode))
         }
     }
 
@@ -41,6 +41,29 @@ class ReaderWritingModeInjection {
             val path = url.substringBefore('#').substringBefore('?').lowercase()
             return path.endsWith(".xhtml") || path.endsWith(".html") || path.endsWith(".htm")
         }
+    }
+}
+
+// Android WebView may use the sans fallback for CJK under generic serif.
+// Keep Readium in charge of font selection. Override only its explicit
+// generic serif choice, never a publisher font, and never the book file.
+internal object JapaneseSerif {
+    private val style = """
+        <style id="jerreader-mincho">
+        @font-face {font-family:JerreaderMincho;src:local("Noto Serif CJK JP"),local("NotoSerifCJKjp-Regular");
+        unicode-range:U+3000-30FF,U+31F0-31FF,U+3400-9FFF,U+F900-FAFF,U+FF00-FFEF}
+        :root[style*="--USER__fontFamily: serif"],:root[style*="--USER__fontFamily:serif"] {
+          --USER__fontFamily:JerreaderMincho,serif !important
+        }
+        </style>
+    """.trimIndent().toByteArray(Charsets.US_ASCII)
+
+    fun fit(html: ByteArray): ByteArray {
+        // A converted TXT has undetermined language. Kana in the text
+        // distinguishes it from an untagged Chinese publication.
+        val prefix = String(html, 0, minOf(32768, html.size), Charsets.UTF_8)
+        if ("jerreader-mincho" in prefix || prefix.none { it in 'ぁ'..'ヿ' }) return html
+        return HtmlRootStyleNormalizer.insertStyle(html, style)
     }
 }
 

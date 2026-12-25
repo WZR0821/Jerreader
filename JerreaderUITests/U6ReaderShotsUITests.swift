@@ -67,12 +67,12 @@ final class U6ReaderShotsUITests: U6ShotsCase {
         _ book: Book, quick: Bool = true, mock: Bool = true, cardAI: Bool = false, service: String? = nil,
         keyless: Bool = false, pins: [String: String] = [:], extra: [String] = []
     ) {
-        var arguments = book.arguments + extra
+        var arguments = book.arguments + extra + ["--jerreader-store-default-paper"]
         if mock { arguments.append("--jerreader-mock-translation-ui-test") }
         if cardAI { arguments.append("--jerreader-card-ai-ui-test") }
         var values: [String: String] = [
             "translation.quickSentenceEnabled": quick ? "YES" : "NO",
-            "reader.window.outsideTap": "closeOnly", "reader.layoutMode": "standard", "reader.edgeTapMode": "关",
+            "reader.turnEffect": "1", "reader.window.outsideTap": "closeOnly", "reader.layoutMode": "standard", "reader.edgeTapMode": "关",
             "reader.defaults.theme": dark ? "dark" : "light",
         ]
         values.merge(pins) { _, new in new }
@@ -204,6 +204,25 @@ final class U6ReaderShotsUITests: U6ShotsCase {
         // This toast lasts two seconds. Capture immediately after the menu closes.
         pause(0.15)
         attachFrame("D04", "card-toast", "default")
+    }
+
+    func testRetakeWindowMenus() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["JERREADER_U6_COMPLETED"] != nil)
+        let words = fixture().words
+        eachAppearance {
+            open(.text)
+            if openCard(), more() { shot("D17", "card-more") }
+            open(.text, quick: false)
+            if openWord(words.known, in: second, offsets: [12, 30, 48]),
+               press(element("word-window-more"), "word window more") {
+                shot("D32", "word-more")
+            }
+            open(.comic, keyless: true)
+            if tapBalloon(), more(), comicMenuRow(element("translation-menu-other"), "其他操作") {
+                XCTAssertFalse(button("加入生词本").exists)
+                shot("D28", "comic-card", "other", darkToo: true)
+            }
+        }
     }
 
     func testTranslationWindow() {

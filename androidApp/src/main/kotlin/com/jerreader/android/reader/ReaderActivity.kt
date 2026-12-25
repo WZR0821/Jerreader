@@ -1094,7 +1094,8 @@ class ReaderActivity : AppCompatActivity() {
         }
         expectedSnapshot = snapshot
         if (!withContext(Dispatchers.IO) { PublicationIntegrity.isUnchanged(snapshot) }) {
-            showError("出版物副本在打开前已发生变化。")
+            val missing = withContext(Dispatchers.IO) { !File(snapshot.path).exists() }
+            showError(if (missing) "找不到书籍文件，请从书架重新导入。" else "出版物副本在打开前已发生变化。")
             return
         }
 

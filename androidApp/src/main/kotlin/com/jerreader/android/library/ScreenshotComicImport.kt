@@ -629,7 +629,10 @@ private fun ScreenshotWritingOverlay(stage: ScreenshotComicImportViewModel.Stage
                 )
             }
             Text(if (saving) "正在保存…" else "正在生成漫画", style = MaterialTheme.typography.titleMedium)
-            if (!saving) JerreaderTintedButton(text = "取消", onClick = onCancel, modifier = Modifier.testTag("screenshot-import-stop"))
+            if (!saving) JerreaderTintedButton(text = "取消", onClick = onCancel,
+                tint = LocalJerreaderColors.current.accent,
+                modifier = Modifier.testTag("screenshot-import-stop")
+                    .background(LocalJerreaderColors.current.accent.copy(alpha = 0.1f), CircleShape))
         }
     }
 }

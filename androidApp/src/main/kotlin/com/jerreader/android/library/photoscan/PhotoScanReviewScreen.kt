@@ -488,12 +488,11 @@ private fun PhotoScanCard(
             modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp)
         )
         Row(Modifier.fillMaxWidth()) {
-            // iOS draws `rotate.right` and `crop` through its SF fallback, which takes no accent: black.
             CardButton(
                 JerreaderIcon.ARROW_CLOCKWISE, "转 90 度，第 $number 页", "photoScan.rotate.$number", !busy, onRotate,
                 glyph = { tint, mod -> JerreaderRotateRightGlyph(tint, mod) }
             )
-            CardButton(JerreaderIcon.CROP, "调整边框，第 $number 页", "photoScan.frame.$number", !busy, onFrame, plainInk = true)
+            CardButton(JerreaderIcon.CROP, "调整边框，第 $number 页", "photoScan.frame.$number", !busy, onFrame)
             CardButton(JerreaderIcon.TRASH, "删除，第 $number 页", "photoScan.delete.$number", !busy, onDelete, destructive = true)
         }
     }
@@ -507,14 +506,11 @@ private fun RowScope.CardButton(
     enabled: Boolean,
     onClick: () -> Unit,
     destructive: Boolean = false,
-    /** Black (the text colour) instead of the accent, as iOS's un-tinted SF symbols. */
-    plainInk: Boolean = false,
     glyph: (@Composable (Color, Modifier) -> Unit)? = null
 ) {
     val colors = LocalJerreaderColors.current
     val ink = when {
         destructive -> colors.vermilion
-        plainInk || glyph != null -> MaterialTheme.colorScheme.onSurface
         else -> colors.accent
     }
     Box(

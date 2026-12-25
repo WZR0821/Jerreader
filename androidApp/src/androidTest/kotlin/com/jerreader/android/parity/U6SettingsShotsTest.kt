@@ -85,7 +85,7 @@ class U6SettingsShotsTest : U6ShotsCase() {
                 back()
             }
             for (page in 2..4) {
-                if (!scroll()) break
+                if (!scroll(0.25f)) break
                 shot("G06", "translation", "scroll-$page")
             }
             open("翻译与 AI") { translationSettings.updateProviderMode(TranslationProviderMode.DIRECT_API) }
@@ -214,8 +214,18 @@ class U6SettingsShotsTest : U6ShotsCase() {
             if (waitFor("开始恢复")) shot("G15", "restore-backup")
             back()
         }
-        open("备份与恢复")
-        if (tap("立即备份") && waitFor("好")) shot("G16", "backup-result")
+        open("备份与恢复") {
+            // Other states deliberately use a missing publication (D02).
+            // Supply a real local payload only for this private archive.
+            for (row in seed.rows("books")) {
+                val book = checkNotNull(database.bookDao().findById(row.getString("id")))
+                val target = publicationStore.resolvePublication(book.publicationFileName)
+                target.parentFile?.mkdirs()
+                check(target.createNewFile())
+                target.writeText(book.title)
+            }
+        }
+        if (tap("立即备份") && waitFor("手动备份完成")) shot("G16", "backup-result")
         if (!dark) {
             // A folder that is not there: the file cannot be created.
             open("备份与恢复", directory = File(instrumentation.targetContext.cacheDir, "u6-missing/nowhere"))

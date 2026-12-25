@@ -26,14 +26,26 @@ object LibraryNaturalOrder : Comparator<String> {
                 i = leftEnd
                 j = rightEnd
             } else {
-                if (left[i] != right[j]) return left[i].compareTo(right[j])
-                i++
-                j++
+                // Compare text runs together, so the locale can handle
+                // contractions, accent weights and CJK ordering.
+                val x = textRunEnd(left, i)
+                val y = textRunEnd(right, j)
+                val order = compareLibraryText(left.substring(i, x), right.substring(j, y))
+                if (order != 0) return order
+                i = x
+                j = y
             }
         }
         val remaining = (left.length - i) - (right.length - j)
         // 第02卷 and 第2卷 are the same number; the shorter spelling goes first.
         return if (remaining != 0) remaining else left.length - right.length
+    }
+
+    private fun textRunEnd(text: String, start: Int): Int {
+        var end = start
+        val digit = text[start].isDigit()
+        while (end < text.length && text[end].isDigit() == digit) end++
+        return end
     }
 
     private fun digitRunEnd(text: String, start: Int): Int {
@@ -50,3 +62,5 @@ object LibraryNaturalOrder : Comparator<String> {
         return digits.trimStart('0').toString().ifEmpty { "0" }
     }
 }
+
+internal expect fun compareLibraryText(left: String, right: String): Int

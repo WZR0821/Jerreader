@@ -49,6 +49,12 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -282,7 +288,7 @@ fun JerreaderLibraryApp(
     val categories = remember(sectionBooks) { sectionBooks.map(LibraryBook::category)
         .filter(String::isNotBlank)
         .distinct()
-        .sorted() }
+        .sortedWith(LibraryNaturalOrder) }
     // The ⋯ menu's 格式 group: only this section's formats, and none when
     // there is nothing to choose between.
     val formatOptions = remember(sectionBooks) {
@@ -366,6 +372,28 @@ fun JerreaderLibraryApp(
     }
     val gridState = rememberLazyGridState()
     val isSearchActive = searchQuery.isNotBlank()
+    var searchShown by rememberSaveable { mutableStateOf(false) }
+    val revealDistance = with(LocalDensity.current) { 32.dp.toPx() }
+    val searchScroll = remember(gridState, revealDistance, isSearchActive) {
+        object : NestedScrollConnection {
+            var pull = 0f
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (!gridState.canScrollBackward && available.y > 0f) {
+                    pull += available.y
+                    if (pull >= revealDistance) searchShown = true
+                } else {
+                    pull = 0f
+                    if (consumed.y < 0f && !isSearchActive) searchShown = false
+                }
+                return Offset.Zero
+            }
+            override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                pull = 0f
+                return androidx.compose.ui.unit.Velocity.Zero
+            }
+        }
+    }
     val openBook: (String, Rect?) -> Unit = { bookId, coverBounds ->
         val openAt = onOpenBookAt
         val visibleCover = coverBounds?.takeIf { it.width > 0f && it.height > 0f }
@@ -421,6 +449,7 @@ fun JerreaderLibraryApp(
     fun leaveGrid() {
         backProgress = 0f
         searchQuery = ""
+        searchShown = false
         isLibraryMenuExpanded = false
         allVisible = false
     }
@@ -530,7 +559,7 @@ fun JerreaderLibraryApp(
                     }
                     }
                 }
-                Column(Modifier.padding(horizontal = 20.dp)) {
+                if (searchShown || isSearchActive) Column(Modifier.padding(horizontal = 20.dp)) {
                     LibrarySearchField(searchQuery) { query ->
                         val wasSearching = searchQuery.isNotBlank()
                         searchQuery = query
@@ -593,7 +622,13 @@ fun JerreaderLibraryApp(
                     val barBottom = contentPadding.calculateBottomPadding()
                     LazyVerticalGrid(
                         columns = columns,
-                        modifier = Modifier.scrollUnderBars(barTop, barBottom).then(record).fillMaxSize(),
+                        modifier = Modifier.scrollUnderBars(barTop, barBottom).then(record).fillMaxSize()
+                            .nestedScroll(searchScroll).semantics {
+                                if (!searchShown) customActions = listOf(CustomAccessibilityAction("显示搜索框") {
+                                    searchShown = true
+                                    true
+                                })
+                            },
                         state = gridState,
                         contentPadding = PaddingValues(
                             start = sidePadding,
@@ -870,7 +905,7 @@ fun JerreaderLibraryApp(
     if (isBatchEditing) {
         BatchBookEditDialog(
             kind = shelfKind,
-            books = sectionBooks,
+            books = remember(sectionBooks) { sectionBooks.sortedByDescending { it.importedAtEpochMillis } },
             onDismiss = { isBatchEditing = false },
             onApply = { selectedIds, category, series, language, tags ->
                 onBatchUpdateBooks(selectedIds, category, series, language, tags) { isBatchEditing = false }
@@ -902,6 +937,8 @@ private fun LibrarySearchField(value: String, onValueChange: (String) -> Unit) {
                 value = value,
                 onValueChange = onValueChange,
                 modifier = Modifier.weight(1f).padding(vertical = 7.dp),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface
@@ -1004,7 +1041,7 @@ private fun BookEditDialog(
                                 else if (coverContent != null) coverContent(book) else JerreaderBookPlaceholder(book)
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Surface(shape = RoundedCornerShape(8.dp), color = LocalJerreaderColors.current.accentFill,
+                                Surface(shape = RoundedCornerShape(50), color = LocalJerreaderColors.current.accentFill,
                                     modifier = Modifier.clickable(enabled = onPickCover != null) {
                                         onPickCover?.invoke { uri -> pendingCover = uri }
                                     }) {
@@ -1085,7 +1122,7 @@ private fun BatchBookEditDialog(
     var language by remember { mutableStateOf("ja") }
     var series by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf("") }
-    val existingFolders = remember(books) { books.map(LibraryBook::category).filter(String::isNotBlank).distinct().sorted() }
+    val existingFolders = remember(books) { books.map(LibraryBook::category).filter(String::isNotBlank).distinct().sortedWith(LibraryNaturalOrder) }
     // 2.10.0 (R2 A5): a large sheet with 取消 and 应用 in its header, as iOS's
     // 批量整理 sheet, in place of a small alert holding a list and four fields.
     JerreaderDialog(

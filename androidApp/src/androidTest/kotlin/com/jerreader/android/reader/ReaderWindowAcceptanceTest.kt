@@ -14,6 +14,7 @@ class ReaderWindowAcceptanceTest {
     @Test fun ruler() = ReaderWindowTest().rulerDragAndReturn()
     @Test fun chapters() = ReaderWindowTest().turnAcrossChaptersAndBack()
     @Test fun defaultPaging() = ReaderWindowTest().theEdgeStripsTurnPagesTowardsTheReadingDirection()
+    @Test fun englishFifty() = ReaderWindowTest().turnEnglishFifty()
     @Test fun english() = ReaderWindowTest().turnEnglishPaper()
     @Test fun japanese() = ReaderWindowTest().turnJapanesePaper()
     @Test fun originalSelection() = ReaderWindowTest().theWindowFollowsAMovedSelectionByTheChannelAndStaysQuietWhileItStandsStill()

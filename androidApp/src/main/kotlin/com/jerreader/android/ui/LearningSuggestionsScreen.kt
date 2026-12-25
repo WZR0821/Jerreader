@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jerreader.android.AppGraph
 import com.jerreader.android.data.LearningItemEntity
 import com.jerreader.android.learning.LearningItemActions
+import com.jerreader.shared.ui.storePanel
 import com.jerreader.shared.ui.JerreaderLearningChip
 import com.jerreader.shared.ui.JerreaderLearningType
 import com.jerreader.shared.ui.JerreaderRowSeparator
@@ -60,7 +61,14 @@ internal fun LearningSuggestionsScreen(graph: AppGraph) {
         .collectAsStateWithLifecycle<List<LearningItemEntity>?>(null)
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var failed by rememberSaveable { mutableStateOf<String?>(null) }
-    val suggested = loaded ?: return
+    val rows = loaded ?: return
+    val suggested = remember(rows) {
+        val order = com.jerreader.android.learning.DemoLearningData.items
+            .mapIndexed { index, item -> item.canonical to index }.toMap()
+        rows.sortedWith(compareByDescending<LearningItemEntity> { it.updatedAtEpochMillis }.thenBy {
+            if (it.itemKey.startsWith("demo|")) order[it.canonical] ?: Int.MAX_VALUE else Int.MAX_VALUE
+        })
+    }
     val secondary = MaterialTheme.colorScheme.plainSecondary
 
     LearningTypography {
@@ -71,7 +79,7 @@ internal fun LearningSuggestionsScreen(graph: AppGraph) {
             ) {
                 if (suggested.isEmpty()) {
                     item(key = "empty") {
-                        Text("没有等你确认的内容了。", Modifier.testTag("suggestions-empty"), color = secondary)
+                        Text("没有等你确认的内容了。", Modifier.fillMaxWidth().storePanel().padding(16.dp).testTag("suggestions-empty"), color = secondary)
                     }
                 } else {
                     item(key = "header") {

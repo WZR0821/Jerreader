@@ -171,8 +171,11 @@ class U6LearnShotsTest : U6ShotsCase() {
     /** One horizontal drag across the row saying [label]; [by] is a share of the screen's width. */
     private fun swipe(label: String, by: Float) {
         val node = reveal(label) ?: return
+        swipeAt(bounds(node).exactCenterY(), by)
+    }
+
+    private fun swipeAt(y: Float, by: Float) {
         val width = instrumentation.targetContext.resources.displayMetrics.widthPixels.toFloat()
-        val y = bounds(node).exactCenterY()
         val from = width / 2f
         val down = SystemClock.uptimeMillis()
         fun send(action: Int, x: Float) {
@@ -291,12 +294,15 @@ class U6LearnShotsTest : U6ShotsCase() {
                 shot("L06", "suggestions", "row-expanded")
                 tap("散歩")
             }
-            swipe("散歩", -0.4f)
-            shot("L06", "suggestions", "swipe-left")
-            swipe("散歩", 0.4f)
-            swipe("散歩", 0.4f)
-            shot("L06", "suggestions", "swipe-right")
-            swipe("散歩", -0.4f)
+            // The shifted title leaves the viewport. Reuse the measured row
+            // centre for the return drag and check the action before capture.
+            val rowY = bounds(reveal("散歩") ?: return@eachAppearance).exactCenterY()
+            swipeAt(rowY, -0.32f)
+            if (waitFor("忽略")) shot("L06", "suggestions", "swipe-left")
+            swipeAt(rowY, 0.22f)
+            if (find("收藏这个词") == null) swipeAt(rowY, 0.32f)
+            if (waitFor("收藏这个词")) shot("L06", "suggestions", "swipe-right")
+            swipeAt(rowY, -0.22f)
         }
         if (tap("收藏词并存入语法库")) {
             waitFor("没有等你确认的内容了。")
@@ -693,7 +699,7 @@ class U6LearnShotsTest : U6ShotsCase() {
         if (!dark) shot("T02", "translate", "keyboard")
         tapInPage("翻译")
         if (!waitFor("雨停了就去散步吧。")) return@eachAppearance
-        waitFor("AI 结构分析")
+        if (reveal("AI 结构分析") == null) return@eachAppearance
         shot("T02", "translate", "result", darkToo = true)
         if (tap("AI 结构分析") && waitFor("语法与结构分析")) {
             reveal("保存到语法知识库")

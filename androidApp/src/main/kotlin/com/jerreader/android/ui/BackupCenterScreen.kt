@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -595,7 +596,7 @@ private fun formatTimestamp(epochMillis: Long): String {
 private fun BackupScopeRow(option: LibraryBackupScope, selected: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     SettingsInsetRow(showDivider = option != LibraryBackupScope.entries.last()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.weight(1f).alpha(if (enabled) 1f else 0.42f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(option.title, style = MaterialTheme.typography.bodyLarge)
                 Text(option.detail, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

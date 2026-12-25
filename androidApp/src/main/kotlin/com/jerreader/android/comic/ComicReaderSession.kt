@@ -448,7 +448,7 @@ class ComicReaderSession(
     var previousEncounter by mutableStateOf<Pair<Long, PreviousEncounterLine>?>(null)
         private set
     /** The card whose word is counted and its record's key: 加入生词本 then only stars it. */
-    private var countedLookup: Pair<Long, String>? = null
+    private var countedLookup by mutableStateOf<Pair<Long, String>?>(null)
     /** The card's own lookup while it is on its way, which 加入生词本 waits for. */
     private var cardLookup: Pair<Long, Job>? = null
 

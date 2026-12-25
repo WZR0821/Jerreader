@@ -200,6 +200,16 @@ enum U6ShotsSeed {
     static func seed(_ context: ModelContext) throws {
         guard let seed = current else { return }
         #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["JERREADER_U6_VERIFY_ORDER"] == "1" {
+            // Use the app's zh_CN launch locale, not the XCTest runner's locale.
+            let titles = ["随笔", "教材", "小说", "あさ", "カメラ", "Apple", "Zebra", "第2卷", "第10卷"]
+            let sorted = titles.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            print("U6 localizedStandardCompare", Locale.current.identifier, sorted)
+            guard sorted == ["第2卷", "第10卷", "教材", "随笔", "小说", "Apple", "Zebra", "あさ", "カメラ"] else {
+                throw NSError(domain: "U6.ShelfOrder", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: sorted.joined(separator: "、")])
+            }
+        }
         // Create the folder bookmark in the app that resolves it. A bookmark created
         // relative to the UI runner's sandbox can be stale in the app's sandbox.
         let preferences = UserDefaults.standard

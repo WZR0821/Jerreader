@@ -1099,7 +1099,9 @@ private struct OrganizeSelection: View {
                     Button("确认发送") {
                         submit(book, chosen, count)
                         dismiss()
-                    }.disabled(chosen.isEmpty)
+                    }
+                    .foregroundStyle(chosen.isEmpty ? JerreaderTheme.secondaryText : JerreaderTheme.accent)
+                    .disabled(chosen.isEmpty)
                 }
             }
             .scrollContentBackground(.hidden)

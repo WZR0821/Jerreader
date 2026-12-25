@@ -263,6 +263,8 @@ fun HomeBookSearch(books: List<LibraryBook>, dismiss: () -> Unit, open: (String)
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 JerreaderGlyph(JerreaderIcon.SEARCH, p.text, Modifier.size(18.dp))
                 BasicTextField(text, { text = it }, Modifier.weight(1f).focusRequester(focus).testTag("home-search"),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                     singleLine = true, cursorBrush = SolidColor(p.accent), textStyle = TextStyle(color = p.text, fontSize = 17.sp)) { field ->
                     Box {
                         if (text.isEmpty()) Text("搜索书名、作者、系列、文件夹或标签", maxLines = 1,

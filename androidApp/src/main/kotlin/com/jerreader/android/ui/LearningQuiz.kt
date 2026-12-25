@@ -499,7 +499,14 @@ private fun QuizSetup(
                             modifier = Modifier.semantics { stateDescription = if (showing) "已展开" else "已收起" },
                             kind = LearningButtonKind.PLAIN
                         ) {
-                            Text(if (showing) "收起材料" else "查看将发送的材料（${materials.size} 条）")
+                            Text(
+                                if (showing) "收起材料" else "查看将发送的材料（${materials.size} 条）",
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            JerreaderGlyph(
+                                if (showing) JerreaderIcon.CHEVRON_DOWN else JerreaderIcon.CHEVRON_RIGHT,
+                                secondary, Modifier.size(14.dp)
+                            )
                         }
                         if (showing) materials.forEach { row ->
                             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {

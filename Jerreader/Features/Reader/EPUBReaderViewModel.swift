@@ -242,6 +242,9 @@ final class EPUBReaderViewModel {
     @ObservationIgnored private var crossPageEdgeCache: (key: String, touches: Bool)?
 
     var canAddCurrentSelectionToVocabulary: Bool {
+        if isComicBook && (recordedLookupCardID != translationCardID || countedCardLookupKey == nil) {
+            return false
+        }
         guard case let .success(request, _, _) = translationState else {
             return false
         }
@@ -379,7 +382,7 @@ final class EPUBReaderViewModel {
     @ObservationIgnored private var recordedLookupCardID: UUID?
     /// The lookup key of the word `recordedLookupCardID`'s card counted,
     /// once its lookup has been recorded.
-    @ObservationIgnored private var countedCardLookupKey: String?
+    private var countedCardLookupKey: String?
     /// The card's lookup hint before the status and the review note (2.7.0).
     @ObservationIgnored private var currentLookupBaseHint: String?
     @ObservationIgnored private var currentLookupRelooked = false

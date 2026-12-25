@@ -817,7 +817,8 @@ private fun <T> ReaderSheetMenuRow(
     options: List<Pair<T, String>>,
     selected: T,
     onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    alignToValue: Boolean = false
 ) {
     val palette = jerreaderPalette
     var expanded by remember { mutableStateOf(false) }
@@ -842,17 +843,19 @@ private fun <T> ReaderSheetMenuRow(
             )
             JerreaderUpDownChevron(tint = palette.accent, modifier = Modifier.padding(start = 4.dp).size(13.dp))
         }
-        JerreaderMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { (value, label) ->
-                JerreaderMenuItem(
-                    text = label,
-                    onClick = {
-                        expanded = false
-                        onSelect(value)
-                    },
-                    lead = JerreaderMenuLead.CHECK,
-                    checked = value == selected
-                )
+        Box(if (alignToValue) Modifier.align(Alignment.BottomEnd).padding(end = 20.dp) else Modifier) {
+            JerreaderMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { (value, label) ->
+                    JerreaderMenuItem(
+                        text = label,
+                        onClick = {
+                            expanded = false
+                            onSelect(value)
+                        },
+                        lead = JerreaderMenuLead.CHECK,
+                        checked = value == selected
+                    )
+                }
             }
         }
     }
@@ -1420,7 +1423,8 @@ private fun TranslationSection(graph: AppGraph, kind: String, hasBlur: Boolean, 
             options = ReaderWindowSettings.outsideTapChoices.map { it to ReaderWindowSettings.outsideTapTitle(it) },
             selected = preferences.windowOutsideTap,
             onSelect = store::updateWindowOutsideTap,
-            modifier = Modifier.testTag("reader-window-outside-tap")
+            modifier = Modifier.testTag("reader-window-outside-tap"),
+            alignToValue = true
         )
         ReaderSheetDetail(
             ReaderWindowSettings.OUTSIDE_TAP_DETAIL,

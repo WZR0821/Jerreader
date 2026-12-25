@@ -592,7 +592,9 @@ class ReaderWindowTest {
     @Test fun turnEnglishPaper() = turnPaper(false)
     @Test fun turnJapanesePaper() = turnPaper(true)
 
-    private fun turnPaper(vertical: Boolean) {
+    fun turnEnglishFifty() = turnPaper(vertical = false, fiftyOnly = true)
+
+    private fun turnPaper(vertical: Boolean, fiftyOnly: Boolean = false) {
         val prefs = instrumentation.targetContext.getSharedPreferences("reader.surface", 0)
         val previous = prefs.all["turnEffect"] as? Int
         prefs.edit().putInt("turnEffect", 2).commit()
@@ -605,6 +607,26 @@ class ReaderWindowTest {
                 val direction = if (vertical) 1 else -1
                 val start = PointF(width * (if (vertical) 0.21f else 0.79f), y)
                 val end = PointF(width - start.x, y)
+                if (fiftyOnly) {
+                    waitUntil("first page ready", activity, 15_000) { activity.isPaperReady }
+                    val samples = org.json.JSONArray()
+                    repeat(50) { index ->
+                        val last = locatorProgress(activity)
+                        drag(start, end, 275)
+                        delay(650)
+                        waitUntil("paper turn ${index + 1}", activity, 15_000) {
+                            locatorProgress(activity) > last && activity.isPaperReady
+                        }
+                        if ((index + 1) % 5 == 0) {
+                            val memory = android.os.Debug.MemoryInfo()
+                            android.os.Debug.getMemoryInfo(memory)
+                            samples.put(JSONObject().put("turn", index + 1).put("pssKiB", memory.totalPss))
+                            saveSummary("u6-english-turn-memory.json", samples.toString())
+                        }
+                    }
+                    check(samples.length() == 10)
+                    return@withReader
+                }
                 val before = locatorProgress(activity)
                 val edge = if (vertical) 10 * density else width - 10 * density
                 drag(PointF(edge, y), PointF(edge + direction * width * 0.26f, y), 320)
@@ -663,23 +685,7 @@ class ReaderWindowTest {
                 assertTrue("No forward movement: $before to $after", after > before)
                 capture("u5-curl-$key-advanced")
                 check(drawn) { "The page moved, but no curl was drawn: $key" }
-                if (!vertical) {
-                    val samples = org.json.JSONArray()
-                    repeat(48) { index ->
-                        val last = locatorProgress(activity)
-                        drag(start, end, 275)
-                        delay(650)
-                        waitUntil("paper turn ${index + 3}", activity, 15_000) {
-                            locatorProgress(activity) > last && activity.isPaperReady
-                        }
-                        if ((index + 3) % 5 == 0) {
-                            val memory = android.os.Debug.MemoryInfo()
-                            android.os.Debug.getMemoryInfo(memory)
-                            samples.put(JSONObject().put("turn", index + 3).put("pssKiB", memory.totalPss))
-                            saveSummary("u5-turn-memory.json", samples.toString())
-                        }
-                    }
-                }
+
             }
         } finally {
             val edit = prefs.edit()

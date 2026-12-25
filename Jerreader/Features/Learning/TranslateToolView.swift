@@ -997,6 +997,7 @@ struct TranslateToolView: View {
                     inputText = ""
                     cancelTranslation(clearResult: true)
                 }
+                .foregroundStyle(JerreaderTheme.accent)
                 .font(.subheadline)
                 .frame(minHeight: 44)
             }

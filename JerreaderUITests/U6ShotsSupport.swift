@@ -230,6 +230,7 @@ class U6ShotsCase: XCTestCase {
     }
 
     func attachFrame(_ id: String, _ name: String, _ state: String) {
+        guard needsShot(id, name, state) else { return }
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = "\(id)-\(name)__\(state)\(dark ? "-dark" : "")__ios"
         attachment.lifetime = .keepAlways
