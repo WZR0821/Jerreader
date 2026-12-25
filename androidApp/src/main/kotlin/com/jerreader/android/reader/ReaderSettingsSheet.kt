@@ -515,7 +515,6 @@ internal fun ReaderSheetCard(
     footer: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val palette = jerreaderPalette
     val shape = RoundedCornerShape(JerreaderRadius.card)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.xs)) {
         // Title and footer sit straight on the scene, so both take the text colour (spec A.1).

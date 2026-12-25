@@ -628,7 +628,11 @@ struct EPUBReaderScreen: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .readerNavigationTransitionSource(id: Self.navigationTransitionID, in: navigationTransitionNamespace)
+        // An empty layer is the source: the zoom hides what it starts from, which
+        // left the capsule blank for as long as the half-height sheet stood open.
+        .background {
+            Color.clear.readerNavigationTransitionSource(id: Self.navigationTransitionID, in: navigationTransitionNamespace)
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(ReaderTitleButtonAccessibility.label(isComic: model.isComicBook))
         .accessibilityValue(
