@@ -34,13 +34,14 @@ final class U6SettingsShotsUITests: U6ShotsCase {
         let matches = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title))
         let height = app.frame.height
         for _ in 0..<8 {
-            let header = matches.firstMatch
-            let y = header.exists ? header.frame.midY / height : 1.0
+            let header = matches.allElementsBoundByIndex.first
+            let y = (header?.frame.midY ?? height) / height
             if (0.14...0.36).contains(y) { return true }
             // A fast flick can skip a complete group when automatic backup is enabled.
             // Drag by its measured offset, hold to stop deceleration, then recheck.
             let distance = min(0.32, max(-0.32, y - 0.23))
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.43, dy: distance < 0 ? 0.31 : 0.73))
+            // Keep the initial touch off the font and spacing sliders.
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: distance < 0 ? 0.31 : 0.73))
             let end = start.withOffset(CGVector(dx: 0, dy: -height * distance))
             start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.55)
             Thread.sleep(forTimeInterval: 0.4)
@@ -60,6 +61,7 @@ final class U6SettingsShotsUITests: U6ShotsCase {
                     shot("G03", "reader-defaults", state)
                 }
             }
+            guard needsShot("G04", "apply-existing") || (!dark && needsShot("G04", "apply-existing", "done")) else { return }
             open("readerDefaultsLink")
             if tap(button("立即应用到书架中的现有书籍"), "apply to books") {
                 if wait(button("应用到 10 本书"), "apply dialog") {
