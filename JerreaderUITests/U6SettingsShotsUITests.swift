@@ -34,15 +34,16 @@ final class U6SettingsShotsUITests: U6ShotsCase {
         let matches = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title))
         let height = app.frame.height
         for _ in 0..<8 {
-            if let header = matches.allElementsBoundByIndex.first(where: {
-                $0.frame.midY > height * 0.12 && $0.frame.midY < height * 0.55
-            }) {
-                if header.frame.midY > height * 0.33 {
-                    _ = scroll(distance: min(0.22, header.frame.midY / height - 0.24))
-                }
-                return true
-            }
-            if !scroll(distance: 0.21) { break }
+            let header = matches.firstMatch
+            let y = header.exists ? header.frame.midY / height : 1.0
+            if (0.14...0.36).contains(y) { return true }
+            // A fast flick can skip a complete group when automatic backup is enabled.
+            // Drag by its measured offset, hold to stop deceleration, then recheck.
+            let distance = min(0.32, max(-0.32, y - 0.23))
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.43, dy: distance < 0 ? 0.31 : 0.73))
+            let end = start.withOffset(CGVector(dx: 0, dy: -height * distance))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.55)
+            Thread.sleep(forTimeInterval: 0.4)
         }
         miss(title, "group heading is not visible")
         return false
@@ -235,6 +236,8 @@ final class U6SettingsShotsUITests: U6ShotsCase {
 
     func testBackupMoreOptions() {
         for (auto, prefix) in [("NO", "more"), ("YES", "auto-on")] {
+            let remaining = [prefix + "-policy", prefix + "-scope", prefix + "-manual", prefix]
+            guard remaining.contains(where: { needsShot("G12", "backup", $0) }) else { continue }
             open("backupSettingsLink", pins: ["backup.automatic.enabled": auto])
             if auto == "YES" { shot("G12", "backup", "auto-on") }
             if tap(button("更多备份选项"), "more options") {
