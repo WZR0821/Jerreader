@@ -293,6 +293,7 @@ internal fun HomeShelfRow(
                             slots.lastIndex -> 5f
                             else -> 0f
                         }
+                        var confirmDelete by remember(s.book.id) { mutableStateOf(false) }
                         val operations = actions(s.book) { onOpen(s.book) }
                         Box(Modifier.offset((x + s.x).dp, (floor - s.height - lift).dp)
                             .size(s.width.dp, s.height.dp)
@@ -308,12 +309,14 @@ internal fun HomeShelfRow(
                                 if (active == i) stateDescription = "已放到桌上"
                                 onClick(if (active == i) "打开" else "放到桌上") { pick(i); true }
                                 onLongClick("管理书籍") { menuId = s.book.id; true }
-                                customActions = operations.spoken()
+                                customActions = operations.spoken { confirmDelete = true }
                             }.graphicsLayer {
                                 rotationZ = angle
                                 transformOrigin = TransformOrigin(.5f, 1f)
                             }) {
-                            if (menuId == s.book.id) LibraryBookMenu(true, { menuId = null }, operations, title = s.book.title)
+                            if (confirmDelete) BookDeletionConfirmation(s.book, operations.delete) { confirmDelete = false }
+                            if (menuId == s.book.id) LibraryBookMenu(true, { menuId = null }, operations,
+                                requestDelete = { confirmDelete = true }, title = s.book.title)
                             if (i != active && transfer.hidden != s.book.id) {
                                 BookBinding(s, if (s.face) 1f else 0f, s.width / 2, 0f, column, cover)
                                 val progress = s.book.lastReadProgress

@@ -839,16 +839,16 @@ internal class LibraryBookActions(
 ) {
     // One list for the grid, the book at the desk and the bindings. TalkBack
     // gets the same actions even when the menu is still closed.
-    fun entries() = buildList {
+    fun entries(requestDelete: () -> Unit) = buildList {
         add(Entry("开始阅读", JerreaderIcon.BOOKS, open))
         add(Entry("编辑书籍信息", JerreaderIcon.NOTE, edit))
         add(Entry("更换封面", JerreaderIcon.PHOTO, cover))
         regenerate?.let { add(Entry("从原 EPUB 重新生成", JerreaderIcon.RESTORE, it)) }
-        add(Entry("删除", JerreaderIcon.TRASH, delete, destructive = true))
+        add(Entry("删除", JerreaderIcon.TRASH, requestDelete, destructive = true))
     }
 
     class Entry(val name: String, val icon: JerreaderIcon, val perform: () -> Unit, val destructive: Boolean = false)
-    fun spoken() = entries().map { item ->
+    fun spoken(requestDelete: () -> Unit) = entries(requestDelete).map { item ->
         androidx.compose.ui.semantics.CustomAccessibilityAction(if (item.icon == JerreaderIcon.BOOKS) "打开" else item.name) {
             item.perform()
             true
@@ -861,26 +861,38 @@ internal fun LibraryBookMenu(
     expanded: Boolean,
     dismiss: () -> Unit,
     actions: LibraryBookActions,
+    requestDelete: () -> Unit,
     /** 首页的书：iOS 用确认菜单，顶上是书名、各项不带图标；网格里的长按菜单带图标、没有书名。 */
     title: String? = null
 ) {
     if (!expanded) return
-    DropdownMenu(expanded = true, onDismissRequest = dismiss) {
-        if (title != null) Text(
-            title,
-            style = MaterialTheme.typography.labelMedium,
-            color = jerreaderPalette.secondaryText,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).semantics { heading() }
-        )
-        actions.entries().forEach { item ->
-            val ink = if (item.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-            DropdownMenuItem(text = { Text(item.name, color = ink) },
-                leadingIcon = if (title != null) null else ({ JerreaderGlyph(item.icon, ink, Modifier.size(18.dp)) }),
-                onClick = { dismiss(); item.perform() })
+    val items = actions.entries(requestDelete)
+    if (title != null) {
+        JerreaderCommandPopover(title, items.map { PopoverCommand(it.name, it.destructive, it.perform) }, dismiss)
+    } else {
+        JerreaderMenu(expanded = true, onDismissRequest = dismiss) {
+            items.forEach { item ->
+                JerreaderMenuItem(
+                    item.name, onClick = { dismiss(); item.perform() },
+                    lead = JerreaderMenuLead.ICON, icon = item.icon, destructive = item.destructive
+                )
+            }
         }
     }
+}
+
+@Composable
+internal fun BookDeletionConfirmation(book: LibraryBook, onDelete: () -> Unit, dismiss: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(book.id) { haptics.performHapticFeedback(HapticFeedbackType.Reject) }
+    JerreaderConfirmPopover(
+        title = "删除《${book.title}》？",
+        message = "将同时删除书架记录、本地阅读副本和封面。此操作不会影响“文件”App 中的原文件。",
+        action = "删除本地副本",
+        destructive = true,
+        onConfirm = onDelete,
+        onDismissRequest = dismiss
+    )
 }
 
 /**
@@ -993,9 +1005,11 @@ internal fun LibraryBookTile(
                             modifier = Modifier.size(16.dp)
                         )
                     }
+                    var confirmDelete by remember(book.id) { mutableStateOf(false) }
+                    if (confirmDelete) BookDeletionConfirmation(book, onDelete) { confirmDelete = false }
                     LibraryBookMenu(menuExpanded, { menuExpanded = false },
                         LibraryBookActions({ onOpen(coverBounds.inWindow()) }, onEdit, onChangeCover,
-                            onDelete, onRegenerateComic))
+                            onDelete, onRegenerateComic), requestDelete = { confirmDelete = true })
                 }
             }
             Text(

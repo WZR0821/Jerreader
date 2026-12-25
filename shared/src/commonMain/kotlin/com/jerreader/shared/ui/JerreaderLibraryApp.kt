@@ -249,7 +249,7 @@ fun JerreaderLibraryApp(
     columnContent: HomeColumnContent = { text, _, ink, modifier -> Text(text, modifier, color = ink) },
     cropContent: @Composable (String, Float) -> Unit = { _, _ -> }
 ) {
-    var pendingDeletion by remember { mutableStateOf<LibraryBook?>(null) }
+
     var editingBook by remember { mutableStateOf<LibraryBook?>(null) }
     // 更换封面 opens 管理书籍 with the picker up; 保存 applies the new cover, as on iOS.
     var coverOnOpen by remember { mutableStateOf(false) }
@@ -380,18 +380,12 @@ fun JerreaderLibraryApp(
         }
     }
     val gridState = rememberLazyGridState()
-    val haptics = LocalHapticFeedback.current
     val isSearchActive = searchQuery.isNotBlank()
     val openBook: (String, Rect?) -> Unit = { bookId, coverBounds ->
         val openAt = onOpenBookAt
         val visibleCover = coverBounds?.takeIf { it.width > 0f && it.height > 0f }
         if (openAt != null && visibleCover != null) openAt(bookId, visibleCover) else onOpenBook(bookId)
     }
-    // iOS plays the warning haptic as the delete confirmation appears.
-    LaunchedEffect(pendingDeletion?.id) {
-        if (pendingDeletion != null) haptics.performHapticFeedback(HapticFeedbackType.Reject)
-    }
-
     var allVisible by rememberSaveable { mutableStateOf(false) }
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     var lastSeenOpen by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -475,7 +469,7 @@ fun JerreaderLibraryApp(
     fun bookActions(book: LibraryBook, start: () -> Unit) = LibraryBookActions(
         open = start, edit = { coverOnOpen = false; editingBook = book },
         cover = { coverOnOpen = true; editingBook = book },
-        delete = { pendingDeletion = book }, regenerate = onRegenerateComic?.takeIf { canRegenerateComic(book) }
+        delete = { onDeleteBook(book.id) }, regenerate = onRegenerateComic?.takeIf { canRegenerateComic(book) }
             ?.let { regenerate -> { regenerate(book.id) } }
     )
 
@@ -736,7 +730,7 @@ fun JerreaderLibraryApp(
                                         onOpen = { coverBounds -> openBook(book.id, coverBounds) },
                                         onEdit = { coverOnOpen = false; editingBook = book },
                                         onChangeCover = { coverOnOpen = true; editingBook = book },
-                                        onDelete = { pendingDeletion = book },
+                                        onDelete = { onDeleteBook(book.id) },
                                         modifier = Modifier
                                             .animateItem(fadeInSpec = itemFade, placementSpec = itemPlacement, fadeOutSpec = itemFade)
                                             .then(sectionEnter)
@@ -826,25 +820,6 @@ fun JerreaderLibraryApp(
         }
     }
     }
-
-        pendingDeletion?.let { book ->
-            JerreaderAlertDialog(
-                onDismissRequest = { pendingDeletion = null },
-                title = { Text("删除《${book.title}》？") },
-                text = { Text("将同时删除书架记录、本地阅读副本和封面。此操作不会影响“文件”App 中的原文件。") },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            pendingDeletion = null
-                            onDeleteBook(book.id)
-                        }
-                    ) { Text("删除本地副本", color = MaterialTheme.colorScheme.error) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { pendingDeletion = null }) { Text("取消") }
-                }
-            )
-        }
 
     editingBook?.let { book ->
         BookEditDialog(

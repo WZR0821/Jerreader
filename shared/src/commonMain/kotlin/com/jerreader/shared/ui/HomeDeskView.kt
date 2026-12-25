@@ -134,6 +134,7 @@ internal fun HomeDeskView(
                 val share = if (original) progress else 1 - progress
                 val layers = 2 + (5 * share).roundToInt()
                 val sign = if (left) -1 else 1
+                var confirmDelete by remember(book?.id, left) { mutableStateOf(false) }
                 var menuVisible by remember(book?.id, left) { mutableStateOf(false) }
                 Box(Modifier.size(page.dp, h.dp)
                     .then(if (original) Modifier.onGloballyPositioned { location(it.boundsInWindow()) } else Modifier)
@@ -143,9 +144,13 @@ internal fun HomeDeskView(
                         if (actions != null) customActions = listOf(
                             CustomAccessibilityAction("上一本") { swap(-1); true },
                             CustomAccessibilityAction("下一本") { swap(1); true }
-                        ) + actions.spoken()
+                        ) + actions.spoken { confirmDelete = true }
                     }, contentAlignment = Alignment.TopCenter) {
-                    if (actions != null && menuVisible) LibraryBookMenu(true, { menuVisible = false }, actions, title = book?.title)
+                    if (actions != null && book != null) {
+                        if (confirmDelete) BookDeletionConfirmation(book, actions.delete) { confirmDelete = false }
+                        if (menuVisible) LibraryBookMenu(true, { menuVisible = false }, actions,
+                            requestDelete = { confirmDelete = true }, title = book.title)
+                    }
                     for (i in layers downTo 1) {
                         Spacer(Modifier.offset((sign * 1.15f * i).dp, (i * 1.15f).dp).matchParentSize()
                             .background(p.pageEdges[(i - 1) % p.pageEdges.size], RoundedCornerShape(JerreaderRadius.leaf)))
