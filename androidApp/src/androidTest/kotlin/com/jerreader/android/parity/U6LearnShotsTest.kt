@@ -115,7 +115,7 @@ class U6LearnShotsTest : U6ShotsCase() {
     private fun popup(label: String, id: String, name: String, state: String) {
         if (tapStarting(label)) {
             shot(id, name, state)
-            cancel()
+            back()
         }
     }
 
@@ -309,7 +309,7 @@ class U6LearnShotsTest : U6ShotsCase() {
             shot("N00", "notebook", "grammar-library", darkToo = true)
             if (tap("这些我都认识") && waitFor("都认识，移出语法点库")) {
                 shot("L07", "grammar-all-known")
-                cancel()
+                back()
             }
         }
     }
@@ -354,7 +354,7 @@ class U6LearnShotsTest : U6ShotsCase() {
                 shot("L12", "practice", "keyboard")
                 if (tap("AI 换一道") && waitFor("确认换题")) {
                     shot("L13", "replace-question-confirm")
-                    cancel()
+                    back()
                     asked = true
                 }
             }
@@ -403,13 +403,13 @@ class U6LearnShotsTest : U6ShotsCase() {
         popup("导出生词与译文收藏", "N03", "notebook-export", "default")
         if (tapStarting("筛选：") && tapStarting("这些我都认识（") && waitFor("标为已掌握")) {
             shot("N04", "notebook-know-all")
-            cancel()
+            back()
         }
         if (tapStarting("筛选：") && tap("最近查过")) {
             shot("N01", "notebook-filter", "filtered", darkToo = true)
             if (tapStarting("筛选：") && tap("清空历史")) {
                 shot("N05", "notebook-clear-history")
-                cancel()
+                back()
             }
         }
         if (!dark && tapStarting("筛选：") && tap("已忽略")) shot("N01", "notebook-filter", "ignored")

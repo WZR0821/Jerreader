@@ -72,7 +72,7 @@ class U6HomeShotsTest : U6ShotsCase() {
         launch()
         if (tap("书架更多操作") && seen("首页更多菜单", "批量整理小说")) {
             shot("H01", "home-menu")
-            cancel()
+            back()
         }
         if (longPress("月灯りの小径") { findStarting("月灯りの小径，") } && waitFor("开始阅读")) {
             shot("H02", "long-press-menu")
@@ -100,7 +100,7 @@ class U6HomeShotsTest : U6ShotsCase() {
             shot("H03", "card-menu", "more")
             if (tap("删除") && waitFor("删除本地副本")) {
                 shot("H04", "delete-confirm")
-                cancel()
+                back()
             }
         }
         if (tap(more) && tap("删除") && tap("删除本地副本")) {

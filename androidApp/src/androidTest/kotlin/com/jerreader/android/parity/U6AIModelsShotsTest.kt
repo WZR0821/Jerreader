@@ -537,13 +537,13 @@ class U6AIModelsShotsTest : U6ShotsCase() {
         openProvider("DeepSeek", "extra")
         if (tap("删除这个供应商") && waitFor("删除 DeepSeek？")) {
             shot("M09", "delete-confirm")
-            cancel()
+            back()
         }
         if (!dark) {
             openModel("demo-pro")
             if (tap("删除这个模型") && waitFor("删除 demo-pro？")) {
                 shot("M09", "delete-confirm", "model")
-                cancel()
+                back()
             }
         }
     }
@@ -565,7 +565,7 @@ class U6AIModelsShotsTest : U6ShotsCase() {
             bottom()
             if (tap("清空用量记录") && waitFor("清空用量记录？")) {
                 shot("M10", "ai-usage", "confirm")
-                cancel()
+                back()
             }
             openUsage()
             for ((title, state) in listOf("7 天" to "week", "30 天" to "month", "全部" to "all")) {
@@ -670,13 +670,13 @@ class U6AIModelsShotsTest : U6ShotsCase() {
         openPlanDetail()
         if (tap("退出登录") && waitFor("退出 ChatGPT 登录？")) {
             shot("M14", "plan-confirm")
-            cancel()
+            back()
         }
         if (!dark) {
             openPlanDetail()
             if (tap("删除这个供应商") && waitFor("删除 ChatGPT 套餐？")) {
                 shot("M14", "plan-confirm", "delete")
-                cancel()
+                back()
             }
         }
     }

@@ -82,7 +82,7 @@ class U6SettingsShotsTest : U6ShotsCase() {
         if (!dark) {
             if (tapStarting("翻译服务")) {
                 shot("G06", "translation", "service-menu")
-                cancel()
+                back()
             }
             for (page in 2..4) {
                 if (!scroll()) break
@@ -121,11 +121,11 @@ class U6SettingsShotsTest : U6ShotsCase() {
         if (!dark) {
             if (tapStarting("每日上限")) {
                 shot("G07", "learning-ai", "cap-menu")
-                cancel()
+                back()
             }
             if (tap("学习用的模型")) {
                 shot("G07", "learning-ai", "model-menu")
-                cancel()
+                back()
             }
             listOf("后台任务" to "send", "读过的句子" to "sentences")
                 .forEach { (title, state) -> if (section(title)) shot("G07", "learning-ai", state) }
@@ -141,14 +141,14 @@ class U6SettingsShotsTest : U6ShotsCase() {
         }
         if (tap("清空全部")) {
             if (waitFor("清空读过的句子？")) shot("G09", "clear-sentences")
-            cancel()
+            back()
         }
         if (!dark) {
             if (tap("按书清空") && waitFor("中日阅读练习", 5)) {
                 shot("G09", "clear-sentences", "book-menu")
                 if (tap("中日阅读练习")) {
                     if (waitFor("清空这本书")) shot("G09", "clear-sentences", "book")
-                    cancel()
+                    back()
                 }
             }
             openLearningAI { learningAISettings.update { it.copy(reminderEnabled = true) } }
@@ -169,14 +169,14 @@ class U6SettingsShotsTest : U6ShotsCase() {
             shot("G10", "translation-cache")
             if (!dark && tapStarting("翻译缓存上限")) {
                 shot("G10", "translation-cache", "limit-menu")
-                cancel()
+                back()
             }
             if (tap("清理翻译缓存") && waitFor("清理")) {
                 shot("G10", "translation-cache", "confirm", darkToo = true)
                 if (!dark) {
                     tap("清理")
                     shot("G10", "translation-cache", "cleared")
-                } else cancel()
+                } else back()
             }
         }
         if (!dark && section("重要说明")) shot("G12", "backup", "notes")
@@ -207,12 +207,12 @@ class U6SettingsShotsTest : U6ShotsCase() {
             shot("G13", "backup-menu")
             if (tap("删除")) {
                 if (waitFor("删除这份备份？")) shot("G14", "delete-backup")
-                cancel()
+                back()
             }
         }
         if (tap("恢复")) {
             if (waitFor("开始恢复")) shot("G15", "restore-backup")
-            cancel()
+            back()
         }
         open("备份与恢复")
         if (tap("立即备份") && waitFor("好")) shot("G16", "backup-result")
