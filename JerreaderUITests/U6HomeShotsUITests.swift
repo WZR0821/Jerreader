@@ -69,7 +69,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
         let search = app.searchFields.firstMatch
         guard wait(toast, "全部页提示条") else { return }
         // The navigation bar can collapse its search field after editing a lower row.
-        if !search.isHittable { scroll(down: false, distance: 0.38) }
+        if !search.exists || !search.isHittable { scroll(down: false, distance: 0.38) }
         guard wait(search, "搜索框") else { return }
         search.tap()
         let keyboard = app.keyboards.firstMatch
