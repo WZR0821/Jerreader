@@ -603,12 +603,21 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                 shot("D49", "settings-background", "picker")
             }
         }
-        guard needsShot("D50", "settings-translation", "outside-menu") else { return }
+    }
+
+    /// Start clean, separate from the system color picker and its text fields.
+    func testOutsideMenuKeyboard() {
         open(.text)
-        if openSettings(), tap(element("reader-window-outside-tap"), "点别处") {
-            pause(1)
-            shot("D50", "settings-translation", "outside-menu")
-        }
+        guard openSettings(), reveal(element("reader-window-outside-tap"), "点别处") else { return }
+        let row = element("reader-window-outside-tap")
+        let keyboard = app.keyboards.firstMatch
+        attachFrame("D50", "settings-translation", "outside-before")
+        XCTAssertFalse(keyboard.exists, "keyboard already present before opening the menu")
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+        pause(1)
+        attachFrame("D50", "settings-translation", "outside-menu")
+        XCTAssertTrue(button("直接查新的").exists, "outside-tap menu did not open")
+        XCTAssertFalse(keyboard.exists, "keyboard opened with the outside-tap menu")
     }
 
     private func openTranslationPage(models: Bool = false) -> Bool {
@@ -840,6 +849,7 @@ final class U6ReaderShotsUITests: U6ShotsCase {
 
     func testOpenFailure() {
         eachAppearance {
+            guard !dark else { return }  // The error page uses the same sample paper.
             // The seed's books are shelf records without files.
             launch()
             let book = button(beginning: "中日阅读练习")

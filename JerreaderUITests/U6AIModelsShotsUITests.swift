@@ -236,6 +236,30 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
         wait(element("editCredentialsButton"), "provider page")
     }
 
+    /// Stress the same provider list without changing its normal screenshot fixture.
+    func testLongModelList() throws {
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("shared/parity/u6-shots-seed.json")
+        var seed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any])
+        var provider = try XCTUnwrap(seed["provider"] as? [String: Any])
+        provider["models"] = (1...320).map { String(format: "fixture-model-%03d", $0) }
+        seed["provider"] = provider
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: seed), as: UTF8.self)
+        open(environment: ["JERREADER_U6_SEED": text])
+        row(demo)
+        guard wait(element("editCredentialsButton"), "provider page"),
+              reveal(element("model-fixture-model-001"), "first of 320 models") else { return }
+        let options = XCTMeasureOptions()
+        options.iterationCount = 2
+        measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
+            app.swipeUp(velocity: .fast)
+        }
+        XCTAssertFalse(element("model-fixture-model-001").isHittable)
+        attachFrame("M05", "provider-detail", "long-scroll")
+        app.swipeDown(velocity: .fast)
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     func testProviderDetail() {
         eachAppearance {
             openProvider(demo)

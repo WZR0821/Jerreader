@@ -211,7 +211,11 @@ final class U6LearnShotsUITests: U6ShotsCase {
             list.staticTexts.allElementsBoundByIndex.filter { $0.frame.intersects(list.frame) }.map { $0.label }
         }
         let first = visible()
-        for _ in 0..<4 { target.swipeUp(velocity: .fast) }
+        let options = XCTMeasureOptions()
+        options.iterationCount = 2
+        measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
+            target.swipeUp(velocity: .fast)
+        }
         pause()
         XCTAssertNotEqual(first, visible())
         attachFrame("L11", "practice-by-book", "scroll")
