@@ -30,8 +30,9 @@ data class LibraryBackupPolicy(
     val retentionDays: Int = 30,
     val maximumBackupCount: Int = 5,
     val maximumTotalBytes: Long = 2L * 1024 * 1024 * 1024,
+    // Also the fallback for legacy / incomplete profiles. Only an actual
+    // fresh installation opts into an initial scope that includes files.
     val automaticScopes: Set<LibraryBackupScope> = setOf(
-        LibraryBackupScope.LIBRARY,
         LibraryBackupScope.READING,
         LibraryBackupScope.LEARNING,
         LibraryBackupScope.SETTINGS
