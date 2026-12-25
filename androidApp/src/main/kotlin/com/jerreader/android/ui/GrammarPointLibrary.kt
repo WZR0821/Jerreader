@@ -1,6 +1,8 @@
 package com.jerreader.android.ui
 
+import com.jerreader.shared.ui.JerreaderConfirmPopover
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,10 +59,18 @@ fun GrammarPointLibrarySection(graph: AppGraph, points: List<com.jerreader.andro
     LearningCard(Modifier.testTag("grammar-library")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("语法点库", Modifier.weight(1f), style = JerreaderLearningType.headline)
-            // iOS: a plain footnote-sized text button.
-            LearningButton(
-                onClick = { confirmKnown = true }, modifier = Modifier.testTag("grammar-all-known")
-            ) { Text("这些我都认识", style = JerreaderLearningType.footnote) }
+            Box {
+                LearningButton(
+                    onClick = { confirmKnown = true }, modifier = Modifier.testTag("grammar-all-known")
+                ) { Text("这些我都认识", style = JerreaderLearningType.footnote) }
+                if (confirmKnown) JerreaderConfirmPopover(
+                    title = "把这些语法点都标为已认识？",
+                    message = "这些语法点将移出语法点库，已收藏的例句和复习进度会保留。",
+                    action = "都认识，移出语法点库",
+                    onConfirm = { scope.launch { actions.dismissAll(points) } },
+                    onDismissRequest = { confirmKnown = false }
+                )
+            }
         }
         if (failure) Text("未能保存收藏，请重试。")
         suggestions.forEach { suggestion ->
@@ -95,18 +105,5 @@ fun GrammarPointLibrarySection(graph: AppGraph, points: List<com.jerreader.andro
                 }
             }
         }
-    }
-    if (confirmKnown) {
-        com.jerreader.shared.ui.JerreaderAlertDialog(
-            onDismissRequest = { confirmKnown = false },
-            title = { Text("把这些语法点都标为已认识？") },
-            text = { Text("这些语法点将移出语法点库，已收藏的例句和复习进度会保留。") },
-            confirmButton = {
-                TextButton(onClick = { confirmKnown = false; scope.launch { actions.dismissAll(points) } }) { Text("都认识，移出语法点库") }
-            },
-            dismissButton = { TextButton(onClick = { confirmKnown = false }) { Text("取消") } },
-            // iOS 的确认菜单上下排按钮，这一条字长，并排放不下。
-            extraButtons = {}
-        )
     }
 }

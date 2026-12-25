@@ -9,6 +9,7 @@ import com.jerreader.android.data.toDomain
 import android.content.Context
 import android.content.Intent
 import com.jerreader.android.data.PersonalCardNote
+import com.jerreader.shared.ui.JerreaderConfirmPopover
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -244,10 +245,8 @@ fun LearningNotebookScreen(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val haptics = LocalHapticFeedback.current
     val palette = jerreaderPalette
     var notice by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var confirmingClear by remember { mutableStateOf(false) }
 
     val openSource: (String, String?, String?, Int?) -> Unit = { id, locator, region, page ->
         scope.launch {
@@ -324,10 +323,12 @@ fun LearningNotebookScreen(
                         canExport = canExport,
                         onExport = onExport,
                         onOpenWord = onOpenWord,
-                        onAskClearHistory = {
-                            confirmingClear = true
-                            // A warning tick as the question appears, as on iOS.
-                            haptics.performHapticFeedback(HapticFeedbackType.Reject)
+                        onClearHistory = {
+                            graph.applicationScope.launch {
+                                try { graph.learningRecords.clearHistory() }
+                                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                catch (_: Exception) { notice = "无法清空历史" to "请稍后重试。" }
+                            }
                         },
                         onContinueSelected = { id -> openSource(id, null, null, null) },
                         selectedBookId = bookId,
@@ -353,24 +354,6 @@ fun LearningNotebookScreen(
             }
         }
         notice?.let { (title, message) -> NotebookFailureAlert(title, message) { notice = null } }
-        if (confirmingClear) {
-            com.jerreader.shared.ui.JerreaderAlertDialog(
-                onDismissRequest = { confirmingClear = false },
-                title = { Text("清空查词历史？") },
-                text = { Text("未收藏的记录会被删除；已收藏词条仍会保留在词句本中。") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        confirmingClear = false
-                        graph.applicationScope.launch {
-                            try { graph.learningRecords.clearHistory() }
-                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                            catch (_: Exception) { notice = "无法清空历史" to "请稍后重试。" }
-                        }
-                    }) { Text("清空历史", color = palette.vermilion) }
-                },
-                dismissButton = { TextButton(onClick = { confirmingClear = false }) { Text("取消") } }
-            )
-        }
     }
 }
 
@@ -400,7 +383,7 @@ private fun NotebookWordsList(
     canExport: Boolean,
     onExport: (NotebookExportFormat) -> Unit,
     onOpenWord: (String) -> Unit,
-    onAskClearHistory: () -> Unit,
+    onClearHistory: () -> Unit,
     onContinueSelected: (String) -> Unit,
     selectedBookId: String?,
     nowMillis: Long,
@@ -410,28 +393,12 @@ private fun NotebookWordsList(
     onWordSource: (NotebookWordSource) -> Unit
 ) {
     val palette = jerreaderPalette
+    val haptics = LocalHapticFeedback.current
+    var confirmingClear by remember { mutableStateOf(false) }
     var askKnowAll by remember { mutableStateOf(false) }
     val rows = remember(data, query) { NotebookWordFilter.apply(data.words, query) }
     val days = remember(rows, menu, nowMillis) {
         if (menu == NotebookWordMenuFilter.RECENT) notebookHistoryDays(rows, nowMillis) else emptyList()
-    }
-    if (askKnowAll) {
-        com.jerreader.shared.ui.JerreaderAlertDialog(
-            onDismissRequest = { askKnowAll = false },
-            title = { Text("这些词都已经认识？") },
-            text = { Text("当前筛选出的 ${rows.size} 个词会标为“已掌握”，不再进入复习。可以在词条里恢复。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        askKnowAll = false
-                        val keys = rows.map { it.lookupKey }
-                        graph.applicationScope.launch { keys.forEach { graph.learningRecords.setMark(it, com.jerreader.shared.learning.MARK_KNOWN) } }
-                    },
-                    modifier = Modifier.testTag("notebook-know-all-confirm")
-                ) { Text("标为已掌握") }
-            },
-            dismissButton = { TextButton(onClick = { askKnowAll = false }) { Text("取消") } }
-        )
     }
     // iOS `Color.secondary.opacity(0.4)`.
     val quiet = palette.secondaryText.copy(alpha = palette.secondaryText.alpha * 0.4f)
@@ -458,6 +425,27 @@ private fun NotebookWordsList(
                             onClick = { filterOpen = true },
                             modifier = Modifier.testTag("notebook-filter-menu"),
                             tint = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (confirmingClear) JerreaderConfirmPopover(
+                            title = "清空查词历史？",
+                            message = "未收藏的记录会被删除；已收藏词条仍会保留在词句本中。",
+                            action = "清空历史",
+                            destructive = true,
+                            onConfirm = onClearHistory,
+                            onDismissRequest = { confirmingClear = false }
+                        )
+                        if (askKnowAll) JerreaderConfirmPopover(
+                            title = "这些词都已经认识？",
+                            message = "当前筛选出的 ${rows.size} 个词会标为“已掌握”，不再进入复习。可以在词条里恢复。",
+                            action = "标为已掌握",
+                            actionModifier = Modifier.testTag("notebook-know-all-confirm"),
+                            onDismissRequest = { askKnowAll = false },
+                            onConfirm = {
+                                val keys = rows.map { it.lookupKey }
+                                graph.applicationScope.launch {
+                                    keys.forEach { graph.learningRecords.setMark(it, com.jerreader.shared.learning.MARK_KNOWN) }
+                                }
+                            }
                         )
                         JerreaderMenu(expanded = filterOpen, onDismissRequest = { filterOpen = false }) {
                             NotebookWordMenuFilter.entries.forEach { filter ->
@@ -487,7 +475,8 @@ private fun NotebookWordsList(
                             if (menu == NotebookWordMenuFilter.RECENT) {
                                 JerreaderMenuItem("清空历史", onClick = {
                                     filterOpen = false
-                                    onAskClearHistory()
+                                    confirmingClear = true
+                                    haptics.performHapticFeedback(HapticFeedbackType.Reject)
                                 }, lead = group, destructive = true)
                             }
                         }

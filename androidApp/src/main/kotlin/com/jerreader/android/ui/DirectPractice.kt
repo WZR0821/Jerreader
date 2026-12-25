@@ -1,6 +1,7 @@
 package com.jerreader.android.ui
 
 import com.jerreader.shared.ai.QuizTextGate
+import com.jerreader.shared.ui.JerreaderConfirmPopover
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.CubicBezierEasing
@@ -387,14 +388,18 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                                     }
                                 }
                             }
-                            if (confirmChange) com.jerreader.shared.ui.JerreaderAlertDialog(onDismissRequest = { confirmChange = false },
-                                title = { Text("换题成功后放弃当前输入？") },
-                                text = { Text("将发送本句和译文，可能产生费用。换题失败会保留你的答案。") },
-                                confirmButton = { TextButton({ confirmChange = false; replaceQuestion() }) { Text("确认换题") } },
-                                dismissButton = { TextButton({ confirmChange = false }) { Text("取消") } })
-                            PracticeButton(if (preparing) "正在换题…" else "AI 换一道", {
-                                if (entry.isNotEmpty() || ordered.isNotEmpty()) confirmChange = true else replaceQuestion()
-                            }, enabled = !preparing)
+                            Box {
+                                PracticeButton(if (preparing) "正在换题…" else "AI 换一道", {
+                                    if (entry.isNotEmpty() || ordered.isNotEmpty()) confirmChange = true else replaceQuestion()
+                                }, enabled = !preparing)
+                                if (confirmChange) JerreaderConfirmPopover(
+                                    title = "换题成功后放弃当前输入？",
+                                    message = "将发送本句和译文，可能产生费用。换题失败会保留你的答案。",
+                                    action = "确认换题",
+                                    onConfirm = { replaceQuestion() },
+                                    onDismissRequest = { confirmChange = false }
+                                )
+                            }
                             Text("只发送原句与译文，可能计费。", style = MaterialTheme.typography.bodySmall, color = secondary)
                         }
                     } else {

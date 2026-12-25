@@ -3,6 +3,7 @@ package com.jerreader.android.ui
 import com.jerreader.shared.ai.LearningProactivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import com.jerreader.shared.ui.JerreaderConfirmPopover
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.EaseOut
@@ -368,23 +369,6 @@ fun SettingsScreen(
             backTitle = if (route == SettingsRoute.THEME_READER_DEFAULTS) "界面主题" else "设置"
         ) {
             var confirmingApply by remember { mutableStateOf(false) }
-            // iOS asks before overwriting every book's own layout, then says so.
-            if (confirmingApply) {
-                com.jerreader.shared.ui.JerreaderAlertDialog(
-                    onDismissRequest = { confirmingApply = false },
-                    title = { Text("将当前默认排版应用到所有现有书籍？") },
-                    text = { Text("会覆盖现有书籍各自保存的排版，但不会修改阅读位置、书签、划线、批注或笔记。") },
-                    confirmButton = {
-                        androidx.compose.material3.TextButton(onClick = {
-                            confirmingApply = false
-                            onApplyDefaultsToExistingBooks()
-                        }) { Text("应用到 $bookCount 本书") }
-                    },
-                    dismissButton = {
-                        androidx.compose.material3.TextButton(onClick = { confirmingApply = false }) { Text("取消") }
-                    }
-                )
-            }
             applyOutcome?.let { outcome ->
                 val failed = outcome == ReaderDefaultsApplyOutcome.FAILED
                 com.jerreader.shared.ui.JerreaderAlertDialog(
@@ -426,7 +410,16 @@ fun SettingsScreen(
                         "立即应用到书架中的现有书籍",
                         onClick = { confirmingApply = true },
                         showDivider = true,
-                        icon = JerreaderIcon.BOOKS
+                        icon = JerreaderIcon.BOOKS,
+                        popover = {
+                            if (confirmingApply) JerreaderConfirmPopover(
+                                title = "将当前默认排版应用到所有现有书籍？",
+                                message = "会覆盖现有书籍各自保存的排版，但不会修改阅读位置、书签、划线、批注或笔记。",
+                                action = "应用到 $bookCount 本书",
+                                onConfirm = { onApplyDefaultsToExistingBooks() },
+                                onDismissRequest = { confirmingApply = false }
+                            )
+                        }
                     )
                 }
                 SettingsFootnote("只覆盖阅读排版，不会修改阅读位置、书签、划线、批注或笔记。", showDivider = false)
