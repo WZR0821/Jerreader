@@ -607,13 +607,13 @@ struct QuizReviewDetail: View {
                 if page != "question" {
                     Section(row.focus) { Text(row.meaning) }
                 }
-                Section("原句") {
+                Section {
                     Text(row.source)
                     if !row.translation.isEmpty { Text(row.translation) }
                     if let link = QuizSourceLink.request(row.question, in: context) {
                         Button("回到原文") { reader = link }
                     }
-                }
+                } header: { Text("原句").sectionTitle() }
                 if let payload = QuizPayloadView(json: row.question.payloadJson) {
                     Section(payload.prompt) {
                         ForEach(Array(payload.options.enumerated()), id: \.offset) { i, option in

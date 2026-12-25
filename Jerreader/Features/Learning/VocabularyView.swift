@@ -1033,7 +1033,7 @@ struct QuizNoteDetail: View {
     var body: some View {
         StoreSettingsList {
             if let question, let payload = QuizPayloadView(json: question.payloadJson) {
-                Section("原题") {
+                Section {
                     Text(payload.prompt)
                     if let sentence = payload.sentence { Text(sentence).textSelection(.enabled) }
                     let choices = payload.isOrder ? payload.parts : payload.options
@@ -1047,10 +1047,14 @@ struct QuizNoteDetail: View {
                     if let source = QuizSourceLink.request(question, in: context) {
                         Button("回到原文") { reader = source }
                     }
-                }
+                } header: { Text("原题").sectionTitle() }
             }
-            if let text = answer.explanationText { Section("AI 讲解") { Text(text).textSelection(.enabled) } }
-            Section("我的笔记") {
+            if let text = answer.explanationText {
+                Section {
+                    Text(text).textSelection(.enabled)
+                } header: { Text("AI 讲解").sectionTitle() }
+            }
+            Section {
                 TextEditor(text: $draft).frame(minHeight: 120)
                     .scrollContentBackground(.hidden)
                     .padding(8)
@@ -1059,7 +1063,7 @@ struct QuizNoteDetail: View {
                 if let error { Text(error).foregroundStyle(JerreaderTheme.vermilion) }
                 Button("保存") { save(draft) }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if answer.explanationNote != nil { Button("删除笔记", role: .destructive) { deleting = true } }
-            }
+            } header: { Text("我的笔记").sectionTitle() }
         }
         .scrollContentBackground(.hidden)
         .background(JerreaderCanvasBackground())
@@ -1120,7 +1124,7 @@ struct CardNoteEditor: View {
                 Text(seed.title)
                 if !seed.book.isEmpty { Text(seed.book).foregroundStyle(JerreaderTheme.secondaryText) }
             }
-            Section("个人笔记") {
+            Section {
                 TextEditor(text: $draft).frame(minHeight: 120)
                     .scrollContentBackground(.hidden)
                     .padding(8)
@@ -1130,7 +1134,7 @@ struct CardNoteEditor: View {
                 Button("保存修改") { save(draft) }.disabled(!loaded || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("取消") { dismiss() }
                 if hasNote { Button("删除笔记", role: .destructive) { deleting = true } }
-            }
+            } header: { Text("个人笔记").sectionTitle() }
         }
         .scrollContentBackground(.hidden)
         .background(JerreaderCanvasBackground())

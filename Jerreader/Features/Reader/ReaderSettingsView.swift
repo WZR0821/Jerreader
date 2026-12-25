@@ -599,7 +599,7 @@ struct ReaderSettingsView: View {
                             .opacity(selected ? 1 : 0)
                             .accessibilityHidden(true)
                         Text(font.title)
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(JerreaderTheme.text)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
