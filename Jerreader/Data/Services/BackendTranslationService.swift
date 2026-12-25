@@ -55,7 +55,19 @@ struct URLSessionBackendTranslationHTTPClient: BackendTranslationHTTPClient, Cha
         session: URLSession = .shared,
         streamingSession: URLSession = URLSessionBackendTranslationHTTPClient.streamingSession
     ) {
+        #if DEBUG && targetEnvironment(simulator)
+        // The fixture may run after .shared has been created. Install its
+        // offline handler on non-streaming requests as well (e.g. balance).
+        if U6AI.isOn && session === URLSession.shared {
+            let configuration = URLSessionConfiguration.ephemeral
+            U6AI.install(configuration)
+            self.session = URLSession(configuration: configuration)
+        } else {
+            self.session = session
+        }
+        #else
         self.session = session
+        #endif
         self.streamingSession = streamingSession
     }
 

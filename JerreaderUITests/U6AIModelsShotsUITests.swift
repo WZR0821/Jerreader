@@ -68,6 +68,12 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
     // MARK: M01
 
     func testHome() {
+        if !needsShot("M01", "ai-models"), needsShot("M01", "ai-models", "balance") {
+            open("extra-active")
+            wait(saying("¥23.45"), "balance")
+            shot("M01", "ai-models", "balance")
+            return
+        }
         eachAppearance {
             open()
             shot("M01", "ai-models")
