@@ -8,6 +8,7 @@ import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
@@ -611,7 +612,8 @@ class U6AIModelsShotsTest : U6ShotsCase() {
             val activity = resumed()
             if (activity == null) miss("M12", "no activity")
             activity?.setContent {
-                JerreaderTheme(accent = graph.appSettings.preferences.value.theme, dark = dark, backdropGlow = true) {
+                val settings = graph.appSettings.preferences.collectAsState()
+                JerreaderTheme(accent = settings.value.theme, dark = dark, backdropGlow = true) {
                     JerreaderSystemBars()
                     AIWithSheet(
                         sheet = "welcome",
