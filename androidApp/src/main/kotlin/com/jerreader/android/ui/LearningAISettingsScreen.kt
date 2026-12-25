@@ -30,9 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,8 +40,6 @@ import com.jerreader.shared.ai.LearningAISettings
 import com.jerreader.shared.ai.LearningProactivity
 import com.jerreader.shared.ui.FormRowMinHeight
 import com.jerreader.shared.ui.JerreaderConfirmPopover
-import com.jerreader.shared.ui.JerreaderGlyph
-import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderMenu
 import com.jerreader.shared.ui.JerreaderMenuDivider
 import com.jerreader.shared.ui.JerreaderMenuHeading

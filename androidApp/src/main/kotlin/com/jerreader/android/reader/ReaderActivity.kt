@@ -25,7 +25,6 @@ import androidx.activity.ComponentDialog
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -53,11 +52,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,7 +70,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.material3.Text
@@ -134,7 +130,6 @@ import com.jerreader.shared.translation.AIAnswerSource
 import com.jerreader.shared.translation.AIReadingAction
 import com.jerreader.shared.translation.ReadingLensOptions
 import com.jerreader.shared.learning.ChapterTimeEstimatePolicy
-import com.jerreader.shared.learning.LookupHintPolicy
 import com.jerreader.shared.ui.AIFullTextSheet
 import com.jerreader.shared.ui.AIReadingLensSheet
 import com.jerreader.shared.ui.ReaderActivityPill
@@ -165,7 +160,6 @@ import com.jerreader.shared.ui.JerreaderElevation
 import com.jerreader.shared.ui.JerreaderRadius
 import com.jerreader.shared.ui.jerreaderElevation
 import com.jerreader.shared.ui.jerreaderPalette
-import com.jerreader.shared.ui.jerreaderReveal
 import com.jerreader.shared.ui.TranslationCard
 import com.jerreader.shared.ui.TranslationCardLanguages
 import com.jerreader.shared.ui.TranslationCardSource

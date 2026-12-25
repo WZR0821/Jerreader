@@ -2,7 +2,6 @@ package com.jerreader.android.ui
 
 import com.jerreader.shared.ui.readerAnswerDisplay
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -70,8 +69,6 @@ import com.jerreader.shared.ui.JerreaderSegmentedPicker
 import com.jerreader.shared.ui.JerreaderRadius
 import com.jerreader.shared.ui.JerreaderRowSeparator
 import com.jerreader.shared.ui.jerreaderPalette
-import com.jerreader.shared.ui.jerreaderPaperCard
-import com.jerreader.shared.ui.jerreaderQuoteBar
 import com.jerreader.shared.ui.plainSecondary
 import com.jerreader.shared.ui.settingsHeaderStyle
 import com.jerreader.shared.ui.storePanel
