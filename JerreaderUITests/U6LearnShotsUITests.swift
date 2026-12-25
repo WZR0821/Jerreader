@@ -490,89 +490,120 @@ final class U6LearnShotsUITests: U6ShotsCase {
                     }
                 }
             }
-            open("练习")
-            guard tap(element("practice-history"), "练习记录") else { return }
+            historyAndAnswerSheet()
+        }
+    }
+
+    private func historyAndAnswerSheet() {
+        open("练习")
+        guard tap(element("practice-history"), "练习记录") else { return }
+        pause()
+        shot("Q08", "quiz-history")
+        if tap(labelled("查看答卷"), "answer sheet row") {
             pause()
-            shot("Q08", "quiz-history")
-            if tap(labelled("查看答卷"), "answer sheet row") {
+            shot("Q09", "answer-sheet")
+            pages("Q09", "answer-sheet")
+        }
+    }
+
+    func testDarkQuizHistory() {
+        eachAppearance { if dark { historyAndAnswerSheet() } }
+    }
+
+    /// Start on the three demo questions, then stop on the first wrong answer.
+    private func firstQuestion(includeNotes: Bool) {
+        openEmpty()
+        tap(element("today-demo"), "看演示")
+        guard tap(element("today-quiz-start"), "开始已备题") else { return }
+        wait(element("quiz-option-1"), "first question")
+        if includeNotes { shot("Q02", "quiz") }
+        // 1: a wrong choice, 讲一下, 存成笔记, 查看笔记.
+        tap(element("quiz-option-1"), "wrong option")
+        wait(element("quiz-explain"), "feedback")
+        if !dark { shot("Q02", "quiz", "wrong") }
+        guard includeNotes else { return }
+        if tap(element("quiz-explain"), "讲一下"), wait(element("quiz-explanation"), "explanation") {
+            reveal(element("quiz-save-note"), "存成笔记")
+            shot("Q05", "quiz-explain")
+            if tap(element("quiz-save-note"), "存成笔记") {
                 pause()
-                shot("Q09", "answer-sheet")
-                pages("Q09", "answer-sheet")
+                if !dark { shot("Q05", "quiz-explain", "saved") }
+                if tap(button("查看笔记"), "查看笔记") {
+                    pause()
+                    shot("N12", "answer-note")
+                    pages("N12", "answer-note", most: 3)
+                    if !dark, tap(button("删除笔记"), "删除笔记") {
+                        pause()
+                        shot("N12", "answer-note", "delete-confirm")
+                        cancel()
+                    }
+                    back()
+                }
             }
         }
     }
 
-    /// The demo's three ready questions, from 开始已备题 to the result.
+    private func remainingQuestions(onlyMissing: Bool = false) {
+        tap(element("quiz-next"), "next")
+        // 2: the hint, then the right word.
+        wait(element("quiz-hint"), "second question")
+        if !onlyMissing, tap(element("quiz-hint"), "看提示") {
+            pause()
+            if !dark { shot("Q02", "quiz", "hint") }
+        }
+        let right = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'quiz-option-' AND label CONTAINS %@", "約束")).firstMatch
+        tap(right, "約束")
+        pause()
+        if !dark { shot("Q02", "quiz", "correct") }
+        tap(element("quiz-next"), "next")
+        // 3: the order question.
+        if wait(element("quiz-part-1"), "order question") {
+            shot("Q03", "quiz-order")
+            tap(element("quiz-part-1"), "part 1")
+            if !dark { shot("Q03", "quiz-order", "partial") }
+            tap(element("quiz-part-2"), "part 2")
+            tap(element("quiz-part-0"), "part 0")
+            if !dark { shot("Q03", "quiz-order", "filled") }
+            tap(element("quiz-order-confirm"), "确定")
+            wait(element("quiz-result"), "order result")
+            if !dark { shot("Q03", "quiz-order", "answered") }
+        }
+        if tap(element("quiz-report"), "题有问题"), wait(button("确认移除"), "remove alert") {
+            shot("Q04", "remove-question-confirm")
+            cancel()
+        }
+        tap(element("quiz-next"), "next")
+        guard wait(element("quiz-score"), "quiz result") else { return }
+        shot("Q06", "quiz-result")
+        pages("Q06", "quiz-result", most: 3)
+        if !onlyMissing, tap(element("quiz-review-add"), "add to review") {
+            pause(0.3)
+            if !dark { shot("Q06", "quiz-result", "added") }
+        }
+        if tap(labelled("答错了"), "weak point") {
+            pause()
+            shot("Q07", "weak-point-detail")
+        }
+    }
+
     func testQuizWalk() {
         eachAppearance {
-            openEmpty()
-            tap(element("today-demo"), "看演示")
-            guard tap(element("today-quiz-start"), "开始已备题") else { return }
-            wait(element("quiz-option-1"), "first question")
-            shot("Q02", "quiz")
-            // 1: a wrong choice, 讲一下, 存成笔记, 查看笔记.
-            tap(element("quiz-option-1"), "wrong option")
-            wait(element("quiz-explain"), "feedback")
-            if !dark { shot("Q02", "quiz", "wrong") }
-            if tap(element("quiz-explain"), "讲一下"), wait(element("quiz-explanation"), "explanation") {
-                reveal(element("quiz-save-note"), "存成笔记")
-                shot("Q05", "quiz-explain")
-                if tap(element("quiz-save-note"), "存成笔记") {
-                    pause()
-                    if !dark { shot("Q05", "quiz-explain", "saved") }
-                    if tap(button("查看笔记"), "查看笔记") {
-                        pause()
-                        shot("N12", "answer-note")
-                        pages("N12", "answer-note", most: 3)
-                        if !dark, tap(button("删除笔记"), "删除笔记") {
-                            pause()
-                            shot("N12", "answer-note", "delete-confirm")
-                            cancel()
-                        }
-                        back()
-                    }
-                }
-            }
-            tap(element("quiz-next"), "next")
-            // 2: the hint, then the right word.
-            wait(element("quiz-hint"), "second question")
-            if tap(element("quiz-hint"), "看提示") {
-                pause()
-                if !dark { shot("Q02", "quiz", "hint") }
-            }
-            let right = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'quiz-option-' AND label CONTAINS %@", "約束")).firstMatch
-            tap(right, "約束")
-            pause()
-            if !dark { shot("Q02", "quiz", "correct") }
-            tap(element("quiz-next"), "next")
-            // 3: the order question.
-            if wait(element("quiz-part-1"), "order question") {
-                shot("Q03", "quiz-order")
-                tap(element("quiz-part-1"), "part 1")
-                if !dark { shot("Q03", "quiz-order", "partial") }
-                tap(element("quiz-part-2"), "part 2")
-                tap(element("quiz-part-0"), "part 0")
-                if !dark { shot("Q03", "quiz-order", "filled") }
-                tap(element("quiz-order-confirm"), "确定")
-                wait(element("quiz-result"), "order result")
-                if !dark { shot("Q03", "quiz-order", "answered") }
-            }
-            if tap(element("quiz-report"), "题有问题"), wait(button("确认移除"), "remove alert") {
-                shot("Q04", "remove-question-confirm")
-                cancel()
-            }
-            tap(element("quiz-next"), "next")
-            guard wait(element("quiz-score"), "quiz result") else { return }
-            shot("Q06", "quiz-result")
-            pages("Q06", "quiz-result", most: 3)
-            if tap(element("quiz-review-add"), "add to review") {
-                pause(0.3)
-                if !dark { shot("Q06", "quiz-result", "added") }
-            }
-            if tap(labelled("答错了"), "weak point") {
-                pause()
-                shot("Q07", "weak-point-detail")
-            }
+            firstQuestion(includeNotes: true)
+            guard wait(element("quiz-next"), "next after first answer") else { return }
+            remainingQuestions()
+        }
+    }
+
+    func testDarkQuizExplanationAndNote() {
+        eachAppearance { if dark { firstQuestion(includeNotes: true) } }
+    }
+
+    func testDarkQuizOrderAndWeakPoint() {
+        eachAppearance {
+            guard dark else { return }
+            firstQuestion(includeNotes: false)
+            guard wait(element("quiz-next"), "next after first answer") else { return }
+            remainingQuestions(onlyMissing: true)
         }
     }
 
