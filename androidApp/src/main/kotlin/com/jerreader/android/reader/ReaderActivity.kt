@@ -3561,7 +3561,8 @@ class ReaderActivity : AppCompatActivity() {
     /** iOS's edit menu on a scanned page: one item, 翻译, above the finger, below it when there is no room. */
     @androidx.compose.runtime.Composable
     private fun PdfTranslateMenuPopup(menu: PdfTranslateMenu) {
-        val gap = with(LocalDensity.current) { 12.dp.roundToPx() }
+        val pageDensity = LocalDensity.current
+        val gap = with(pageDensity) { 12.dp.roundToPx() }
         val position = androidx.compose.runtime.remember(menu, gap) {
             object : androidx.compose.ui.window.PopupPositionProvider {
                 override fun calculatePosition(
@@ -3582,22 +3583,24 @@ class ReaderActivity : AppCompatActivity() {
             onDismissRequest = { pdfTranslateMenu = null },
             properties = androidx.compose.ui.window.PopupProperties(focusable = true)
         ) {
-            Surface(
-                shape = RoundedCornerShape(percent = 50),
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 6.dp
-            ) {
-                Text(
-                    text = "翻译",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier
-                        .clickable {
-                            pdfTranslateMenu = null
-                            closeReaderWindow()
-                            pdfTranslationController?.translateFromMenu(menu.point)
-                        }
-                        .padding(horizontal = 20.dp, vertical = 12.dp)
-                )
+            androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides pageDensity) {
+                Surface(
+                    shape = RoundedCornerShape(percent = 50),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 6.dp
+                ) {
+                    Text(
+                        text = "翻译",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier
+                            .clickable {
+                                pdfTranslateMenu = null
+                                closeReaderWindow()
+                                pdfTranslationController?.translateFromMenu(menu.point)
+                            }
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                    )
+                }
             }
         }
     }

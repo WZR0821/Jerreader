@@ -308,132 +308,135 @@ fun ContextualLookupSheet(
     // Read on the reader: the sheet's own window may not report the status bar.
     val sheetTop = pageSheetTop()
     LearningTypography {
+    val pageDensity = androidx.compose.ui.platform.LocalDensity.current
     ModalBottomSheet(onDismissRequest = ::dismiss, sheetMaxWidth = 720.dp, dragHandle = null,
         shape = PageSheetShape, containerColor = palette.canvas,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-      // The sheet is its own window, with its own focus, haptics and links.
-      val sheetFocus = LocalFocusManager.current
-      val haptics = LocalHapticFeedback.current
-      val links = LocalUriHandler.current
-      // iOS plays the success haptic when a lookup is saved.
-      LaunchedEffect(record?.lookupKey) { if (record != null) haptics.performHapticFeedback(HapticFeedbackType.Confirm) }
-      Column(Modifier.pageSheetHeight(sheetTop).fillMaxWidth().jerreaderCanvasBackground().imePadding()) {
-        LookupSheetBar(onClose = ::dismiss)
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                // Tapping the page outside a control puts the keyboard away.
-                .pointerInput(sheetFocus) { detectTapGestures(onTap = { sheetFocus.clearFocus() }) }
-                .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                JerreaderPillPicker(
-                    options = listOf(JerreaderPillOption(LanguageCode.JAPANESE, "日语"), JerreaderPillOption(LanguageCode.ENGLISH, "英语")),
-                    selected = language,
-                    onSelect = {
-                        if (language != it) {
-                            sheetFocus.clearFocus()
-                            invalidate()
-                            language = it
-                            if (query.isNotBlank()) submit()
-                        }
-                    },
-                    modifier = Modifier.semantics { contentDescription = "查询语言" },
-                    minHeight = 40.dp
-                )
-                input.context?.takeIf { it.isNotBlank() }?.let { context ->
-                    LookupContextCard(context, expanded = contextExpanded, onToggle = { contextExpanded = !contextExpanded })
-                }
-                LookupQueryField(
-                    value = query,
-                    onValueChange = { invalidate(); query = it },
-                    onSearch = { sheetFocus.clearFocus(); submit() }
-                )
-                Text(
-                    "可粘贴原句中的词语或短语，最多 80 个字符。",
-                    style = JerreaderLearningType.caption,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                LearningButton(
-                    onClick = { sheetFocus.clearFocus(); submit() },
-                    modifier = Modifier.testTag("contextual-submit"),
-                    enabled = textCharacterCount(query.trim()) in 1..80 && !loading,
-                    kind = LearningButtonKind.FILLED,
-                    fullWidth = true,
-                    height = 48.dp
-                ) { Text("查询") }
-            }
-            status?.let { LookupNote(it) }
-            if (choices.isNotEmpty() && result == null && !loading) {
-                LearningCard {
-                    Text("选择词条 / 释义", style = JerreaderLearningType.headline)
-                    Text(
-                        "词典可能包含同音词或多个义项，请结合原句选择。",
-                        style = JerreaderLearningType.caption,
-                        color = MaterialTheme.colorScheme.plainSecondary
-                    )
-                    choices.forEach { entry ->
-                        LookupChoiceRow(entry, onClick = { sheetFocus.clearFocus(); submit(entry) })
-                    }
-                }
-            }
-            // The result stays up while a favourite is saved; only a lookup shows 正在查询….
-            val content = when {
-                loading && result == null -> LookupContent.LOADING
-                result != null -> LookupContent.RESULT
-                else -> LookupContent.INTRODUCTION
-            }
-            key(content) {
-                Column(Modifier.lookupContentEnter(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    when (content) {
-                        LookupContent.LOADING -> LookupLoadingCard()
-                        LookupContent.RESULT -> result?.let { value ->
-                            val saved = record
-                            LookupResultCard(
-                                value = value,
-                                favorite = saved?.isFavorite == true,
-                                lookupCount = saved?.lookupCount, countHint = countHint,
-                                relookupApplied = relookupApplied, wasKnown = wasKnown,
-                                canChangeSense = choices.isNotEmpty(),
-                                favoriteEnabled = !loading && !analyzing,
-                                isSpeaking = com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED &&
-                                    isSpeaking && speakingText == value.surfaceForm.trim(),
-                                onSpeak = speech?.takeIf {
-                                    com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED
-                                }?.let { { toggleSpeak(value) } },
-                                onChangeSense = ::changeSense,
-                                onCopy = { copyEntry(value) },
-                                onToggleFavorite = { toggleFavorite(value) }
-                            )
-                            LookupAICard(
-                                analyzing = analyzing,
-                                configured = explanationService != null,
-                                enabled = explanationService != null && saved != null && !analyzing && !loading,
-                                analysed = ai != null,
-                                onAnalyse = { analyse(value) }
-                            )
-                            ai?.let { text -> LookupAIText(text, expanded = details, onToggle = { details = !details }) }
-                            if (value.usageNote?.contains("中文维基词典") == true) {
-                                LookupDictionaryCredit(onOpen = { runCatching { links.openUri("https://zh.wiktionary.org/") } })
-                            }
-                            // Hidden while the history is still being written, so it never reads as failed too early.
-                            if (saved != null || !loading) {
-                                LookupNote(if (saved == null) "历史保存失败，释义仍可查看。" else "已保存查词历史与本次语境。")
-                            }
-                        }
-                        LookupContent.INTRODUCTION -> if (choices.isEmpty()) {
-                            Text(
-                                "输入原句中的词语或短语后查询。",
-                                style = JerreaderLearningType.subheadline,
-                                color = MaterialTheme.colorScheme.plainSecondary
-                            )
-                        }
-                    }
-                }
-            }
+      androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides pageDensity) {
+        // The sheet is its own window, with its own focus, haptics and links.
+        val sheetFocus = LocalFocusManager.current
+        val haptics = LocalHapticFeedback.current
+        val links = LocalUriHandler.current
+        // iOS plays the success haptic when a lookup is saved.
+        LaunchedEffect(record?.lookupKey) { if (record != null) haptics.performHapticFeedback(HapticFeedbackType.Confirm) }
+        Column(Modifier.pageSheetHeight(sheetTop).fillMaxWidth().jerreaderCanvasBackground().imePadding()) {
+          LookupSheetBar(onClose = ::dismiss)
+          Column(
+              Modifier
+                  .weight(1f)
+                  .fillMaxWidth()
+                  // Tapping the page outside a control puts the keyboard away.
+                  .pointerInput(sheetFocus) { detectTapGestures(onTap = { sheetFocus.clearFocus() }) }
+                  .verticalScroll(rememberScrollState())
+                  .padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 32.dp),
+              verticalArrangement = Arrangement.spacedBy(16.dp)
+          ) {
+              Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                  JerreaderPillPicker(
+                      options = listOf(JerreaderPillOption(LanguageCode.JAPANESE, "日语"), JerreaderPillOption(LanguageCode.ENGLISH, "英语")),
+                      selected = language,
+                      onSelect = {
+                          if (language != it) {
+                              sheetFocus.clearFocus()
+                              invalidate()
+                              language = it
+                              if (query.isNotBlank()) submit()
+                          }
+                      },
+                      modifier = Modifier.semantics { contentDescription = "查询语言" },
+                      minHeight = 40.dp
+                  )
+                  input.context?.takeIf { it.isNotBlank() }?.let { context ->
+                      LookupContextCard(context, expanded = contextExpanded, onToggle = { contextExpanded = !contextExpanded })
+                  }
+                  LookupQueryField(
+                      value = query,
+                      onValueChange = { invalidate(); query = it },
+                      onSearch = { sheetFocus.clearFocus(); submit() }
+                  )
+                  Text(
+                      "可粘贴原句中的词语或短语，最多 80 个字符。",
+                      style = JerreaderLearningType.caption,
+                      color = MaterialTheme.colorScheme.onSurface
+                  )
+                  LearningButton(
+                      onClick = { sheetFocus.clearFocus(); submit() },
+                      modifier = Modifier.testTag("contextual-submit"),
+                      enabled = textCharacterCount(query.trim()) in 1..80 && !loading,
+                      kind = LearningButtonKind.FILLED,
+                      fullWidth = true,
+                      height = 48.dp
+                  ) { Text("查询") }
+              }
+              status?.let { LookupNote(it) }
+              if (choices.isNotEmpty() && result == null && !loading) {
+                  LearningCard {
+                      Text("选择词条 / 释义", style = JerreaderLearningType.headline)
+                      Text(
+                          "词典可能包含同音词或多个义项，请结合原句选择。",
+                          style = JerreaderLearningType.caption,
+                          color = MaterialTheme.colorScheme.plainSecondary
+                      )
+                      choices.forEach { entry ->
+                          LookupChoiceRow(entry, onClick = { sheetFocus.clearFocus(); submit(entry) })
+                      }
+                  }
+              }
+              // The result stays up while a favourite is saved; only a lookup shows 正在查询….
+              val content = when {
+                  loading && result == null -> LookupContent.LOADING
+                  result != null -> LookupContent.RESULT
+                  else -> LookupContent.INTRODUCTION
+              }
+              key(content) {
+                  Column(Modifier.lookupContentEnter(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                      when (content) {
+                          LookupContent.LOADING -> LookupLoadingCard()
+                          LookupContent.RESULT -> result?.let { value ->
+                              val saved = record
+                              LookupResultCard(
+                                  value = value,
+                                  favorite = saved?.isFavorite == true,
+                                  lookupCount = saved?.lookupCount, countHint = countHint,
+                                  relookupApplied = relookupApplied, wasKnown = wasKnown,
+                                  canChangeSense = choices.isNotEmpty(),
+                                  favoriteEnabled = !loading && !analyzing,
+                                  isSpeaking = com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED &&
+                                      isSpeaking && speakingText == value.surfaceForm.trim(),
+                                  onSpeak = speech?.takeIf {
+                                      com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED
+                                  }?.let { { toggleSpeak(value) } },
+                                  onChangeSense = ::changeSense,
+                                  onCopy = { copyEntry(value) },
+                                  onToggleFavorite = { toggleFavorite(value) }
+                              )
+                              LookupAICard(
+                                  analyzing = analyzing,
+                                  configured = explanationService != null,
+                                  enabled = explanationService != null && saved != null && !analyzing && !loading,
+                                  analysed = ai != null,
+                                  onAnalyse = { analyse(value) }
+                              )
+                              ai?.let { text -> LookupAIText(text, expanded = details, onToggle = { details = !details }) }
+                              if (value.usageNote?.contains("中文维基词典") == true) {
+                                  LookupDictionaryCredit(onOpen = { runCatching { links.openUri("https://zh.wiktionary.org/") } })
+                              }
+                              // Hidden while the history is still being written, so it never reads as failed too early.
+                              if (saved != null || !loading) {
+                                  LookupNote(if (saved == null) "历史保存失败，释义仍可查看。" else "已保存查词历史与本次语境。")
+                              }
+                          }
+                          LookupContent.INTRODUCTION -> if (choices.isEmpty()) {
+                              Text(
+                                  "输入原句中的词语或短语后查询。",
+                                  style = JerreaderLearningType.subheadline,
+                                  color = MaterialTheme.colorScheme.plainSecondary
+                              )
+                          }
+                      }
+                  }
+              }
+          }
         }
       }
     }

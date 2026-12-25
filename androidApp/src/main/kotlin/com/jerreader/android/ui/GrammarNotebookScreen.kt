@@ -193,54 +193,57 @@ fun GrammarNoteEditor(draft: GrammarNoteEntity, repository: LearningRecordReposi
     val palette = jerreaderPalette
     val sheetTop = pageSheetTop()
     LearningTypography {
+    val pageDensity = androidx.compose.ui.platform.LocalDensity.current
     ModalBottomSheet(onDismissRequest = { if (!saving) onClose() }, dragHandle = null,
         shape = PageSheetShape, containerColor = palette.canvas,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-      Column(Modifier.pageSheetHeight(sheetTop).fillMaxWidth().jerreaderCanvasBackground().imePadding()) {
-        // The iOS sheet's inline bar: 56 tall, its buttons 20 points from the edges.
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            LearningButton(enabled = !saving, onClick = onClose) { Text("取消") }
-            Text("保存语法", style = JerreaderLearningType.headline)
-            LearningButton(enabled = !saving && title.isNotBlank() && explanation.isNotBlank(), onClick = {
-                saving = true
-                scope.launch {
-                    try {
-                        repository.saveGrammarNote(draft.copy(title = title.trim(), language = language, tags = tags.trim(),
-                            explanation = explanation.trim(), updatedAt = System.currentTimeMillis()))
-                        onClose()
-                    } catch (e: kotlinx.coroutines.CancellationException) { throw e
-                    } catch (_: Exception) { error = "语法收藏未能保存，请重试。"
-                    } finally { saving = false }
-                }
-            }) { Text("保存", fontWeight = FontWeight.SemiBold) }
-        }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            error?.let { Text(it, style = JerreaderLearningType.subheadline, color = palette.vermilion) }
-            LearningCard {
-                LearningTextField("标题", title) { title = it }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // The picker carries the label for TalkBack.
-                    Text(
-                        "语言",
-                        Modifier.weight(1f).clearAndSetSemantics { },
-                        style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold)
-                    )
-                    GrammarLanguagePicker(language, onSelect = { language = it })
-                }
-                LearningTextField("标签，用逗号分隔", tags) { tags = it }
-            }
-            LearningCard {
-                JerreaderEyebrow("原句")
-                SelectionContainer {
-                    Text(draft.sentence, style = JerreaderLearningType.body.copy(fontFamily = jerreaderSerifFamily(draft.sentence)))
-                }
-            }
-            LearningCard {
-                JerreaderEyebrow("解释，可编辑")
-                LearningTextEditor("解释，可编辑", explanation, minHeight = 180.dp) { explanation = it }
-            }
+      androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides pageDensity) {
+        Column(Modifier.pageSheetHeight(sheetTop).fillMaxWidth().jerreaderCanvasBackground().imePadding()) {
+          // The iOS sheet's inline bar: 56 tall, its buttons 20 points from the edges.
+          Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically) {
+              LearningButton(enabled = !saving, onClick = onClose) { Text("取消") }
+              Text("保存语法", style = JerreaderLearningType.headline)
+              LearningButton(enabled = !saving && title.isNotBlank() && explanation.isNotBlank(), onClick = {
+                  saving = true
+                  scope.launch {
+                      try {
+                          repository.saveGrammarNote(draft.copy(title = title.trim(), language = language, tags = tags.trim(),
+                              explanation = explanation.trim(), updatedAt = System.currentTimeMillis()))
+                          onClose()
+                      } catch (e: kotlinx.coroutines.CancellationException) { throw e
+                      } catch (_: Exception) { error = "语法收藏未能保存，请重试。"
+                      } finally { saving = false }
+                  }
+              }) { Text("保存", fontWeight = FontWeight.SemiBold) }
+          }
+          Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 24.dp),
+              verticalArrangement = Arrangement.spacedBy(16.dp)) {
+              error?.let { Text(it, style = JerreaderLearningType.subheadline, color = palette.vermilion) }
+              LearningCard {
+                  LearningTextField("标题", title) { title = it }
+                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      // The picker carries the label for TalkBack.
+                      Text(
+                          "语言",
+                          Modifier.weight(1f).clearAndSetSemantics { },
+                          style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold)
+                      )
+                      GrammarLanguagePicker(language, onSelect = { language = it })
+                  }
+                  LearningTextField("标签，用逗号分隔", tags) { tags = it }
+              }
+              LearningCard {
+                  JerreaderEyebrow("原句")
+                  SelectionContainer {
+                      Text(draft.sentence, style = JerreaderLearningType.body.copy(fontFamily = jerreaderSerifFamily(draft.sentence)))
+                  }
+              }
+              LearningCard {
+                  JerreaderEyebrow("解释，可编辑")
+                  LearningTextEditor("解释，可编辑", explanation, minHeight = 180.dp) { explanation = it }
+              }
+          }
         }
       }
     }
