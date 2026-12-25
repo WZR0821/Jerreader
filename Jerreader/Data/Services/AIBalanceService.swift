@@ -37,6 +37,9 @@ struct AIBalanceService: Sendable {
             (data, response) = try await client.data(for: request)
         } catch is CancellationError {
             throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            // URLSession has its own word for it; the network did not fail.
+            throw CancellationError()
         } catch {
             throw AIBalanceError.network
         }
@@ -84,13 +87,20 @@ final class AIBalanceStore {
         states[entryID] ?? .idle
     }
 
+    func isFailure(_ entryID: String) -> Bool {
+        if case .failed = state(for: entryID) { return true }
+        return false
+    }
+
     /// Whether a provider at this address has a balance to show.
     static func hasBalance(baseURL: String) -> Bool {
         AIBalance.url(forBaseURL: baseURL) != nil
     }
 
-    /// Asks again unless it was asked less than 30 seconds ago, there is no
-    /// key, or the provider has no balance.
+    /// Asks again unless it was asked less than 30 seconds ago with the same
+    /// key, there is no key, or the provider has no balance. The request is the
+    /// store's: a row that is redrawn or left stops waiting, and the answer is
+    /// still kept.
     /// - Returns: whether a request went out.
     @discardableResult
     func refresh(entryID: String, baseURL: String, apiKey: String) async -> Bool {
@@ -100,16 +110,20 @@ final class AIBalanceStore {
             return false
         }
         let asked = now()
-        if let last = lastAsked[entryID], asked.timeIntervalSince(last) < Self.minimumInterval {
+        // Another key is another ask, even at once.
+        let token = "\(entryID)\u{1F}\(baseURL)\u{1F}\(key.hashValue)"
+        if let last = lastAsked[token], asked.timeIntervalSince(last) < Self.minimumInterval {
             return false
         }
-        lastAsked[entryID] = asked
+        lastAsked[token] = asked
         refreshing.insert(entryID)
         defer { refreshing.remove(entryID) }
+        let service = service
+        let request = Task { try await service.balance(baseURL: baseURL, apiKey: key) }
         do {
-            states[entryID] = .loaded(try await service.balance(baseURL: baseURL, apiKey: key))
+            states[entryID] = .loaded(try await request.value)
         } catch is CancellationError {
-            lastAsked[entryID] = nil
+            lastAsked[token] = nil
         } catch {
             states[entryID] = .failed((error as? LocalizedError)?.errorDescription ?? "未知原因")
         }

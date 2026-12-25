@@ -134,7 +134,8 @@ struct AIUsageSummaryRow: View {
                        balances.state(for: active.id), refreshing: balances.refreshing.contains(active.id)
                    )
                 {
-                    Text(line).font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
+                    Text(line).font(.subheadline)
+                        .foregroundStyle(balances.isFailure(active.id) ? JerreaderTheme.gold : JerreaderTheme.secondaryText)
                         .accessibilityIdentifier("usageBalanceLine")
                 }
             }
@@ -231,7 +232,7 @@ struct ProviderUsageSection: View {
                 ProgressView()
             } else if let line = AIUsageNaming.balanceLine(state, refreshing: refreshing) {
                 Text(line.replacingOccurrences(of: "余额 ", with: ""))
-                    .foregroundStyle(isFailure(state) ? JerreaderTheme.gold : JerreaderTheme.secondaryText)
+                    .foregroundStyle(balances.isFailure(entry.id) ? JerreaderTheme.gold : JerreaderTheme.secondaryText)
                     .multilineTextAlignment(.trailing)
             } else {
                 Text("填写 API Key 后显示").foregroundStyle(JerreaderTheme.secondaryText)
@@ -249,11 +250,6 @@ struct ProviderUsageSection: View {
                 .accessibilityIdentifier("refreshBalanceButton")
         }
         .accessibilityIdentifier("providerBalanceRow")
-    }
-
-    private func isFailure(_ state: AIBalanceStore.State) -> Bool {
-        if case .failed = state { return true }
-        return false
     }
 }
 

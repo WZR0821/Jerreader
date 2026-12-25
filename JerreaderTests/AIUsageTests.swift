@@ -739,6 +739,35 @@ final class AIBalanceStoreTests: XCTestCase {
         XCTAssertEqual(client.requests.count, 2)
     }
 
+    /// Answers after a pause, and ends as URLSession does when its task is cancelled.
+    private struct SlowClient: BackendTranslationHTTPClient {
+        let body: String
+        func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { throw URLError(.cancelled) }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(body.utf8), response)
+        }
+    }
+
+    func testARowThatIsRedrawnDoesNotLoseTheAnswer() async throws {
+        let clock = Clock()
+        let balances = AIBalanceStore(service: AIBalanceService(client: SlowClient(body: Self.body)), now: { clock.now })
+        let row = Task { await balances.refresh(entryID: "deepSeek", baseURL: "https://api.deepseek.com", apiKey: "sk-1") }
+        while balances.refreshing.isEmpty { await Task.yield() }
+        row.cancel()
+        _ = await row.value
+        XCTAssertEqual(balances.state(for: "deepSeek"), .loaded(try XCTUnwrap(AIBalance.parse(Data(Self.body.utf8)))))
+    }
+
+    func testAnotherKeyIsAskedAtOnce() async {
+        let client = ScriptedClient(lines: [Self.body])
+        let balances = store(client, clock: Clock())
+        await balances.refresh(entryID: "deepSeek", baseURL: "https://api.deepseek.com", apiKey: "sk-1")
+        let other = await balances.refresh(entryID: "deepSeek", baseURL: "https://api.deepseek.com", apiKey: "sk-2")
+        XCTAssertTrue(other)
+        XCTAssertEqual(client.requests.count, 2)
+    }
+
     func testNoKeyAndOtherProvidersAreNeverAsked() async {
         let client = ScriptedClient(lines: [Self.body])
         let balances = store(client, clock: Clock())

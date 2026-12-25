@@ -58,19 +58,19 @@ class DeepSeekBalanceServiceTest {
 
     @Test fun aFailureSaysWhyAndIsNotAskedAgainAtOnce() {
         reply = { TranslationHttpResponse(401, """{"error":{"message":"Authentication Fails","type":"authentication_error"}}""") }
-        assertEquals(DeepSeekBalanceResult.Failed("密钥无效（HTTP 401）"), refresh())
+        assertEquals(DeepSeekBalanceResult.Failed("API Key 被拒绝（HTTP 401）"), refresh())
         reply = { TranslationHttpResponse(500, """{"error":{"message":"boom"}}""") }
         now += 31_000
-        assertEquals(DeepSeekBalanceResult.Failed("boom（HTTP 500）"), refresh())
+        assertEquals(DeepSeekBalanceResult.Failed("服务返回 HTTP 500"), refresh())
         now += 31_000
         reply = { TranslationHttpResponse(502, "") }
-        assertEquals(DeepSeekBalanceResult.Failed("HTTP 502"), refresh())
+        assertEquals(DeepSeekBalanceResult.Failed("服务返回 HTTP 502"), refresh())
         now += 31_000
         reply = { throw IOException("down") }
-        assertEquals(DeepSeekBalanceResult.Failed("没有连上 DeepSeek，请检查网络"), refresh())
+        assertEquals(DeepSeekBalanceResult.Failed("网络连接失败"), refresh())
         now += 31_000
         reply = { TranslationHttpResponse(200, "<html>") }
-        assertEquals(DeepSeekBalanceResult.Failed("DeepSeek 返回的内容读不懂"), refresh())
+        assertEquals(DeepSeekBalanceResult.Failed("返回里没有余额信息"), refresh())
         val count = requests.size
         refresh()
         assertEquals(count, requests.size)

@@ -4,7 +4,6 @@ import com.jerreader.android.translation.TranslationHttpResponse
 import com.jerreader.shared.translation.DeepSeekBalance
 import com.jerreader.shared.translation.DeepSeekBalanceParser
 import com.jerreader.shared.translation.DeepSeekBalanceRules
-import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.CancellationException
@@ -15,7 +14,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 /** One GET, as the balance asks it; tests pass a fake so no request leaves the device. */
 fun interface BalanceHttp {
@@ -44,7 +42,7 @@ class UrlConnectionBalanceHttp : BalanceHttp {
 sealed class DeepSeekBalanceResult {
     data class Loaded(val balance: DeepSeekBalance) : DeepSeekBalanceResult()
 
-    /** [reason] reads after 余额查询失败, such as 密钥无效（HTTP 401）. */
+    /** [reason] reads after 余额查询失败, such as API Key 被拒绝（HTTP 401）. */
     data class Failed(val reason: String) : DeepSeekBalanceResult()
 }
 
@@ -96,31 +94,19 @@ class DeepSeekBalanceService(
             http.get(url, mapOf("Authorization" to "Bearer $key", "Accept" to "application/json"))
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: IOException) {
-            return DeepSeekBalanceResult.Failed("没有连上 DeepSeek，请检查网络")
         } catch (_: Exception) {
-            return DeepSeekBalanceResult.Failed("没有连上 DeepSeek")
+            return DeepSeekBalanceResult.Failed("网络连接失败")
         }
         if (response.statusCode !in 200..299) return DeepSeekBalanceResult.Failed(failureReason(response))
         val balance = DeepSeekBalanceParser.parse(response.body)
-            ?: return DeepSeekBalanceResult.Failed("DeepSeek 返回的内容读不懂")
+            ?: return DeepSeekBalanceResult.Failed("返回里没有余额信息")
         return DeepSeekBalanceResult.Loaded(balance)
     }
 
-    private fun failureReason(response: TranslationHttpResponse): String {
-        val message = runCatching {
-            val error = JSONObject(response.body).opt("error")
-            when (error) {
-                is JSONObject -> error.optString("message")
-                is String -> error
-                else -> ""
-            }
-        }.getOrDefault("").trim()
-        return when {
-            response.statusCode == 401 || response.statusCode == 403 -> "密钥无效（HTTP ${response.statusCode}）"
-            message.isNotEmpty() -> "$message（HTTP ${response.statusCode}）"
-            else -> "HTTP ${response.statusCode}"
-        }
+    /** The same words as iOS `AIBalanceError`. */
+    private fun failureReason(response: TranslationHttpResponse): String = when (response.statusCode) {
+        401, 403 -> "API Key 被拒绝（HTTP ${response.statusCode}）"
+        else -> "服务返回 HTTP ${response.statusCode}"
     }
 
     companion object {
