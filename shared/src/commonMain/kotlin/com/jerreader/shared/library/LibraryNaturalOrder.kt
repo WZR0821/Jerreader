@@ -8,7 +8,12 @@ package com.jerreader.shared.library
  * Full-width digits count as their half-width values.
  */
 object LibraryNaturalOrder : Comparator<String> {
-    override fun compare(a: String, b: String): Int {
+    override fun compare(a: String, b: String): Int = compareRuns(a, b, localized = true)
+
+    /** Archive entry order defines page indices. It must stay stable across locale changes. */
+    fun comparePathComponent(a: String, b: String): Int = compareRuns(a, b, localized = false)
+
+    private fun compareRuns(a: String, b: String, localized: Boolean): Int {
         val left = a.lowercase()
         val right = b.lowercase()
         var i = 0
@@ -25,6 +30,10 @@ object LibraryNaturalOrder : Comparator<String> {
                 if (byValue != 0) return byValue
                 i = leftEnd
                 j = rightEnd
+            } else if (!localized) {
+                if (left[i] != right[j]) return left[i].compareTo(right[j])
+                i++
+                j++
             } else {
                 // Compare text runs together, so the locale can handle
                 // contractions, accent weights and CJK ordering.

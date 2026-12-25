@@ -50,7 +50,7 @@ object ComicArchive {
         val bParts = b.split('/')
         val limit = minOf(aParts.size, bParts.size)
         for (i in 0 until limit) {
-            val cmp = LibraryNaturalOrder.compare(aParts[i], bParts[i])
+            val cmp = LibraryNaturalOrder.comparePathComponent(aParts[i], bParts[i])
             if (cmp != 0) return@Comparator cmp
         }
         val lenCmp = aParts.size.compareTo(bParts.size)
