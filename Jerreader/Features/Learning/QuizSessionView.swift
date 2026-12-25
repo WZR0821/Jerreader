@@ -31,7 +31,7 @@ struct QuizSessionView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: JerreaderSpacing.md) {
-                if let failure { Text(failure).foregroundStyle(.red) }
+                if let failure { Text(failure).foregroundStyle(JerreaderTheme.vermilion) }
                 if loaded {
                     if index >= questions.count { summary }
                     else if let payload = current { question(payload) }
@@ -549,7 +549,7 @@ struct QuizReviewResult: View {
                 }
             }
         }
-        if let failure { Text(failure).foregroundStyle(.red) }
+        if let failure { Text(failure).foregroundStyle(JerreaderTheme.vermilion) }
         VStack(alignment: .leading) {
             let next = LearningLoop.next(wrong: wrong, due: due, book: latest != nil)
             if !next.isEmpty { Text("接下来").font(.headline) }

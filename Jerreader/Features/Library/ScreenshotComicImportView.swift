@@ -1170,7 +1170,7 @@ struct ScreenshotComicImportView: View {
 
     private func badgeColor(_ flag: ScreenshotComicImportModel.Flag) -> Color {
         switch flag {
-        case .similar: return .orange
+        case .similar: return JerreaderTheme.gold
         case .black, .blank, .identical: return .secondary
         case .none: return .clear
         }
@@ -1209,7 +1209,8 @@ struct ScreenshotComicImportView: View {
                 Text("书名")
                     .font(.subheadline.weight(.semibold))
                 TextField(isPhoto ? ScreenshotComicMarker.defaultPhotoTitle() : ScreenshotComicMarker.defaultTitle(), text: $model.title)
-                    .textFieldStyle(.roundedBorder)
+                    .padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 44)
+                    .background(JerreaderTheme.mutedSurface, in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous))
                     .submitLabel(.done)
                     .accessibilityIdentifier("screenshot-title")
             }
@@ -1723,7 +1724,7 @@ private struct PageEditorSheet: View {
                     Spacer()
                     Button(comparing ? "看效果" : "看原图") { comparing.toggle() }
                 }
-                if let problem { Text(problem).foregroundStyle(.red).font(.caption) }
+                if let problem { Text(problem).foregroundStyle(JerreaderTheme.vermilion).font(.caption) }
                 ScrollView {
                     controls
                         .padding(.trailing, 14)

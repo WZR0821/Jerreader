@@ -167,6 +167,8 @@ fun jerreaderColorScheme(accent: JerreaderAccent, dark: Boolean, solid: Boolean 
         onTertiary = colors.onAccent,
         tertiaryContainer = colors.accentFill,
         onTertiaryContainer = colors.accent,
+        error = colors.vermilion,
+        onError = colors.paper,
         background = colors.canvas,
         onBackground = onSurface,
         surface = colors.paper,

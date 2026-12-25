@@ -1056,7 +1056,7 @@ struct QuizNoteDetail: View {
                     .padding(8)
                     .background(JerreaderTheme.mutedSurface, in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous))
                 Text("可在正文中写 #标签，方便查找。").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { Text(error).foregroundStyle(JerreaderTheme.vermilion) }
                 Button("保存") { save(draft) }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if answer.explanationNote != nil { Button("删除笔记", role: .destructive) { deleting = true } }
             }
@@ -1126,7 +1126,7 @@ struct CardNoteEditor: View {
                     .padding(8)
                     .background(JerreaderTheme.mutedSurface, in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous))
                 Text("用 #标签 方便查找。笔记不会发给 AI。").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
-                if failed { Text("无法读写笔记，请返回后重试。").foregroundStyle(.red) }
+                if failed { Text("无法读写笔记，请返回后重试。").foregroundStyle(JerreaderTheme.vermilion) }
                 Button("保存修改") { save(draft) }.disabled(!loaded || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("取消") { dismiss() }
                 if hasNote { Button("删除笔记", role: .destructive) { deleting = true } }

@@ -107,7 +107,13 @@ internal fun HomeShelf(
                 if (sideways && !scroll) {
                     Row(Modifier.fillMaxSize()) {
                         Column(Modifier.weight(.44f)) {
-                            LibraryShelfKindPicker(selected = compactKind, onSelect = { compactKind = it })
+                            // iOS: a plain segmented control here.
+                            JerreaderSegmentedPicker(
+                                options = LibraryShelfKind.entries.map { it to it.title },
+                                selected = compactKind,
+                                onSelect = { compactKind = it },
+                                modifier = Modifier.padding(horizontal = 20.dp)
+                            )
                             row(compactKind, header + 44f)
                         }
                         desk(Modifier.weight(.56f).fillMaxHeight())

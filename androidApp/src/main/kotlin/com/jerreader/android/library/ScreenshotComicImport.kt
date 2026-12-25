@@ -52,7 +52,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,6 +83,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.jerreader.android.comic.ComicReadingDirection
+import com.jerreader.android.ui.LearningTextField
 import com.jerreader.shared.library.LibraryBook
 import com.jerreader.shared.manga.ScreenshotBatchItem
 import com.jerreader.shared.ui.GlassBarTextButton
@@ -91,6 +91,7 @@ import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderPillOption
 import com.jerreader.shared.ui.JerreaderPillPicker
+import com.jerreader.shared.ui.JerreaderSegmentedPicker
 import com.jerreader.shared.ui.jerreaderPaperCard
 import com.jerreader.shared.ui.storeOpaqueBacking
 import com.jerreader.shared.ui.jerreaderCardClickable
@@ -913,20 +914,13 @@ private fun ScreenshotReviewSettings(model: ScreenshotComicImportViewModel, read
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("书名", style = MaterialTheme.typography.titleSmall)
-                // No floating label: the grey placeholder is the default title, as iOS's rounded field.
-                OutlinedTextField(
-                    value = model.title,
-                    onValueChange = { model.title = it },
-                    placeholder = { Text(model.defaultTitle) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("screenshot-comic-title")
-                )
+                // No floating label: the grey placeholder is the default title, as on iOS.
+                LearningTextField(model.defaultTitle, model.title, Modifier.testTag("screenshot-comic-title")) { model.title = it }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("语言", style = MaterialTheme.typography.titleSmall)
-                JerreaderPillPicker(
-                    options = ScreenshotComicPlanning.languages.map { JerreaderPillOption(it.code, it.title) },
+                JerreaderSegmentedPicker(
+                    options = ScreenshotComicPlanning.languages.map { it.code to it.title },
                     selected = model.language,
                     onSelect = { model.language = it }
                 )
@@ -945,8 +939,8 @@ private fun ScreenshotReviewSettings(model: ScreenshotComicImportViewModel, read
                 )
                 // Only when the page being read is not the last: otherwise both places are the same.
                 if (target.positionKnown && target.currentPage + 1 < target.pageCount) {
-                    JerreaderPillPicker(
-                        options = ScreenshotAppendPosition.entries.map { JerreaderPillOption(it, it.title) },
+                    JerreaderSegmentedPicker(
+                        options = ScreenshotAppendPosition.entries.map { it to it.title },
                         selected = model.position,
                         onSelect = { model.position = it }
                     )

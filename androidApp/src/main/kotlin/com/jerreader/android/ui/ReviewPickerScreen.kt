@@ -151,8 +151,5 @@ internal fun ReviewPickerScreen(graph: AppGraph, start: (String?, List<ReviewCan
 @Composable
 private fun ReviewFilters(options: List<Pair<String, String>>, selected: String, choose: (String) -> Unit) {
     // iOS 是分段控件。
-    com.jerreader.shared.ui.JerreaderPillPicker(
-        options = options.map { com.jerreader.shared.ui.JerreaderPillOption(it.first, it.second) },
-        selected = selected, onSelect = choose, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-    )
+    com.jerreader.shared.ui.JerreaderSegmentedPicker(options, selected, choose)
 }

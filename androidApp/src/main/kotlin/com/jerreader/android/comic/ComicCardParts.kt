@@ -18,7 +18,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jerreader.android.ui.LearningTextField
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.ui.JerreaderEyebrow
 import com.jerreader.shared.ui.JerreaderGlyph
@@ -228,15 +228,7 @@ internal fun ComicSourceRevisionDialog(
                     }
                 )
                 // iOS: the alert's own one-line field.
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = onTextChange,
-                    singleLine = true,
-                    placeholder = { Text("原文") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focus)
-                )
+                LearningTextField("原文", text, Modifier.focusRequester(focus), onValueChange = onTextChange)
                 LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
             }
         },

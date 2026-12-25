@@ -228,10 +228,8 @@ fun BookImportOptionsSheet(
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 // iOS: a plain segmented picker here, without the shelf switch's icons.
-                if (onSelectShelf != null) JerreaderPillPicker(
-                    options = LibraryShelfKind.entries.map {
-                        JerreaderPillOption(it, it.title, testTag = "library.shelfKind.${it.storageValue}")
-                    },
+                if (onSelectShelf != null) JerreaderSegmentedPicker(
+                    options = LibraryShelfKind.entries.map { it to it.title },
                     selected = shelf,
                     onSelect = {
                         onClearImportProblem()
@@ -256,8 +254,8 @@ fun BookImportOptionsSheet(
 
                 ImportPaperCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (onChooseFolder != null) JerreaderPillPicker(
-                        options = listOf(JerreaderPillOption(false, "系统文件"), JerreaderPillOption(true, "只看指定格式")),
+                    if (onChooseFolder != null) JerreaderSegmentedPicker(
+                        options = listOf(false to "系统文件", true to "只看指定格式"),
                         selected = directory,
                         onSelect = { directory = it }
                     )

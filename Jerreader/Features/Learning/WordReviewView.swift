@@ -942,7 +942,7 @@ struct ReviewPickerView: View {
             Section {
                 if failed || options.isEmpty {
                     Group {
-                        if failed { Text("未能载入复习内容。").foregroundStyle(.red) }
+                        if failed { Text("未能载入复习内容。").foregroundStyle(JerreaderTheme.vermilion) }
                         else { Text("这个范围内还没有卡片。") }
                     }
                     .listRowInsets(EdgeInsets(top: 12, leading: 28, bottom: 12, trailing: 28))

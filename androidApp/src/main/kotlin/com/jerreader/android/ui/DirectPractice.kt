@@ -327,8 +327,7 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                         if (!revealed && term.isNotEmpty()) {
                             Text(line.result.translatedText, style = title3)
                             Text(line.source.replace(term, "［____］"))
-                            OutlinedTextField(entry, { entry = it }, enabled = !preparing, singleLine = true,
-                                placeholder = { Text("按译文补全原句") }, modifier = Modifier.fillMaxWidth().testTag("practice-entry"))
+                            LearningTextField("按译文补全原句", entry, Modifier.testTag("practice-entry")) { entry = it }
                             PracticeButton("确认答案", { right = entry.trim() == term; revealed = true }, Modifier.fillMaxWidth(),
                                 enabled = entry.isNotBlank(), primary = true)
                         } else {

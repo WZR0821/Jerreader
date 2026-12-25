@@ -310,7 +310,7 @@ struct LearningConfusionMapCard: View {
                     }.buttonStyle(LearningActionStyle(kind: .tinted))
                 }
             }
-            if saveFailed { Text("未能加入生词本，请重试。").foregroundStyle(.red) }
+            if saveFailed { Text("未能加入生词本，请重试。").foregroundStyle(JerreaderTheme.vermilion) }
             Text("只根据重复查词、真实原句和复习结果生成，不调用网络。")
                 .font(.caption2)
                 .foregroundStyle(JerreaderTheme.secondaryText)

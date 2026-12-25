@@ -8,7 +8,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,8 +24,7 @@ import com.jerreader.android.library.photoscan.PhotoImageIO
 import com.jerreader.shared.learning.ReaderPracticeRules
 import com.jerreader.shared.scan.*
 import com.jerreader.shared.ui.JerreaderDisclosureChevron
-import com.jerreader.shared.ui.JerreaderPillOption
-import com.jerreader.shared.ui.JerreaderPillPicker
+import com.jerreader.shared.ui.JerreaderSegmentedPicker
 import com.jerreader.shared.ui.JerreaderSheetDialog
 import com.jerreader.shared.ui.JerreaderToggle
 import java.io.File
@@ -298,15 +296,17 @@ internal fun PageEditor(model: ScreenshotComicImportViewModel, close: () -> Unit
                     }
                 }
             }
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
+            // iOS: 撤销 and 重做 at the start, 看原图 at the far end.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ future.add(draft); draft = past.removeAt(past.lastIndex) }, enabled = past.isNotEmpty()) { Text("撤销") }
                 TextButton({ past.add(draft); draft = future.removeAt(future.lastIndex) }, enabled = future.isNotEmpty()) { Text("重做") }
+                Spacer(Modifier.weight(1f))
                 TextButton({ comparing = !comparing }) { Text(if (comparing) "看效果" else "看原图") }
             }
             if (problem.isNotBlank()) Text(problem, color = MaterialTheme.colorScheme.error)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                JerreaderPillPicker(
-                    options = listOf("消除", "邻色", "恢复").mapIndexed { i, name -> JerreaderPillOption(i, name) },
+                JerreaderSegmentedPicker(
+                    options = listOf("消除", "邻色", "恢复").mapIndexed { i, name -> i to name },
                     selected = mode,
                     onSelect = { mode = it }
                 )
