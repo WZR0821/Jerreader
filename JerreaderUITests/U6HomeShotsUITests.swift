@@ -361,13 +361,48 @@ final class U6HomeShotsUITests: U6ShotsCase {
             if toggle(app.switches["修改文件夹"].firstMatch, "修改文件夹"),
                toggle(app.switches["追加标签"].firstMatch, "追加标签") {
                 shot("H20", "batch-edit", "fields")
-                let field = app.textFields.firstMatch
-                if wait(field, "批量整理输入框") {
+                let field = app.textFields["新文件夹；留空可移出文件夹"].firstMatch
+                if wait(field, "新文件夹输入框") {
                     field.tap()
-                    shot("H20", "batch-edit", "keyboard")
+                    let keyboard = app.keyboards.firstMatch
+                    if wait(keyboard, "批量整理键盘") {
+                        shot("H20", "batch-edit", "keyboard")
+                        XCTAssertTrue(field.isHittable)
+                        XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY)
+                    }
                 }
             }
         }
+    }
+
+    func testBatchSheetThemes() {
+        for (theme, state) in [("wisteria", "wisteria"), ("graphite", "concrete")] {
+            launch(pins: ["appearance.theme-color": theme])
+            guard tap(button("书架更多操作"), "首页更多"),
+                  tap(button(beginning: "批量整理小说"), "批量整理小说"),
+                  wait(button("全选"), "批量整理页") else { continue }
+            shot("H20", "batch-edit", state)
+        }
+    }
+
+    func testBatchListOfFiveHundredBooks() {
+        launch(environment: ["JERREADER_U6_BATCH_500": "1"])
+        guard tap(button("书架更多操作"), "首页更多"),
+              tap(button(beginning: "批量整理小说"), "批量整理小说"),
+              wait(button("全选"), "批量整理页"), tap(button("全选"), "全选"),
+              wait(text("已选择 500 本"), "批量整理共 500 本") else { return }
+        let list = app.collectionViews.firstMatch
+        guard wait(list, "批量整理列表") else { return }
+        let options = XCTMeasureOptions()
+        options.iterationCount = 2
+        measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
+            list.swipeUp(velocity: .fast)
+        }
+        pause()
+        XCTAssertFalse(text("已选择 500 本").exists && text("已选择 500 本").isHittable)
+        attachFrame("H20", "batch-edit", "scroll-500")
+        list.swipeDown(velocity: .fast)
+        XCTAssertTrue(app.navigationBars["批量整理"].exists)
     }
 
     // MARK: 拍照扫描

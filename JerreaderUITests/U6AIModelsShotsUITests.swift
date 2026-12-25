@@ -68,10 +68,19 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
     // MARK: M01
 
     func testHome() {
-        if !needsShot("M01", "ai-models"), needsShot("M01", "ai-models", "balance") {
-            open("extra-active")
-            wait(saying("¥23.45"), "balance")
-            shot("M01", "ai-models", "balance")
+        if !needsShot("M01", "ai-models") {
+            if needsShot("M01", "ai-models", "switched-service") {
+                open()
+                if tap(element("useAIModelsButton"), "use it") {
+                    wait(element("settingsNotice"), "switched notice")
+                    shot("M01", "ai-models", "switched-service")
+                }
+            }
+            if needsShot("M01", "ai-models", "balance") {
+                open("extra-active")
+                wait(saying("¥23.45"), "balance")
+                shot("M01", "ai-models", "balance")
+            }
             return
         }
         eachAppearance {
@@ -348,7 +357,8 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
 
     func testAddModel() {
         eachAppearance {
-            if !dark && !needsShot("M07", "add-model", "keyboard") { return }
+            if !needsShot("M07", "add-model") &&
+                (dark || (!needsShot("M07", "add-model", "keyboard") && !needsShot("M05", "provider-detail", "added"))) { return }
             openAddModel(demo)
             shot("M07", "add-model")
             if !dark {

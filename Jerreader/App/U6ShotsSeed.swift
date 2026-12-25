@@ -252,6 +252,19 @@ enum U6ShotsSeed {
             books[row.id] = record
         }
 
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["JERREADER_U6_BATCH_500"] == "1" {
+            // Only the in-memory book list used by the batch sheet is enlarged.
+            let count = seed.books.filter { $0.format != "comic" }.count
+            for index in count..<500 {
+                context.insert(BookRecord(
+                    id: UUID(), title: "样例小说 \(index + 1)", author: "读鼠", language: "zh-Hans",
+                    sourceFormat: "epub", localFileName: "u6-batch-\(index).epub",
+                    fileFingerprint: "u6-batch-\(index)", importedAt: now.addingTimeInterval(-Double(index))))
+            }
+        }
+        #endif
+
         var words: [String: WordLookupRecord] = [:]
         for row in seed.words {
             let record = WordLookupRecord(
