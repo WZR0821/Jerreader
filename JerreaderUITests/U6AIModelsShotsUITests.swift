@@ -362,11 +362,11 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
             openAddModel(demo)
             shot("M07", "add-model")
             if !dark {
-                if fill("modelField", "demo-mini") {
+                if needsShot("M07", "add-model", "exists"), fill("modelField", "demo-mini") {
                     shot("M07", "add-model", "exists")
                     hideKeyboard()
+                    openAddModel(demo)
                 }
-                openAddModel(demo)
                 if fill("modelField", "demo-lite") {
                     shot("M07", "add-model", "keyboard")
                     hideKeyboard()
@@ -556,6 +556,15 @@ final class U6AIModelsShotsUITests: U6ShotsCase {
     }
 
     func testPlanVariants() {
+        if !needsShot("M13", "plan-detail", "in-use"),
+           !needsShot("M13", "plan-detail", "refreshed"),
+           !needsShot("M13", "plan-detail", "error") {
+            if needsShot("M13", "plan-detail", "signed-out") {
+                openPlanDetail("plan-out")
+                shot("M13", "plan-detail", "signed-out")
+            }
+            return
+        }
         openPlanDetail("plan-active")
         bottom()
         shot("M13", "plan-detail", "in-use")
