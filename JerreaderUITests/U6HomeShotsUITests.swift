@@ -398,7 +398,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
         measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
             list.swipeUp(velocity: .fast)
         }
-        pause()
+        Thread.sleep(forTimeInterval: 0.8)
         XCTAssertFalse(text("已选择 500 本").exists && text("已选择 500 本").isHittable)
         attachFrame("H20", "batch-edit", "scroll-500")
         list.swipeDown(velocity: .fast)
