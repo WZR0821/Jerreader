@@ -690,6 +690,9 @@ def reap_simulator(udid, expires):
 def named_device_tests(opts, env):
     if opts["mode"] in ("test", "ui-test"):
         return [item.split(":", 1)[1] for item in opts["filters"] if "/" in item]
+    if opts["mode"] == "android-test" and opts["android_scope"] == "u6":
+        from android_device_validation import U6_ROUND
+        return list(U6_ROUND)
     if opts["mode"] == "android-test" and opts["android_scope"] == "classes":
         return env["JERREADER_ANDROID_TEST_CLASSES"].split(",")
     return []
@@ -838,9 +841,9 @@ def options(argv, env):
     filters = ["-only-testing:" + target]
     destination = env.get("JERREADER_SIMULATOR_DESTINATION", "")
     android_scope = env.get("JERREADER_ANDROID_VALIDATION_SCOPE", "full")
-    if (android_scope not in ("full", "ui", "ruby", "data", "pdf", "regression", "startup", "screens", "classes") or
+    if (android_scope not in ("full", "ui", "ruby", "data", "pdf", "regression", "startup", "screens", "u6", "classes") or
         ("JERREADER_ANDROID_VALIDATION_SCOPE" in env and mode != "android-test")):
-        raise SafetyError("Android validation scope must be full/ui/ruby/data/pdf/regression/startup/screens/classes and only applies to android-test")
+        raise SafetyError("Android validation scope must be full/ui/ruby/data/pdf/regression/startup/screens/u6/classes and only applies to android-test")
     # 2.10.0 R2: scope "classes" runs only the named test classes (or Class#method), one process each, as "ui" does.
     # JERREADER_ANDROID_TEST_CLASSES=reader.ReaderWindowTest,learning.LearningUiParityTest#aiModelsProvidersAndModels
     # JERREADER_ANDROID_PARITY_DISPLAY=1 runs them on the parity display (1080 x 2340 at 440 dpi) instead of 1206 x 2622 / 480.

@@ -655,7 +655,10 @@ class ReaderWindowTest {
                     delay(1300)
                     waitUntil("next page", activity, 10_000) { locatorProgress(activity) > last }
                 }
-                if (!vertical) clip("u5-page-turn") { advance(); advance() } else advance()
+                clip(if (vertical) "u6-page-turn-ja" else "u5-page-turn") {
+                    advance()
+                    if (!vertical) advance()
+                }
                 val after = locatorProgress(activity)
                 assertTrue("No forward movement: $before to $after", after > before)
                 capture("u5-curl-$key-advanced")

@@ -108,6 +108,19 @@ class DevicePlans(unittest.TestCase):
             data = devices.history(p / "logs", "ios", [n])
             self.assertTrue(devices.batches("ios", [n], data)[0]["isolated"])
 
+    def test_u6_round_orders_rechecks_before_all_five_areas(self):
+        names = guard.named_device_tests({"mode": "android-test", "android_scope": "u6"}, {})
+        guard.verify_device_names(guard.ROOT, names)
+        self.assertEqual(names[:10], android.U6_RECHECK_CLASSES)
+        self.assertEqual(len(names), 104)
+        self.assertEqual(len(set(names)), len(names))
+        self.assertEqual(set(names[10:]), {n for n in android.SCREEN_CLASSES if n.startswith("parity.U6")})
+        self.assertEqual([name.split("#")[0] for name in names[10:]], [
+            "parity.U6" + area + "ShotsTest"
+            for area, count in (("Settings", 11), ("Home", 23), ("Learn", 20), ("Reader", 26), ("AIModels", 14))
+            for _ in range(count)
+        ])
+
     def test_current_methods_exist_and_typo_is_caught(self):
         for suite in devices.SMOKE.values():
             guard.verify_device_names(guard.ROOT, sum(suite.values(), []))

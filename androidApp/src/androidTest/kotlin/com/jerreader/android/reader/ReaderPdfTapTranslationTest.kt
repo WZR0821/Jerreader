@@ -208,6 +208,68 @@ class ReaderPdfTapTranslationTest : PdfDeviceScenario() {
         }
     }
 
+    /** Exercise the actual long press and popup, with tap translation turned off. */
+    @Test
+    fun longPressMenuTranslatesThePressedSentence() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val graph = (context.applicationContext as JerreaderApplication).graph
+        val service = graph.translationService
+        val previous = graph.translationSettings.preferences.value
+        val layout = graph.appSettings.preferences.value.layoutMode
+        val ui = com.jerreader.android.test.AccessibilityDriver(
+            InstrumentationRegistry.getInstrumentation(), "pdf-menu"
+        )
+        val file = File(context.cacheDir, "long-press-${UUID.randomUUID()}.pdf")
+        createPdf(file)
+        val book = try {
+            graph.importService.importPublication(Uri.fromFile(file)).book
+        } finally {
+            file.delete()
+        }
+        try {
+            graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
+            graph.translationService = MockTranslationService()
+            graph.translationSettings.updateQuickTranslationEnabled(false)
+            graph.translationSettings.updateQuickTranslationUnit(QuickTranslationUnit.SENTENCE)
+            val intent = Intent(context, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_BOOK_ID, book.id)
+            ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
+                val activity = waitForPdf(scenario, PAGE_WORDS.size)
+                delay(SETTLE_MILLIS)
+                val (point, screen) = withContext(Dispatchers.Main) {
+                    val page = pageRect(activity, 0)
+                    val root = checkNotNull(navigator(activity)).publicationView
+                    PointF(page.left + page.width() * SENTENCE_X, page.top + page.height() * TOP_SENTENCE_Y) to
+                        IntArray(2).also(root::getLocationOnScreen)
+                }
+                assertTrue("text at the long press", hasInkNear(activity, point))
+                tapAt(screen[0] + point.x, screen[1] + point.y, heldMillis = 1200L)
+                with(ui) {
+                    waitForNode("PDF translation menu") { it.says("翻译") }
+                    capture("u6-pdf-long-press-menu")
+                    click("翻译")
+                    waitForNode("PDF translation card") { it.says("关闭翻译") }
+                }
+                kotlinx.coroutines.withTimeout(20000) {
+                    while (withContext(Dispatchers.Main) {
+                        activity.currentTranslationState !is TranslationCardState.Success
+                    }) delay(100)
+                }
+                capture("u6-pdf-long-press-result")
+                withContext(Dispatchers.Main) {
+                    val text = (activity.currentTranslationState as TranslationCardState.Success).sourceText.lowercase()
+                    assertTrue(text, text.contains("page " + PAGE_WORDS.first()) && text.contains("opens"))
+                    assertEquals(0, activity.pdfTranslationControllerForTesting?.selectionPageIndex())
+                }
+            }
+        } finally {
+            graph.appSettings.updateLayoutMode(layout)
+            graph.translationService = service
+            graph.translationSettings.updateQuickTranslationEnabled(previous.quickTranslationEnabled)
+            graph.translationSettings.updateQuickTranslationUnit(previous.quickTranslationUnit)
+            graph.bookService.delete(book.id)
+        }
+    }
+
     @Test
     fun textPdfTranslatesOnEveryVisiblePageAndTheSelectionFollowsTheView() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -845,14 +907,14 @@ abstract class PdfDeviceScenario {
     private val inkRadius = 18
 
     /** One real touch, down and up at a screen point. */
-    protected fun tapAt(x: Float, y: Float) {
+    protected fun tapAt(x: Float, y: Float, heldMillis: Long = 60L) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val down = SystemClock.uptimeMillis()
         for ((i, action) in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).withIndex()) {
-            val event = MotionEvent.obtain(down, down + i * 60L, action, x, y, 0)
+            val event = MotionEvent.obtain(down, down + i * heldMillis, action, x, y, 0)
             event.source = InputDevice.SOURCE_TOUCHSCREEN
             try { check(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
-            SystemClock.sleep(60)
+            SystemClock.sleep(if (i == 0) heldMillis else 60L)
         }
         instrumentation.waitForIdleSync()
     }

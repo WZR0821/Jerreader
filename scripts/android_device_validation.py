@@ -226,6 +226,26 @@ SCREEN_CLASSES = [
         "home", "switcherAndHelp", "addPreset", "addCustom", "providerDetail", "credentials", "addModel",
         "modelDetail", "deleteConfirms", "usage", "planPage", "planWelcome", "planDetail", "planConfirms")),
 ]
+# Single-boot U6 review. Keep every probe and every screenshot method in its
+# own instrumentation process. Reuse the existing font, motion and evidence handling.
+U6_RECHECK_CLASSES = [
+    "reader.ReaderPdfTapTranslationTest#textPdfTranslatesOnEveryVisiblePageAndTheSelectionFollowsTheView",
+    "comic.ComicPageTranslationTest#aPageTranslatedOnceSwitchesToItsPictureAndBackAndOpensACard",
+    "reader.ReaderWindowAcceptanceTest#english",
+    "reader.ReaderWindowAcceptanceTest#japanese",
+    "reader.ReaderWindowAcceptanceTest#selection",
+    "learning.FirstGroupUiTest#suggestionsWaitForReleaseInBothDirections",
+    "reader.ReaderWindowAcceptanceTest#paper",
+    "reader.ReaderWindowAcceptanceTest#translationCorners",
+    "reader.ReaderWindowAcceptanceTest#wordCorners",
+    "reader.ReaderPdfTapTranslationTest#longPressMenuTranslatesThePressedSentence",
+]
+U6_SCREEN_CLASSES = [
+    test for area in ("Settings", "Home", "Learn", "Reader", "AIModels")
+    for test in SCREEN_CLASSES if test.startswith("parity.U6" + area + "ShotsTest#")
+]
+U6_ROUND = U6_RECHECK_CLASSES + U6_SCREEN_CLASSES
+
 # The instrumentation runner of the test package (androidApp/src/androidTest/.../test/JerreaderTestRunner.kt).
 TEST_RUNNER = "com.jerreader.android.test/com.jerreader.android.test.JerreaderTestRunner"
 STARTUP_RUNS = 11          # the first of every group is dropped
@@ -758,7 +778,7 @@ def guest_cores(env):
 
 def main():
     destination, output_arg, scope = sys.argv[1:]
-    if scope not in ("full", "ui", "ruby", "data", "pdf", "regression", "startup", "screens", "classes"): raise RuntimeError("Unexpected Android validation scope")
+    if scope not in ("full", "ui", "ruby", "data", "pdf", "regression", "startup", "screens", "u6", "classes"): raise RuntimeError("Unexpected Android validation scope")
     match = re.fullmatch(r"platform=Android,serial=(emulator-5580),avd=([A-Za-z0-9_-]+)", destination)
     if not match or os.environ.get("JERREADER_ALLOW_SIMULATOR") != "1":
         raise RuntimeError("Missing approved single emulator destination")
@@ -867,7 +887,7 @@ def main():
             # Keeping equal logical width avoids mistaking different line wrapping for a UI bug.
             # The "screens" and "startup" scopes use the parity display instead: 1080 x 2340 at 440 dpi (430 dp wide).
             # Scope "classes" (2.10.0 R2) uses it only when JERREADER_ANDROID_PARITY_DISPLAY=1.
-            parity = scope in ("screens", "startup") or (scope == "classes" and os.environ.get("JERREADER_ANDROID_PARITY_DISPLAY") == "1")
+            parity = scope in ("screens", "u6", "startup") or (scope == "classes" and os.environ.get("JERREADER_ANDROID_PARITY_DISPLAY") == "1")
             command(["shell", "wm", "size", PARITY_SIZE if parity else "1206x2622"])
             command(["shell", "wm", "density", PARITY_DENSITY if parity else "480"])
             for setting in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
@@ -933,7 +953,12 @@ def main():
                 started = time.monotonic()
                 timed_out = False
                 try:
-                    report = command(args + [TEST_RUNNER], timeout=class_limit)
+                    # Model screenshots install a process-wide offline HTTPS handler.
+                    # Each has its own invocation and the four-minute U6 allowance.
+                    limit = class_limit
+                    if scope == "u6" and names[0].startswith("parity.U6AIModelsShotsTest#"):
+                        limit = min(limit, 240)
+                    report = command(args + [TEST_RUNNER], timeout=limit)
                 except subprocess.TimeoutExpired as error:
                     timed_out = True
                     partial = error.stdout or ""
@@ -1000,6 +1025,8 @@ def main():
             # once for all of them and removed at the end.
             named = os.environ.get("JERREADER_ANDROID_TEST_CLASSES", "").split(",") if scope == "classes" else []
             ui_classes = SCREEN_CLASSES if scope == "screens" else UI_CLASSES if scope in ("full", "ui") else named
+            if scope == "u6":
+                ui_classes = U6_ROUND
             if scope == "classes" and not all(named): raise RuntimeError("Scope classes needs JERREADER_ANDROID_TEST_CLASSES")
             if any(test in U0_BOOK_PROBES for test in named) and not real_ruby_book:
                 raise RuntimeError("U0 reading probes need their staged EPUB")
