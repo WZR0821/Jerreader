@@ -3,7 +3,6 @@ package com.jerreader.android.library
 import android.content.ContentResolver
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +21,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -46,7 +43,6 @@ import com.jerreader.shared.library.LibraryImportChoice
 import com.jerreader.shared.library.LibraryImportRequest
 import com.jerreader.shared.library.LibraryNaturalOrder
 import com.jerreader.shared.library.LibraryShelfPolicy
-import com.jerreader.shared.ui.FormCardRadius
 import com.jerreader.shared.ui.FormRowMinHeight
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
@@ -58,6 +54,7 @@ import com.jerreader.shared.ui.SettingsGroup
 import com.jerreader.shared.ui.SettingsInsetRow
 import com.jerreader.shared.ui.SettingsMenuRow
 import com.jerreader.shared.ui.SettingsToggleRow
+import com.jerreader.shared.ui.StorePanelSlice
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -235,6 +232,7 @@ fun ImportFolderScreen(
     }
     JerreaderSheetDialog(
         title = "只看指定格式",
+        scene = true,
         onDismiss = model::close,
         allowMedium = false,
         actionLabel = null,
@@ -362,14 +360,8 @@ private fun FolderListRow(
     onClick: () -> Unit
 ) {
     val colors = LocalJerreaderColors.current
-    val top = if (index == 0) FormCardRadius else 0.dp
-    val bottom = if (index == count - 1) FormCardRadius else 0.dp
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom))
-            .background(colors.paper)
-    ) {
+    StorePanelSlice(first = index == 0, last = index == count - 1) {
+      Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -384,6 +376,7 @@ private fun FolderListRow(
             Text(path, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         }
         if (index < count - 1) JerreaderRowSeparator(start = 54.dp)
+      }
     }
 }
 

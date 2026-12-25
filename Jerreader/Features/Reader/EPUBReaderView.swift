@@ -3341,14 +3341,14 @@ private struct ReaderAnnotationEditor: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("原文") {
+            StoreSettingsList {
+                Section {
                     Text(draft.selectedText)
                         .font(.body)
                         .textSelection(.enabled)
-                }
+                } header: { Text("原文").sectionTitle() }
 
-                Section("划线颜色") {
+                Section {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))]) {
                         ForEach(ReadingAnnotationColor.allCases) { option in
                             Button {
@@ -3384,14 +3384,14 @@ private struct ReaderAnnotationEditor: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 4)
-                }
+                } header: { Text("划线颜色").sectionTitle() }
 
-                Section("笔记") {
+                Section {
                     TextEditor(text: $noteText)
                         .frame(minHeight: 130)
                         .scrollContentBackground(.hidden)
                         .accessibilityLabel("笔记内容")
-                }
+                } header: { Text("笔记").sectionTitle() }
 
                 if let onDelete {
                     Section {

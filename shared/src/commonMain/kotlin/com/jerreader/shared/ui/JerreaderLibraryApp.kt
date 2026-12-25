@@ -1052,6 +1052,7 @@ private fun BookEditDialog(
     }
     JerreaderSheetDialog(
         title = "管理书籍",
+        scene = true,
         onDismiss = onDismiss,
         allowMedium = false,
         actionLabel = "保存",
@@ -1071,7 +1072,7 @@ private fun BookEditDialog(
             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, top = 14.6.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(PlainFormGroupSpacing)) {
-              CompositionLocalProvider(LocalGroupedFormSpacing provides PlainFormSpacing) {
+              CompositionLocalProvider(LocalGroupedFormSpacing provides PlainFormSpacing, LocalSettingsHeader provides true) {
                 SettingsGroup("书籍") {
                     SettingsInsetRow(showDivider = false) {
                         Row(Modifier.padding(vertical = 1.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -1173,6 +1174,7 @@ private fun BatchBookEditDialog(
         DialogDimAmount(IOS_DIALOG_DIM)
         JerreaderSheet(
             title = "批量整理",
+            scene = true,
             onDismiss = onDismiss,
             allowMedium = false,
             actionLabel = "应用",
@@ -1203,12 +1205,8 @@ private fun BatchBookEditDialog(
                 }
                 item {
                     val allSelected = books.isNotEmpty() && selected.size == books.size
-                    Column(
-                        Modifier.fillMaxWidth().background(
-                            batchSelectionCardColor(),
-                            RoundedCornerShape(topStart = FormCardRadius, topEnd = FormCardRadius, bottomStart = if (books.isEmpty()) FormCardRadius else 0.dp, bottomEnd = if (books.isEmpty()) FormCardRadius else 0.dp)
-                        )
-                    ) {
+                    StorePanelSlice(first = true, last = books.isEmpty()) {
+                      Column(Modifier.fillMaxWidth()) {
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 20.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -1227,17 +1225,14 @@ private fun BatchBookEditDialog(
                             )
                         }
                         if (books.isNotEmpty()) JerreaderRowSeparator(start = 20.dp)
+                      }
                     }
                 }
                 lazyItems(books, key = LibraryBook::id) { book ->
                     val isChosen = book.id in selected
                     val isLast = book.id == books.last().id
-                    Column(
-                        Modifier.fillMaxWidth().background(
-                            batchSelectionCardColor(),
-                            if (isLast) RoundedCornerShape(bottomStart = FormCardRadius, bottomEnd = FormCardRadius) else RoundedCornerShape(0.dp)
-                        )
-                    ) {
+                    StorePanelSlice(first = false, last = isLast) {
+                      Column(Modifier.fillMaxWidth()) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -1286,6 +1281,7 @@ private fun BatchBookEditDialog(
                             }
                         }
                         if (!isLast) JerreaderRowSeparator(start = 54.dp)
+                      }
                     }
                 }
                 item {
@@ -1327,16 +1323,11 @@ private fun BatchBookEditDialog(
 private fun BatchSectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = settingsHeaderStyle,
+        color = MaterialTheme.colorScheme.onSurface,
         modifier = modifier.padding(start = 20.dp, bottom = 11.5.dp).semantics { heading() }
     )
 }
-
-/** The card colour `SettingsGroup` gives a plain (not compact) group, for the batch sheet's lazy rows. */
-@Composable
-private fun batchSelectionCardColor(): Color =
-    jerreaderPalette.paper
 
 /** A text field in a batch-edit row, plain as iOS's `TextField` in a `Form`. */
 @Composable

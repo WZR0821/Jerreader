@@ -238,7 +238,7 @@ fun ReaderAnnotationEditor(
             .padding(start = 20.dp, end = 20.dp, top = 14.6.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(PlainFormGroupSpacing)
     ) {
-        CompositionLocalProvider(LocalGroupedFormSpacing provides PlainFormSpacing) {
+        CompositionLocalProvider(LocalGroupedFormSpacing provides PlainFormSpacing, LocalSettingsHeader provides true) {
             SettingsGroup("原文") {
                 SelectionContainer {
                     Text(

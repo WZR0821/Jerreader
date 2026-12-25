@@ -119,7 +119,7 @@ struct PlanOptionsList: View {
                 "密码只在 OpenAI 的页面输入，登录信息只存在本机钥匙串",
             ], onHero: true)
             if account == nil {
-                ContinueWithChatGPTButton(busy: busy, onHero: true) { signIn() }
+                ContinueWithChatGPTButton(busy: busy) { signIn() }
                     .padding(.top, 2)
             }
         }
@@ -276,12 +276,11 @@ private struct PlanFactLabelStyle: LabelStyle {
 struct ContinueWithChatGPTButton: View {
     var busy = false
     /// On the hero card the button is white in either appearance.
-    var onHero = false
     var action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
-    /// White with black type on the hero and in dark mode; black otherwise.
-    private var isWhite: Bool { onHero || colorScheme == .dark }
+    /// White with black type in dark mode; black otherwise. The board it stands on is light by day.
+    private var isWhite: Bool { colorScheme == .dark }
 
     var body: some View {
         Button(action: action) {

@@ -1871,8 +1871,8 @@ private struct BookManagementView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("书籍") {
+            StoreSettingsList {
+                Section {
                     let coverLayout = typeSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
                         : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
@@ -1919,9 +1919,9 @@ private struct BookManagementView: View {
                     }
                     LabeledContent("阅读进度", value: book.progressText)
                     LabeledContent("累计阅读", value: book.totalReadingSeconds.readerDurationText)
-                }
+                } header: { Text("书籍").sectionTitle() }
 
-                Section("整理") {
+                Section {
                     TextField("文件夹，例如：日本文学", text: $folder)
                     if !existingFolders.isEmpty {
                         ScrollView(.horizontal) {
@@ -1940,10 +1940,10 @@ private struct BookManagementView: View {
                     Text("文件夹会显示在书架顶部；系列与标签都参与搜索。")
                         .font(.caption)
                         .foregroundStyle(JerreaderTheme.secondaryText)
-                }
+                } header: { Text("整理").sectionTitle() }
             }
             .scrollContentBackground(.hidden)
-            .background(JerreaderTheme.canvas)
+            .background(JerreaderCanvasBackground())
             .navigationTitle("管理书籍")
             .navigationBarTitleDisplayMode(.inline)
             .disabled(isSaving)
@@ -2109,7 +2109,8 @@ private struct BatchBookManagementView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            // Rows stay lazy: a shelf can hold hundreds of books.
+            List {
                 Section {
                     let countLayout = typeSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(alignment: .leading))
@@ -2125,6 +2126,7 @@ private struct BatchBookManagementView: View {
                                 : Set(books.map(\.id))
                         }
                     }
+                    .listRowBackground(StoreGroupPanel(top: true, bottom: books.isEmpty))
 
                     ForEach(books) { book in
                         Button {
@@ -2162,48 +2164,58 @@ private struct BatchBookManagementView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .listRowBackground(StoreGroupPanel(top: false, bottom: book.id == books.last?.id))
                     }
                 } header: {
-                    Text(kind.batchSelectionTitle)
+                    Text(kind.batchSelectionTitle).sectionTitle()
                 }
+                .listSectionSeparator(.hidden)
 
-                Section("批量修改") {
+                Section {
                     Toggle("修改文件夹", isOn: $changesFolder)
-                    if changesFolder {
-                        TextField("新文件夹；留空可移出文件夹", text: $folder)
-                        if !existingFolders.isEmpty {
-                            Picker("使用已有文件夹", selection: $folder) {
-                                Text("无").tag("")
-                                ForEach(existingFolders, id: \.self) {
-                                    Text($0).tag($0)
+                        .listRowBackground(StoreGroupPanel(top: true, bottom: false))
+                    Group {
+                        if changesFolder {
+                            TextField("新文件夹；留空可移出文件夹", text: $folder)
+                            if !existingFolders.isEmpty {
+                                Picker("使用已有文件夹", selection: $folder) {
+                                    Text("无").tag("")
+                                    ForEach(existingFolders, id: \.self) {
+                                        Text($0).tag($0)
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    Toggle("修改系列", isOn: $changesSeries)
-                    if changesSeries {
-                        TextField("系列；留空可清除", text: $series)
-                    }
+                        Toggle("修改系列", isOn: $changesSeries)
+                        if changesSeries {
+                            TextField("系列；留空可清除", text: $series)
+                        }
 
-                    Toggle("修改语言", isOn: $changesLanguage)
-                    if changesLanguage {
-                        Picker("语言", selection: $languageCode) {
-                            Text("日语").tag("ja")
-                            Text("英语").tag("en")
-                            Text("简体中文").tag("zh-Hans")
-                            Text("未指定").tag("")
+                        Toggle("修改语言", isOn: $changesLanguage)
+                        if changesLanguage {
+                            Picker("语言", selection: $languageCode) {
+                                Text("日语").tag("ja")
+                                Text("英语").tag("en")
+                                Text("简体中文").tag("zh-Hans")
+                                Text("未指定").tag("")
+                            }
                         }
                     }
+                    .listRowBackground(StoreGroupPanel(top: false, bottom: false))
 
                     Toggle("追加标签", isOn: $addsTags)
+                        .listRowBackground(StoreGroupPanel(top: false, bottom: !addsTags))
                     if addsTags {
                         TextField("标签，用逗号分隔", text: $tagsText)
+                            .listRowBackground(StoreGroupPanel(top: false, bottom: true))
                     }
-                }
+                } header: { Text("批量修改").sectionTitle() }
+                .listSectionSeparator(.hidden)
             }
-            .scrollContentBackground(.hidden)
-            .background(JerreaderTheme.canvas)
+            .listStyle(.grouped)
+            .padding(.horizontal, JerreaderTheme.pagePadding)
+            .settingsList()
             .navigationTitle("批量整理")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -3265,39 +3277,63 @@ private struct BookDirectoryBrowser: View {
     var body: some View {
         NavigationStack {
             List {
+                let forgets = !bookmark.isEmpty || root != nil
                 Section {
                     Picker("格式", selection: $format) {
                         ForEach(LibraryShelfPolicy.importChoices(for: shelf).filter { $0 != .screenshots }) {
                             Text($0.title).tag($0)
                         }
                     }
-                    Toggle("包含子文件夹", isOn: $recursive)
-                    if let folder {
-                        Text(folder.pathComponents.suffix(from: max(0, (root?.pathComponents.count ?? 1) - 1)).joined(separator: " / "))
-                        if folder != root { Button("上一级") { self.folder = folder.deletingLastPathComponent(); refresh() } }
+                    .listRowBackground(StoreGroupPanel(top: true, bottom: false))
+                    Group {
+                        Toggle("包含子文件夹", isOn: $recursive)
+                        if let folder {
+                            Text(folder.pathComponents.suffix(from: max(0, (root?.pathComponents.count ?? 1) - 1)).joined(separator: " / "))
+                            if folder != root { Button("上一级") { self.folder = folder.deletingLastPathComponent(); refresh() } }
+                        }
                     }
+                    .listRowBackground(StoreGroupPanel(top: false, bottom: false))
                     Button(root == nil ? "选择文件夹" : "换文件夹") { picking = true }
-                    if !bookmark.isEmpty || root != nil {
+                        .listRowBackground(StoreGroupPanel(top: false, bottom: !forgets))
+                    if forgets {
                         Button("忘记授权", role: .destructive) {
                             bookmark = Data(); root = nil; folder = nil; refresh()
                         }
+                        .listRowBackground(StoreGroupPanel(top: false, bottom: true))
                     }
                 }
-                if busy { ProgressView() }
-                if let failure { Text(failure).foregroundStyle(.red); Button("重试") { refresh() } }
-                if limited { Text("已达到扫描上限。可从以下结果选择，或打开子文件夹继续查找。") }
-                if !busy && failure == nil && entries.isEmpty && root != nil { Text("这里没有所选格式的文件") }
-                ForEach(entries) { entry in
-                    Button {
-                        if entry.folder { folder = entry.url; refresh() } else { select(entry.url) }
-                    } label: {
-                        Label(entry.path, systemImage: entry.folder ? "folder" : "doc")
-                    }.disabled(busy)
+                .listSectionSeparator(.hidden)
+                if busy { Section { ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear) }.listSectionSeparator(.hidden) }
+                if let failure {
+                    Section {
+                        Text(failure).foregroundStyle(JerreaderTheme.vermilion)
+                            .listRowBackground(StoreGroupPanel(top: true, bottom: false))
+                        Button("重试") { refresh() }.listRowBackground(StoreGroupPanel(top: false, bottom: true))
+                    }
+                    .listSectionSeparator(.hidden)
+                }
+                if limited { note("已达到扫描上限。可从以下结果选择，或打开子文件夹继续查找。") }
+                if !busy && failure == nil && entries.isEmpty && root != nil { note("这里没有所选格式的文件") }
+                if !entries.isEmpty {
+                    Section {
+                        // Rows stay lazy: a folder can hold thousands of files.
+                        ForEach(entries) { entry in
+                            Button {
+                                if entry.folder { folder = entry.url; refresh() } else { select(entry.url) }
+                            } label: {
+                                Label(entry.path, systemImage: entry.folder ? "folder" : "doc")
+                            }.disabled(busy)
+                                .listRowBackground(StoreGroupPanel(
+                                    top: entry.id == entries.first?.id, bottom: entry.id == entries.last?.id
+                                ))
+                        }
+                    }
+                    .listSectionSeparator(.hidden)
                 }
             }
-            // The import page's own ground; rows stay the system's, as on the other forms.
-            .scrollContentBackground(.hidden)
-            .background(JerreaderTheme.canvas)
+            .listStyle(.grouped)
+            .padding(.horizontal, JerreaderTheme.pagePadding)
+            .settingsList()
             .navigationTitle("只看指定格式")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
@@ -3322,6 +3358,10 @@ private struct BookDirectoryBrowser: View {
             bookmark = (try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)) ?? Data()
             root = url; folder = url; refresh()
         }
+    }
+
+    private func note(_ text: String) -> some View {
+        Section { Text(text).listRowBackground(StoreGroupPanel(top: true, bottom: true)) }.listSectionSeparator(.hidden)
     }
 
     private func refresh() {

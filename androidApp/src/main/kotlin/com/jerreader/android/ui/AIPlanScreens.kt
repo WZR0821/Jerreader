@@ -324,7 +324,7 @@ private fun ChatGPTPlanCard(account: ChatGPTPlanAccount?, busy: Boolean, onSignI
         )
         if (account == null) {
             Box(Modifier.padding(top = 2.dp)) {
-                ContinueWithChatGPTButton(busy = busy, onHero = true, onClick = onSignIn)
+                ContinueWithChatGPTButton(busy = busy, onClick = onSignIn)
             }
         }
     }
@@ -455,12 +455,12 @@ private fun PlanSteps(items: List<String>) {
 
 /**
  * The sign-in button OpenAI's guidelines ask for: its own words, as
- * prominent as any other way to sign in. White with black type on the hero
- * card and in dark mode; black otherwise.
+ * prominent as any other way to sign in. White with black type in dark
+ * mode; black otherwise. The board it stands on is light by day.
  */
 @Composable
-internal fun ContinueWithChatGPTButton(busy: Boolean, onHero: Boolean = false, onClick: () -> Unit) {
-    val white = onHero || aiIsDark()
+internal fun ContinueWithChatGPTButton(busy: Boolean, onClick: () -> Unit) {
+    val white = aiIsDark()
     val background = if (white) Color.White else Color.Black
     val foreground = if (white) Color.Black else Color.White
     val source = remember { MutableInteractionSource() }
