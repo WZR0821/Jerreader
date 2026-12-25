@@ -24,7 +24,7 @@ struct AddProviderView: View {
                 case .custom: ProviderSetupForm(store: store, kind: .openAICompatible, finish: finish)
                 }
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
+            .settingsTopBar {
                 // The 2.0 pill control: the chosen way carries the theme colour.
                 JerreaderPillPicker(
                     options: Mode.allCases.map { JerreaderPillPicker<Mode>.Option(value: $0, title: $0.rawValue) },
@@ -33,8 +33,7 @@ struct AddProviderView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("添加方式")
                 .accessibilityIdentifier("addProviderMode")
-                .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
-                .background(JerreaderTheme.canvas)
+                .padding(.horizontal, JerreaderTheme.pagePadding).padding(.top, 6).padding(.bottom, 10)
             }
             .navigationTitle("添加供应商").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -152,7 +151,7 @@ struct ProviderSetupForm: View {
         }
         .settingsList()
         .navigationTitle(isCustom ? "添加供应商" : kind.title).navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .top, spacing: 0) { feedback }
+        .settingsTopBar { feedback }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("添加") { add() }.fontWeight(.semibold).disabled(busy || !canAdd)
@@ -403,7 +402,7 @@ struct ProviderDetailView: View {
         // Before the banner's inset: the fade must not wash the banner out.
         .settingsSubpage()
         .navigationTitle(entry.displayName).navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .top, spacing: 0) { SettingsFeedback(error: error, notice: notice) }
+        .settingsTopBar { SettingsFeedback(error: error, notice: notice) }
         // 2.10.0: deleting a model left "已添加 …" on top of the page, about
         // a model that is gone (both ends, since before 2.9.0). A shorter
         // list drops the notice.
@@ -485,7 +484,7 @@ struct ProviderCredentialsEditor: View {
             }
             .settingsList()
             .navigationTitle("密钥与地址").navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .top, spacing: 0) { SettingsFeedback(error: error, notice: nil) }
+            .settingsTopBar { SettingsFeedback(error: error, notice: nil) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("取消") { dismiss() }.accessibilityIdentifier("cancelCredentialsButton")
@@ -574,7 +573,7 @@ struct AddModelView: View {
             .disabled(busy)
             .settingsList()
             .navigationTitle("添加模型").navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .top, spacing: 0) {
+            .settingsTopBar {
                 VStack(spacing: 0) {
                     if busy { SettingsBusyBar { job?.cancel() } }
                     SettingsFeedback(error: error, notice: nil)
@@ -742,7 +741,7 @@ struct ModelDetailView: View {
         .settingsList()
         .settingsSubpage()
         .navigationTitle("模型").navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .top, spacing: 0) { SettingsFeedback(error: error, notice: nil) }
+        .settingsTopBar { SettingsFeedback(error: error, notice: nil) }
         .onDisappear { job?.cancel() }
     }
 

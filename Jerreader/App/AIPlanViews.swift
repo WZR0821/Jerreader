@@ -87,7 +87,7 @@ struct PlanOptionsList: View {
             }
         }
         .settingsList(icons: true)
-        .safeAreaInset(edge: .top, spacing: 0) {
+        .settingsTopBar {
             VStack(spacing: 0) {
                 if busy { SettingsBusyBar { job?.cancel() } }
                 SettingsFeedback(error: error, notice: nil)
@@ -481,7 +481,7 @@ struct ChatGPTPlanDetailView: View {
         .settingsList()
         .settingsSubpage()
         .navigationTitle("ChatGPT 套餐").navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .top, spacing: 0) {
+        .settingsTopBar {
             VStack(spacing: 0) {
                 if busy { SettingsBusyBar { job?.cancel() } }
                 SettingsFeedback(error: error, notice: notice)

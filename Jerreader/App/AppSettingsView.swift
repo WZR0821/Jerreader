@@ -1481,6 +1481,12 @@ extension View {
     /// level's (those get the fade at `navigationDestination`).
     func settingsSubpage() -> some View { modifier(SettingsSubpage()) }
 
+    /// A bar above a settings list: a notice, or a choice. It stands on the page's
+    /// own scene, and the rows fade out under it instead of passing behind it.
+    func settingsTopBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        settingsTopFade().safeAreaInset(edge: .top, spacing: 0, content: bar)
+    }
+
     func settingsTopFade() -> some View {
         mask {
             VStack(spacing: 0) {

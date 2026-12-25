@@ -67,7 +67,7 @@ struct AIModelsView: View {
         .background(JerreaderCanvasBackground())
         .tint(JerreaderTheme.accent)
         .navigationTitle("AI 大模型").navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .top, spacing: 0) { SettingsFeedback(error: error, notice: notice) }
+        .settingsTopBar { SettingsFeedback(error: error, notice: notice) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showHelp = true } label: { Image(systemName: "questionmark.circle") }

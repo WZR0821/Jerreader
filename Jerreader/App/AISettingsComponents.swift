@@ -329,7 +329,7 @@ struct SettingsFeedback: View {
                         .accessibilityIdentifier("settingsNotice")
                 }
             }
-            .padding(.horizontal, 16).padding(.bottom, 6).background(JerreaderTheme.canvas)
+            .padding(.horizontal, JerreaderTheme.pagePadding).padding(.top, 8).padding(.bottom, 6)
         }
     }
 }
@@ -345,7 +345,7 @@ struct SettingsBusyBar: View {
             Spacer()
             Button("取消", action: cancel)
         }
-        .font(.subheadline).padding(.horizontal, 20).padding(.vertical, 10).background(JerreaderTheme.canvas)
+        .font(.subheadline).padding(.horizontal, 20).padding(.vertical, 10)
     }
 }
 
