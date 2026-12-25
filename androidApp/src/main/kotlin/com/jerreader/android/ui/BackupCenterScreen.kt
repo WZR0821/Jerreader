@@ -671,9 +671,9 @@ private fun BackupArchiveRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             JerreaderIconTile(JerreaderIcon.EXTERNAL_DRIVE_FILLED, tint = SettingsTint.backup, size = 36.dp)
-            // iOS keeps at least 32 points before 恢复: an 8-point spacer with
+            // iOS keeps at least 24 points before 恢复: an empty spacer with
             // the row's 12-point spacing on either side.
-            Column(Modifier.weight(1f).padding(end = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     formatTimestamp(info.createdAtEpochMillis),
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),

@@ -905,6 +905,7 @@ private struct DeleteBackupDialog: ViewModifier {
 }
 
 private struct ManagedBackupRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let backup: LibraryBackupArchiveInfo
     let restoreDialog: RestoreBackupDialog
     let deleteDialog: DeleteBackupDialog
@@ -924,6 +925,8 @@ private struct ManagedBackupRow: View {
                     )
                 )
                 .font(.body.weight(.medium))
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                .minimumScaleFactor(0.85)
                 Text(backup.url.lastPathComponent)
                     .font(.caption.monospaced())
                     .foregroundStyle(JerreaderTheme.secondaryText)
@@ -942,7 +945,7 @@ private struct ManagedBackupRow: View {
                 .foregroundStyle(JerreaderTheme.secondaryText)
                 .lineLimit(2)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 0)
 
             Button("恢复", action: onRestore)
                 .buttonStyle(JerreaderTintedButtonStyle(height: 30))

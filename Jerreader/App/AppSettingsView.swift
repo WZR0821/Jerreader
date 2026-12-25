@@ -1438,18 +1438,22 @@ private struct StoreFontLicenses: View {
     ]
 
     var body: some View {
-        List(fonts, id: \.1) { title, file in
-            NavigationLink(title) {
-                ScrollView {
-                    if let url = Bundle.main.url(forResource: "OFL_" + file, withExtension: "txt", subdirectory: "Storefront"),
-                       let license = try? String(contentsOf: url, encoding: .utf8) {
-                        Text(verbatim: license).textSelection(.enabled).padding()
+        StoreSettingsList {
+            Section {
+                ForEach(fonts, id: \.1) { title, file in
+                    NavigationLink(title) {
+                        ScrollView {
+                            if let url = Bundle.main.url(forResource: "OFL_" + file, withExtension: "txt", subdirectory: "Storefront"),
+                               let license = try? String(contentsOf: url, encoding: .utf8) {
+                                Text(verbatim: license).textSelection(.enabled).padding()
+                            }
+                        }
+                        .background(JerreaderCanvasBackground())
+                        .navigationTitle(title)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .settingsSubpage()
                     }
                 }
-                .background(JerreaderCanvasBackground())
-                .navigationTitle(title)
-                .navigationBarTitleDisplayMode(.inline)
-                .settingsSubpage()
             }
         }
         .scrollContentBackground(.hidden)
