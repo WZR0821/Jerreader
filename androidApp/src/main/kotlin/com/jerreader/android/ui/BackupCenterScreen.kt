@@ -3,6 +3,7 @@ package com.jerreader.android.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.jerreader.shared.ui.JerreaderConfirmPopover
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -272,6 +273,44 @@ fun BackupCenterScreen(
         pickFolder(folder?.treeUri)
     }
 
+    @Composable
+    fun RestoreConfirmation(info: LibraryBackupArchiveInfo) {
+        // Capture before the popover dismisses and clears the picker state.
+        val sourceFolder = restoringFolder
+        val source = if (sourceFolder != null) {
+            "将恢复所选文件夹中最新的一份备份，并尝试继续使用此文件夹。"
+        } else {
+            "将恢复所选备份文件。"
+        }
+        JerreaderConfirmPopover(
+            title = "从这份备份恢复？",
+            message = source + "恢复会校验文件并补齐缺少的数据；较新的本机阅读进度不会被较旧备份覆盖。备份不包含 API Key。",
+            action = "开始恢复",
+            onDismissRequest = { pendingRestore = null; restoringFolder = null },
+            onConfirm = {
+                val target = info
+                scope.launch {
+                    alert = null
+                    restoreArchive(
+                        onBusy = { busy = it },
+                        onResult = ::restoreResult,
+                        onRestored = { result ->
+                            suggestedFolder = result.suggestedFolderUri?.let { uri ->
+                                uri to (result.suggestedFolderName ?: "刚恢复的备份文件夹")
+                            }
+                        }
+                    ) {
+                        outlivingThisPage {
+                            if (sourceFolder != null) graph.backupService.restoreFromFolder(sourceFolder, target.name)
+                            else graph.backupService.restore(target.name)
+                        }
+                    }
+                    reload()
+                }
+            }
+        )
+    }
+
     BackupPage(embedded, onBack, bottomBar) {
         SettingsGroup("备份位置", footer = "选择你自己的文件夹，备份直接保存在那里。重装或重签后点「从备份文件夹恢复」，选择同一文件夹即可恢复并继续使用。") {
             SettingsValueRow("当前文件夹", folder?.displayName ?: "尚未选择外部文件夹", compact = false)
@@ -382,7 +421,11 @@ fun BackupCenterScreen(
         }
         }
         SettingsGroup("恢复") {
-            SettingsActionRow("从备份文件夹恢复", { selectForRestore = true; pickFolder(folder?.treeUri) }, enabled = !busy, showDivider = showsAdvanced)
+            SettingsActionRow("从备份文件夹恢复", { selectForRestore = true; pickFolder(folder?.treeUri) }, enabled = !busy, showDivider = showsAdvanced,
+                popover = {
+                    if (restoringFolder != null) pendingRestore?.let { RestoreConfirmation(it) }
+                }
+            )
             if (showsAdvanced) SettingsActionRow("选择单个备份文件", ::pickArchive,
                 enabled = !busy, showDivider = false)
         }
@@ -404,6 +447,29 @@ fun BackupCenterScreen(
                     onRestore = { restoringFolder = null; pendingRestore = info },
                     onExport = { exporting = info; copyPicker.launch(info.name) },
                     onDelete = { pendingDeletion = info },
+                    restorePopover = {
+                        if (restoringFolder == null && pendingRestore == info) RestoreConfirmation(info)
+                    },
+                    deletePopover = {
+                        if (pendingDeletion == info) JerreaderConfirmPopover(
+                            title = "删除这份备份？",
+                            message = "只删除这一个备份文件，不会删除书架或阅读数据。",
+                            action = "删除",
+                            destructive = true,
+                            onDismissRequest = { pendingDeletion = null },
+                            onConfirm = {
+                                val target = info
+                                scope.launch {
+                                    busy = true
+                                    runCatching { graph.backupService.deleteBackup(target.name) }
+                                        .onFailure { alert = BackupAlert("删除没有完成", backupErrorMessage(it)) }
+                                    backups = runCatching { graph.backupService.listBackups() }
+                                        .getOrDefault(emptyList())
+                                    busy = false
+                                }
+                            }
+                        )
+                    },
                     showDivider = index != backups.lastIndex
                 )
             }
@@ -589,6 +655,8 @@ private fun BackupArchiveRow(
     onRestore: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
+    restorePopover: @Composable () -> Unit,
+    deletePopover: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     showDivider: Boolean = true
 ) {
@@ -630,7 +698,10 @@ private fun BackupArchiveRow(
             }
             // 12 points from the capsule to the glyph: 5 here and the 7 inside the target.
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                JerreaderTintedButton("恢复", onClick = onRestore, enabled = enabled, height = 30.dp)
+                Box {
+                    JerreaderTintedButton("恢复", onClick = onRestore, enabled = enabled, height = 30.dp)
+                    restorePopover()
+                }
                 Box {
                     Box(
                         Modifier
@@ -642,6 +713,7 @@ private fun BackupArchiveRow(
                     ) {
                         JerreaderGlyph(JerreaderIcon.MORE_CIRCLE, accent.copy(alpha = if (enabled) 1f else 0.45f), Modifier.size(22.dp))
                     }
+                    deletePopover()
                     JerreaderMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         JerreaderMenuItem(
                             "导出副本",
