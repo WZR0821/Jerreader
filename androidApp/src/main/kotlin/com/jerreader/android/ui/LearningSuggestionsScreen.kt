@@ -41,7 +41,6 @@ import com.jerreader.android.data.LearningItemEntity
 import com.jerreader.android.learning.LearningItemActions
 import com.jerreader.shared.ui.JerreaderLearningChip
 import com.jerreader.shared.ui.JerreaderLearningType
-import com.jerreader.shared.ui.JerreaderRadius
 import com.jerreader.shared.ui.JerreaderRowSeparator
 import com.jerreader.shared.ui.LocalDockClearance
 import com.jerreader.shared.ui.jerreaderPalette
@@ -93,12 +92,12 @@ internal fun LearningSuggestionsScreen(graph: AppGraph) {
                                     kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("suggestions-dismiss-all")
                                 ) { Text("全部忽略") }
                             }
-                            Text("右滑收藏词或存入语法库，左滑忽略。", style = JerreaderLearningType.footnote, color = secondary)
+                            Text("右滑收藏词或存入语法库，左滑忽略。", style = JerreaderLearningType.footnote, color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                     itemsIndexed(suggested, key = { _, item -> "item:" + item.itemKey }) { index, item ->
-                        val top = if (index == 0) JerreaderRadius.card else 0.dp
-                        val bottom = if (index == suggested.lastIndex) JerreaderRadius.card else 0.dp
+                        val top = if (index == 0) jerreaderPalette.store.radii.panel.dp else 0.dp
+                        val bottom = if (index == suggested.lastIndex) jerreaderPalette.store.radii.panel.dp else 0.dp
                         SuggestionSwipeRow(
                             graph = graph,
                             actions = actions,
@@ -166,7 +165,7 @@ private fun SuggestionSwipeRow(
         trailing = SwipeAction("忽略", null, Color.Gray) { decide(false) },
         modifier = Modifier.fillMaxWidth().clip(shape)
     ) {
-        Column(Modifier.fillMaxWidth().background(jerreaderPalette.raisedPaper)) {
+        Column(Modifier.fillMaxWidth().background(jerreaderPalette.paper)) {
             Column(
                 Modifier
                     .fillMaxWidth()

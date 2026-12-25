@@ -92,9 +92,9 @@ struct AIModelsView: View {
             Label {
                 Text(active.kind.usesAccountSignIn ? "ChatGPT 套餐还没有登录，登录后才能翻译。" : "这个供应商还没有填 API Key，填好后才能翻译。")
             } icon: {
-                JerreaderSymbol(name: "exclamationmark.triangle", size: 15)
+                JerreaderSymbol(name: "exclamationmark.triangle", size: 15).foregroundStyle(JerreaderTheme.gold)
             }
-                .foregroundStyle(.orange).accessibilityIdentifier("missingKeyHint")
+                .accessibilityIdentifier("missingKeyHint")
         } else if store.provider != .directAPI {
             Text("翻译服务目前选的是“\(store.provider.title)”，阅读和学习页暂时不会用这里的模型。")
         }
@@ -106,7 +106,7 @@ struct AIModelsView: View {
         return ProviderRowLabel(provider: entry.kind, name: entry.name,
                                 title: entry.displayName,
                                 detail: keyed ? "\(count) 个模型" : "\(count) 个模型 · \(entry.kind.missingCredentialTag)",
-                                detailColor: keyed ? .secondary : .orange,
+                                detailColor: keyed ? JerreaderTheme.secondaryText : JerreaderTheme.gold,
                                 tag: entry.id == providers.activeID ? "正在用" : nil)
     }
 }
@@ -119,7 +119,7 @@ struct ModelSwitcherView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            StoreSettingsList {
                 ForEach(store.aiProviders.entries) { entry in section(entry) }
             }
             .settingsList()
@@ -153,7 +153,7 @@ struct ModelSwitcherView: View {
                 .accessibilityIdentifier("switch-\(entry.id)-\(model.id)")
             }
             if entry.models.isEmpty {
-                Text("还没有模型，到这个供应商的页面里添加。").font(.subheadline).foregroundStyle(.secondary)
+                Text("还没有模型，到这个供应商的页面里添加。").font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
             }
         } header: {
             Text(entry.displayName).sectionTitle()
@@ -182,7 +182,7 @@ struct AIHelpView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            StoreSettingsList {
                 item("供应商是什么", "提供大模型接口的服务商，比如 Claude、ChatGPT、DeepSeek。Jerreader 自己不提供模型：你在服务商那里申请 API Key 填到这里，翻译时由 Jerreader 直接向它发请求，费用由服务商按用量收取。")
                 item("怎么添加", "点“添加供应商”，选一家，填上 API Key 就可以。列表里没有的服务用“自定义”，填它的 API 地址、接口格式和模型 ID。")
                 item("套餐", "不想按量付 API 费用，可以在“添加供应商 › 套餐”里用订阅额度：ChatGPT 套餐用 ChatGPT 账号登录，翻译用 Plus、Pro 等套餐的额度（实验功能）；Claude 的 Max、Ultra 每月附带 API 额度，领取后用 Console 的 API Key 添加 Claude 即可。编程专用的套餐条款不允许用在这里，所以没有列出。")
@@ -204,7 +204,7 @@ struct AIHelpView: View {
         Section {
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.headline)
-                Text(text).font(.subheadline).foregroundStyle(.secondary)
+                Text(text).font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 6)

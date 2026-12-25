@@ -20,7 +20,7 @@ struct LearningAISettingsView: View {
     private var aiConfigured: Bool { LearningAIAvailability.isConfigured(translationSettings, settings: settings) }
 
     var body: some View {
-        Form {
+        StoreSettingsList {
             proactivitySection
             capSection
             modelSection
@@ -135,7 +135,7 @@ struct LearningAISettingsView: View {
                     }
                 }
             } label: {
-                LabeledContent("学习用的模型") { Text(modelSummary).lineLimit(1).foregroundStyle(.secondary) }
+                LabeledContent("学习用的模型") { Text(modelSummary).lineLimit(1).foregroundStyle(JerreaderTheme.secondaryText) }
             }
             .accessibilityIdentifier("learning-model")
             NavigationLink("AI 大模型") { AIModelsView(store: translationSettings).settingsSubpage() }

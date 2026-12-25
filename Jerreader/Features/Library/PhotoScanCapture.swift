@@ -247,7 +247,7 @@ struct PhotoScanSourceRow: View {
                     .foregroundStyle(.primary)
                 Text(detail)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }

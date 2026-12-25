@@ -103,7 +103,7 @@ struct QuizSetupView: View {
     }
 
     private var setupForm: some View {
-        Form {
+        StoreSettingsList {
             if let openSet, Self.isOpen(openSet), !showingResult || openSet.id != generated?.id {
                 Section {
                     NavigationLink { QuizSessionView(set: openSet) } label: {
@@ -112,7 +112,7 @@ struct QuizSetupView: View {
                     .accessibilityIdentifier("quiz-start-ready")
                 }
             }
-            Section("来源") {
+            Section {
                 if fallback && source == .favorites {
                     Text("翻译缓存暂无合适材料，已选收藏。").font(.footnote)
                 }
@@ -140,10 +140,10 @@ struct QuizSetupView: View {
                     ForEach(types, id: \.0) { Text($0.1).tag(String?.some($0.0)) }
                 }
                 .accessibilityIdentifier("quiz-type")
-            }
-            Section("类型") { chips(QuizSetupOptions.kinds, selection: $kinds, prefix: "quiz-kind") }
-            Section("级别") { chips(LearningLevelTag.jlptLevels.map { ($0, $0) }, selection: $levels, prefix: "quiz-level") }
-            Section("状态") { chips(QuizSetupOptions.states, selection: $states, prefix: "quiz-state") }
+            } header: { Text("来源").settingsHeader() }
+            Section { chips(QuizSetupOptions.kinds, selection: $kinds, prefix: "quiz-kind") } header: { Text("类型").settingsHeader() }
+            Section { chips(LearningLevelTag.jlptLevels.map { ($0, $0) }, selection: $levels, prefix: "quiz-level") } header: { Text("级别").settingsHeader() }
+            Section { chips(QuizSetupOptions.states, selection: $states, prefix: "quiz-state") } header: { Text("状态").settingsHeader() }
             Section {
                 Picker("题量", selection: $count) {
                     ForEach(QuizSetupOptions.counts, id: \.self) { Text("\($0) 题") }
@@ -192,6 +192,7 @@ struct QuizSetupView: View {
                 if showingResult, let generated, Self.isOpen(generated) {
                     if generated.questionCount < submittedCount {
                         Text("这次出了 \(generated.questionCount) 道，另外几句不适合出题。").font(.footnote)
+                            .listRowBackground(Color.clear)
                     }
                     NavigationLink { QuizSessionView(set: generated) } label: {
                         Text(generated.status == "doing" ? "继续答题" : "开始答题（\(generated.questionCount) 题）")
@@ -217,9 +218,10 @@ struct QuizSetupView: View {
                         catch { modelContext.rollback(); cancelError = true }
                     }
                     .accessibilityIdentifier("quiz-cancel")
-                    Text("已发出的请求仍可能计费。").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
+                    .listRowBackground(Color.clear)
+                    Text("已发出的请求仍可能计费。").font(.caption).listRowBackground(Color.clear)
                 }
-                if cancelError { Text("取消未保存，请重试。").foregroundStyle(.red) }
+                if cancelError { Text("取消未保存，请重试。").foregroundStyle(JerreaderTheme.vermilion).listRowBackground(Color.clear) }
                 if task?.lastError == "noQuestions" {
                     Button("换个范围") {
                         task = nil
@@ -227,9 +229,11 @@ struct QuizSetupView: View {
                         recent = false; language = nil; questionType = nil; bookID = nil
                         source = source == .favorites ? .all : .favorites
                     }
+                    .listRowBackground(Color.clear)
                 }
                 if let status = statusText {
-                    Text(status).font(.footnote).foregroundStyle(JerreaderTheme.secondaryText).accessibilityIdentifier("quiz-status")
+                    Text(status).font(.footnote).accessibilityIdentifier("quiz-status")
+                        .listRowBackground(Color.clear)
                         .id("quiz-status")
                 }
             }

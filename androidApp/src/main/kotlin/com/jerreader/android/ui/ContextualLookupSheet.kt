@@ -355,7 +355,7 @@ fun ContextualLookupSheet(
                 Text(
                     "可粘贴原句中的词语或短语，最多 80 个字符。",
                     style = JerreaderLearningType.caption,
-                    color = MaterialTheme.colorScheme.plainSecondary
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 LearningButton(
                     onClick = { sheetFocus.clearFocus(); submit() },
@@ -536,7 +536,8 @@ private fun LookupNote(text: String, modifier: Modifier = Modifier) {
         text = text,
         modifier = modifier.padding(horizontal = 4.dp),
         style = JerreaderLearningType.caption,
-        color = MaterialTheme.colorScheme.plainSecondary
+        // On the scene, not on a card.
+        color = MaterialTheme.colorScheme.onSurface
     )
 }
 

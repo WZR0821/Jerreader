@@ -53,14 +53,14 @@ struct AddProviderView: View {
     }
 
     private var presets: some View {
-        List {
+        StoreSettingsList {
             Section {
                 ForEach(DirectAIProviderChoice.presets) { provider in
                     if store.aiProviders.hasSetUp(provider, keyed: store.keyedProviderIDs) {
                         HStack {
                             ProviderRowLabel(provider: provider, title: provider.title, detail: provider.subtitle)
                             Spacer()
-                            Text("已添加").font(.subheadline).foregroundStyle(.secondary)
+                            Text("已添加").font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
                         }
                         .opacity(0.55)
                         .accessibilityElement(children: .combine)
@@ -138,7 +138,7 @@ struct ProviderSetupForm: View {
     }
 
     var body: some View {
-        Form {
+        StoreSettingsList {
             if isCustom { customFields } else { presetFields }
             Section {
                 Button("测试连接") { testConnection() }.accessibilityIdentifier("testConnectionButton")
@@ -355,7 +355,7 @@ struct ProviderDetailView: View {
     }
 
     private var keyedProvider: some View {
-        List {
+        StoreSettingsList {
             Section {
                 ProviderHeader(provider: kind, name: entry.name, title: entry.displayName,
                                detail: kind.isCustom ? entry.host : kind.subtitle)
@@ -460,7 +460,7 @@ struct ProviderCredentialsEditor: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            StoreSettingsList {
                 if kind.isCustom {
                     Section {
                         TextField("自定义 API", text: $name).autocorrectionDisabled().focused($editing)
@@ -544,7 +544,7 @@ struct AddModelView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            StoreSettingsList {
                 if !presets.isEmpty {
                     Section {
                         ForEach(presets) { preset in
@@ -661,7 +661,7 @@ struct ModelDetailView: View {
     private var title: String { entry.map { store.modelTitle(modelID, in: $0) } ?? modelID }
 
     var body: some View {
-        List {
+        StoreSettingsList {
             Section {
                 ProviderHeader(provider: kind, name: entry?.name, title: title,
                                detail: isPlan && title != modelID
@@ -767,7 +767,7 @@ struct ModelDetailView: View {
             }
             .accessibilityIdentifier("connectionResult")
         case nil:
-            Text(testing ? "正在等服务商回复…" : "还没有测试过").font(.subheadline).foregroundStyle(.secondary)
+            Text(testing ? "正在等服务商回复…" : "还没有测试过").font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
                 .accessibilityIdentifier("connectionResult")
         }
     }

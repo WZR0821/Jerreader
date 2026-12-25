@@ -931,8 +931,7 @@ struct EPUBReaderScreen: View {
 
     private func readerFailure(_ message: String) -> some View {
         VStack(spacing: 18) {
-            Image(systemName: "exclamationmark.book.closed.fill")
-                .font(.system(size: 30, weight: .medium))
+            JerreaderSymbol(name: "exclamationmark.triangle", size: 30)
                 .foregroundStyle(JerreaderTheme.vermilion)
                 .frame(width: 68, height: 68)
                 .background(

@@ -893,7 +893,7 @@ struct ScreenshotComicImportView: View {
             ProgressView()
             Text(text)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -910,7 +910,7 @@ struct ScreenshotComicImportView: View {
                         .font(.title2.weight(.bold))
                     Text(model.total > 0 ? (isPhoto ? "共 \(model.total) 页。" : "选了 \(model.total) 张图片。") : "正在读取图片")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                 }
 
                 Button {
@@ -951,7 +951,7 @@ struct ScreenshotComicImportView: View {
                     .lineLimit(2)
                 Text(detail)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -966,7 +966,7 @@ struct ScreenshotComicImportView: View {
     private func failure(_ message: String) -> some View {
         VStack(spacing: JerreaderSpacing.md) {
             JerreaderSymbol(name: "WARNING", size: 34)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
             Text(message)
                 .font(.body)
                 .multilineTextAlignment(.center)
@@ -1037,7 +1037,7 @@ struct ScreenshotComicImportView: View {
 #endif
             Text("长按拖动调整顺序，点一下切换收与不收。")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -1053,7 +1053,7 @@ struct ScreenshotComicImportView: View {
                 ForEach(lines, id: \.self) { line in
                     JerreaderLabel(title: line, icon: "INFO", size: 14)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1201,7 +1201,7 @@ struct ScreenshotComicImportView: View {
                     ? "竖向条漫：把截图上下拼成一条，去掉相邻截图重复的部分，再按空白处切页。"
                     : "每张截图一页，裁掉状态栏和黑边、白边。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -1242,7 +1242,7 @@ struct ScreenshotComicImportView: View {
                     ? "这本是竖向条漫：新截图接在条漫后面，和前一页重复的部分会去掉，再按空白处切页。原有的页不变。"
                     : "每张截图一页，原有的页不变。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let page = info.lastReadPage, page + 1 < info.pageCount {

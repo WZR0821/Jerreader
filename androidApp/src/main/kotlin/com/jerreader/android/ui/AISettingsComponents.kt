@@ -377,7 +377,7 @@ internal fun AISection(
                     .semantics { heading() },
                 // 2.0: every settings page titles its groups in `settingsHeader()`.
                 style = settingsHeaderStyle,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
         if (rows.isNotEmpty()) {
@@ -396,7 +396,7 @@ internal fun AISection(
 
 @Composable
 private fun AISectionFooter(text: String, warn: Boolean) {
-    val color = if (warn) aiWarning() else MaterialTheme.colorScheme.onSurfaceVariant
+    // Straight on the scene: the words take the text colour, a warning only its triangle (spec A.1).
     // iOS centres a one-line footer's ink 14 points under its card; with it a
     // card and the next group are 53.6 points apart.
     Row(
@@ -404,8 +404,8 @@ private fun AISectionFooter(text: String, warn: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(7.6.dp)
     ) {
         // 2.0: the missing-key hint leads with a 15-point triangle.
-        if (warn) JerreaderGlyph(JerreaderIcon.WARNING, color, Modifier.padding(top = 1.dp).size(15.dp))
-        Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+        if (warn) JerreaderGlyph(JerreaderIcon.WARNING, aiWarning(), Modifier.padding(top = 1.dp).size(15.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 

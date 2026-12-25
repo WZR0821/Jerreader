@@ -661,9 +661,10 @@ struct ReaderSettingsCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: JerreaderSpacing.xs) {
+            // Title and footer sit straight on the scene, so both take the text colour (spec A.1).
             Text(title)
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.text)
                 .padding(.horizontal, JerreaderSpacing.xxs)
                 .accessibilityAddTraits(.isHeader)
 
@@ -678,7 +679,7 @@ struct ReaderSettingsCard<Content: View>: View {
             if let footer {
                 Text(footer)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, JerreaderSpacing.xxs)
             }

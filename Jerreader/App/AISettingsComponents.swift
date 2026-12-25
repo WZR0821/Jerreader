@@ -195,7 +195,7 @@ struct ValueRow: View {
     var body: some View {
         HStack {
             LabeledContent {
-                Text(value).foregroundStyle(warn ? Color.orange : JerreaderTheme.secondaryText)
+                Text(value).foregroundStyle(warn ? JerreaderTheme.gold : JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             } label: { Text(title).foregroundStyle(JerreaderTheme.text) }
             JerreaderSymbol(name: "chevron.right", size: 16)
@@ -428,6 +428,7 @@ struct FetchedModelPicker: View {
 
     var body: some View {
         NavigationStack {
+            // Rows stay lazy: a service can return hundreds of models.
             List {
                 Section {
                     ForEach(shown, id: \.self) { model in
@@ -442,13 +443,18 @@ struct FetchedModelPicker: View {
                         }
                         .disabled(kept.contains(model))
                         .accessibilityIdentifier("model-" + model)
+                        .listRowBackground(StoreGroupPanel(top: model == shown.first, bottom: model == shown.last))
                     }
                     if shown.isEmpty {
                         Text(models.isEmpty ? "服务没有返回可用模型，可以手动填写模型 ID。" : "没有匹配的模型。")
                             .font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
+                            .listRowBackground(StoreGroupPanel(top: true, bottom: true))
                     }
                 } header: { Text("账户返回的模型").sectionTitle() }
+                .listSectionSeparator(.hidden)
             }
+            .listStyle(.grouped)
+            .padding(.horizontal, JerreaderTheme.pagePadding)
             .settingsList()
             .navigationTitle("选择模型").navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索模型")

@@ -236,7 +236,7 @@ struct AppGuideView: View {
                 JerreaderSymbol(name: "exclamationmark.triangle", size: 16)
             }
             .font(.caption)
-            .foregroundStyle(.orange)
+            .foregroundStyle(JerreaderTheme.gold)
         } header: {
             Text("翻译 API 如何使用").settingsHeader()
         }

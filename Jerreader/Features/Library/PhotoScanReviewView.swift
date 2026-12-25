@@ -224,7 +224,7 @@ struct PhotoScanReviewView: View {
                             .accessibilityHidden(true)
                         Text("原图预览 · 正在查找边框")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                     }
                     .frame(maxWidth: .infinity)
                     .accessibilityElement(children: .combine)
@@ -273,7 +273,7 @@ struct PhotoScanReviewView: View {
     private func noticeLine(_ text: String) -> some View {
         JerreaderLabel(title: text, icon: "INFO", size: 14)
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(JerreaderTheme.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -311,7 +311,7 @@ struct PhotoScanReviewView: View {
                 .font(.headline)
             Text("点下面的“添加照片”，拍照或从相册选书页。")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)

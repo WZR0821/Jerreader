@@ -108,7 +108,7 @@ struct LibraryBackupSettingsView: View {
             Section {
                 DisclosureGroup("更多备份选项", isExpanded: $showsAdvancedOptions) {
                     Text("按需调整备份范围、保留策略或导出单独副本。")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(JerreaderTheme.secondaryText)
                 }
             }
             if showsAdvancedOptions {
@@ -220,7 +220,7 @@ struct LibraryBackupSettingsView: View {
         Section {
             LabeledContent("当前文件夹") {
                 Text(hasCustomBackupLocation ? backupLocationName : "尚未选择外部文件夹")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .multilineTextAlignment(.trailing)
             }
 
@@ -231,7 +231,7 @@ struct LibraryBackupSettingsView: View {
                     JerreaderSymbol(name: "exclamationmark.triangle", size: 16)
                 }
                 .font(.footnote)
-                .foregroundStyle(.orange)
+                .foregroundStyle(JerreaderTheme.gold)
             }
 
             if let suggestedFolder {
@@ -242,7 +242,7 @@ struct LibraryBackupSettingsView: View {
                         JerreaderSymbol(name: "arrow.counterclockwise", size: 16)
                     }
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
 
                     Button {
                         pickerStart = suggestedFolder.url
@@ -290,7 +290,7 @@ struct LibraryBackupSettingsView: View {
                             $0.formatted(date: .abbreviated, time: .shortened)
                         } ?? "尚未备份"
                     )
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 LabeledContent("下次到期") {
                     Text(
@@ -299,7 +299,7 @@ struct LibraryBackupSettingsView: View {
                             time: .shortened
                         ) ?? "—"
                     )
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 if let error = policy.lastAutomaticError {
                     Label {
@@ -308,7 +308,7 @@ struct LibraryBackupSettingsView: View {
                         JerreaderSymbol(name: "exclamationmark.triangle", size: 16)
                     }
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(JerreaderTheme.gold)
                 }
 
 
@@ -434,7 +434,7 @@ struct LibraryBackupSettingsView: View {
             if backups.isEmpty {
                 Text(hasCustomBackupLocation ? "当前文件夹还没有备份。" : "先选择一个备份文件夹。")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             } else {
                 ForEach(backups) { backup in
                     ManagedBackupRow(backup: backup, restoreDialog: restoreDialog(.row(backup.id)),
@@ -461,8 +461,8 @@ struct LibraryBackupSettingsView: View {
                 } else if !backups.isEmpty {
                     Text("\(backups.count) 份 · \(byteCount(totalBackupBytes))")
                         .font(.caption)
-                        // The colour itself: in a header `.secondary` is a step below the header's own.
-                        .foregroundStyle(Color.secondary)
+                        // On the scene, like the header itself.
+                        .foregroundStyle(JerreaderTheme.text)
                 }
             }
         } footer: {
@@ -853,7 +853,7 @@ private struct BackupScopePicker: View {
                     Text(scope.title)
                     Text(scope.detail)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                 }
             }
         }
@@ -926,11 +926,11 @@ private struct ManagedBackupRow: View {
                 .font(.body.weight(.medium))
                 Text(backup.url.lastPathComponent)
                     .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .lineLimit(1)
                 Text("\(backup.summary.description) · \(byteCount(backup.fileSize))")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .lineLimit(2)
                 Text(
                     backup.scopes
@@ -939,7 +939,7 @@ private struct ManagedBackupRow: View {
                         .joined(separator: "、")
                 )
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .lineLimit(2)
             }
             Spacer(minLength: 8)

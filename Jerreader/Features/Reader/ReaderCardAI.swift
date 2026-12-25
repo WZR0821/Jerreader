@@ -1083,6 +1083,7 @@ private struct ReaderAISetupSheet: View {
                     }
                     .disabled(isSigningIn)
                     .accessibilityIdentifier("ai-setup-sign-in")
+                    .listRowBackground(StoreGroupPanel(top: true, bottom: false))
 
                     NavigationLink {
                         AIModelsView(store: model.translationSettings)
@@ -1091,6 +1092,7 @@ private struct ReaderAISetupSheet: View {
                     }
                     .disabled(isSigningIn)
                     .accessibilityIdentifier("ai-setup-api-key")
+                    .listRowBackground(StoreGroupPanel(top: false, bottom: true))
                 } footer: {
                     if let message {
                         Text(message)
@@ -1099,6 +1101,8 @@ private struct ReaderAISetupSheet: View {
                     }
                 }
             }
+            .listStyle(.grouped)
+            .padding(.horizontal, JerreaderTheme.pagePadding)
             .jerreaderSheetListBackground()
             .navigationTitle("先接入一个 AI 模型")
             .navigationBarTitleDisplayMode(.inline)
@@ -1115,8 +1119,9 @@ private struct ReaderAISetupSheet: View {
     }
 
     private var chevron: some View {
+        // The colour of the row below's own arrow; `.tertiary` in a button takes the tint.
         JerreaderSymbol(name: "CHEVRON_FORWARD", size: 14)
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(Color(uiColor: .tertiaryLabel))
     }
 
     /// The plan's own sign-in; its notice shows over the reader afterwards.

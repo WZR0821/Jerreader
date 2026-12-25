@@ -518,12 +518,13 @@ internal fun ReaderSheetCard(
     val palette = jerreaderPalette
     val shape = RoundedCornerShape(JerreaderRadius.card)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.xs)) {
+        // Title and footer sit straight on the scene, so both take the text colour (spec A.1).
         Text(
             title,
             modifier = Modifier.padding(horizontal = JerreaderSpacing.xxs).semantics { heading() },
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.SemiBold,
-            color = palette.secondaryText
+            color = MaterialTheme.colorScheme.onSurface
         )
         Column(
             Modifier
@@ -545,7 +546,7 @@ internal fun ReaderSheetCard(
                     text,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = JerreaderSpacing.xxs),
                     style = MaterialTheme.typography.bodySmall,
-                    color = palette.secondaryText
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
         }

@@ -173,7 +173,7 @@ struct LookupView: View {
                 if !localChoices.isEmpty && result == nil && !isLoading {
                     VStack(alignment: .leading, spacing: JerreaderSpacing.sm) {
                         Text("选择词条 / 释义").font(.headline)
-                        Text("词典可能包含同音词或多个义项，请结合原句选择。").font(.caption).foregroundStyle(.secondary)
+                        Text("词典可能包含同音词或多个义项，请结合原句选择。").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                         ForEach(Array(localChoices.enumerated()), id: \.offset) { _, entry in
                             Button { performLookup(entry: entry) } label: {
                                 HStack(spacing: JerreaderSpacing.sm) {
@@ -181,7 +181,7 @@ struct LookupView: View {
                                         Text(entry.display).font(.body.weight(.semibold))
                                             .foregroundStyle(.primary)
                                         Text(entry.definition).font(.subheadline)
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(JerreaderTheme.secondaryText)
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     JerreaderSymbol(name: "chevron.forward", size: 13)
@@ -246,12 +246,12 @@ struct LookupView: View {
 
                             Text(recordStatusText(result))
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(JerreaderTheme.text)
                                 .padding(.horizontal, 4)
                         }
                     } else if localChoices.isEmpty {
                         if opensInReader {
-                            Text("输入原句中的词语或短语后查询。").font(.subheadline).foregroundStyle(.secondary)
+                            Text("输入原句中的词语或短语后查询。").font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
                         } else { introductionCard }
                     }
                 }
@@ -351,7 +351,7 @@ struct LookupView: View {
                 )
                 .accessibilityIdentifier("contextual-query")
             Text("可粘贴原句中的词语或短语，最多 80 个字符。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(JerreaderTheme.text)
             Button("查询") { performLookup() }
                 .buttonStyle(JerreaderPrimaryButtonStyle(height: 48))
                 .disabled(isLoading || !(1...80).contains(query.trimmingCharacters(in: .whitespacesAndNewlines).count))
@@ -379,19 +379,19 @@ struct LookupView: View {
             if let hint = lookupHint(for: record) {
                 Text(hint)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .accessibilityIdentifier("lookup-count-hint")
             }
             Text([record.lemma.map { "词典形：" + $0 }, record.reading, record.partOfSpeech]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
             JerreaderEyebrow(text: "词典释义 · 中文")
             ForEach(Array(record.definitions.enumerated()), id: \.offset) { _, definition in
                 Text(definition).font(.system(.body, design: .serif)).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let note = record.inflectionNote { Text("活用说明\n" + note).font(.subheadline) }
-            if let note = record.usageNote { Text("来源与用法\n" + note).font(.caption).foregroundStyle(.secondary) }
+            if let note = record.usageNote { Text("来源与用法\n" + note).font(.caption).foregroundStyle(JerreaderTheme.secondaryText) }
             if !localChoices.isEmpty {
                 Button("更换词条 / 释义") {
                     let choices = localChoices
@@ -446,7 +446,7 @@ struct LookupView: View {
                     .font(.system(.headline, design: .serif).weight(.semibold))
                 Text("查询结果、收藏与上下文只保存在本机")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -465,7 +465,7 @@ struct LookupView: View {
                     } ?? "会结合词形和上下文自动选择日语或英语词典。"
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -500,7 +500,7 @@ struct LookupView: View {
             HStack(spacing: 10) {
                 Text("试一试")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
 
                 ForEach(opensInReader ? [] : sampleTerms, id: \.self) { sample in
                     Button(sample) {
@@ -522,7 +522,7 @@ struct LookupView: View {
                         .font(.subheadline.weight(.semibold))
                     Text(addToVocabulary ? "查到结果后自动收藏" : "只查词并保留查询历史")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                 }
             }
             .tint(JerreaderTheme.accent)
@@ -562,7 +562,7 @@ struct LookupView: View {
                     .font(.headline)
                 Text("查询其他词语时，旧请求会自动取消。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -595,12 +595,12 @@ struct LookupView: View {
 
             Text("优先查询内置中日词典和已安装的英语词库，未命中时联网查询中文维基词典。无网络时，也可使用本机已安装的 iOS 系统词典。")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
             JerreaderLabel(title: "查询结果会保存在本机，收藏和历史可直接使用", icon: "lock", size: 14)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(JerreaderSpacing.lg)
@@ -613,7 +613,7 @@ struct LookupView: View {
                 JerreaderIconTile(systemImage: "sparkles", tint: JerreaderTheme.gold)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("AI 语境建议").font(.headline)
-                    Text("按需分析本句；建议与词典释义分开保存。").font(.caption).foregroundStyle(.secondary)
+                    Text("按需分析本句；建议与词典释义分开保存。").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -624,7 +624,7 @@ struct LookupView: View {
                     .disabled(resolvedAIExplanationService == nil || record.modelContext == nil)
             }
             if resolvedAIExplanationService == nil {
-                Text("请先在设置中配置 AI 服务。").font(.caption).foregroundStyle(.secondary)
+                Text("请先在设置中配置 AI 服务。").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
             .jerreaderPaperCard(padding: JerreaderSpacing.md, radius: JerreaderRadius.card)

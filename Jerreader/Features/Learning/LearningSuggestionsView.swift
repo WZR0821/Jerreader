@@ -16,6 +16,7 @@ struct LearningSuggestionsView: View {
         List {
             if items.isEmpty {
                 Text("没有等你确认的内容了。").foregroundStyle(JerreaderTheme.secondaryText).accessibilityIdentifier("suggestions-empty")
+                    .listRowBackground(StoreGroupPanel(top: true, bottom: true))
             } else {
                 Section {
                     HStack(spacing: JerreaderSpacing.sm) {
@@ -28,14 +29,24 @@ struct LearningSuggestionsView: View {
                     }
                     .listRowBackground(Color.clear)
                 } footer: {
-                    Text("右滑收藏词或存入语法库，左滑忽略。")
+                    Text("右滑收藏词或存入语法库，左滑忽略。").foregroundStyle(JerreaderTheme.text)
                 }
+                .listSectionSeparator(.hidden)
                 Section {
-                    ForEach(items) { item in row(item) }
+                    // Paper, so that a swiped row covers what is behind it.
+                    ForEach(items) { item in
+                        row(item).listRowBackground(StoreGroupPanel(
+                            top: item.id == items.first?.id, bottom: item.id == items.last?.id, paper: true
+                        ))
+                    }
                 }
+                .listSectionSeparator(.hidden)
             }
-            if let failed { Text(failed).font(.footnote).foregroundStyle(JerreaderTheme.vermilion) }
+            if let failed { Text(failed).font(.footnote).foregroundStyle(JerreaderTheme.vermilion)
+                .listRowBackground(StoreGroupPanel(top: true, bottom: true)) }
         }
+        .listStyle(.grouped)
+        .padding(.horizontal, JerreaderTheme.pagePadding)
         .scrollContentBackground(.hidden)
         .background(JerreaderCanvasBackground())
         .navigationTitle("整理结果")

@@ -38,7 +38,7 @@ struct PlanOptionsList: View {
     private var claudeAdded: Bool { store.aiProviders.hasSetUp(.anthropic, keyed: store.keyedProviderIDs) }
 
     var body: some View {
-        List {
+        StoreSettingsList {
             // The ChatGPT card is the page's hero, on its own clear row; once
             // signed in, the account rows follow as a paper group of their own.
             Section {
@@ -419,7 +419,7 @@ struct ChatGPTPlanDetailView: View {
     private var isActive: Bool { store.aiProviders.activeID == entryID }
 
     var body: some View {
-        List {
+        StoreSettingsList {
             Section {
                 ProviderHeader(provider: .chatGPTPlan, title: "ChatGPT 套餐",
                                detail: account.map(PlanOptionsList.accountLine) ?? "未登录")

@@ -1040,7 +1040,7 @@ struct TranslationPreferencesSection: View {
                     JerreaderSymbol(name: "exclamationmark.triangle", size: 15)
                 }
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(JerreaderTheme.gold)
             } else {
                 Text("支持中文、英语与日语之间任意方向互译；自动识别会结合选中文字和书籍语言。")
                     .font(.caption)
@@ -1223,9 +1223,9 @@ struct TranslationPreferencesSection: View {
         return model.isEmpty ? entry.displayName : "\(entry.displayName) · \(model)"
     }
 
-    /// Ready reads in jade (the success colour), missing setup in orange.
+    /// Ready reads in jade (the success colour), missing setup in gold, as on Android.
     private func configurationStatus(message: String, isReady: Bool) -> some View {
-        let tint = isReady ? JerreaderTheme.jade : Color.orange
+        let tint = isReady ? JerreaderTheme.jade : JerreaderTheme.gold
         return Label {
             Text(message)
         } icon: {
@@ -1532,13 +1532,14 @@ struct StoreSettingsList<Content: View>: View {
                 } header: {
                     section.header
                 } footer: {
-                    section.footer
+                    // Straight on the scene: the text colour, as on Android (spec A.1).
+                    section.footer.foregroundStyle(JerreaderTheme.text)
                 }
                 .listSectionSeparator(.hidden)
             }
         }
         .listStyle(.grouped)
         .listSectionSpacing(18)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, JerreaderTheme.pagePadding)
     }
 }

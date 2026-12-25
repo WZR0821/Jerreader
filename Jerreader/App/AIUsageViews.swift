@@ -134,7 +134,7 @@ struct AIUsageSummaryRow: View {
                        balances.state(for: active.id), refreshing: balances.refreshing.contains(active.id)
                    )
                 {
-                    Text(line).font(.subheadline).foregroundStyle(.secondary)
+                    Text(line).font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
                         .accessibilityIdentifier("usageBalanceLine")
                 }
             }
@@ -162,7 +162,7 @@ struct AIUsageLineText: View {
         Text(typeSize.isAccessibilitySize ? line : AIUsageNaming.drawn(line))
             .lineLimit(nil)
             .fixedSize(horizontal: false, vertical: true)
-            .font(.footnote).foregroundStyle(.secondary)
+            .font(.footnote).foregroundStyle(JerreaderTheme.secondaryText)
             .accessibilityLabel(line)
     }
 }
@@ -231,10 +231,10 @@ struct ProviderUsageSection: View {
                 ProgressView()
             } else if let line = AIUsageNaming.balanceLine(state, refreshing: refreshing) {
                 Text(line.replacingOccurrences(of: "余额 ", with: ""))
-                    .foregroundStyle(isFailure(state) ? Color.orange : Color.secondary)
+                    .foregroundStyle(isFailure(state) ? JerreaderTheme.gold : JerreaderTheme.secondaryText)
                     .multilineTextAlignment(.trailing)
             } else {
-                Text("填写 API Key 后显示").foregroundStyle(.secondary)
+                Text("填写 API Key 后显示").foregroundStyle(JerreaderTheme.secondaryText)
             }
             Button {
                 Task {
@@ -286,7 +286,7 @@ struct AIUsagePageView: View {
         let details = loader.details.filter { detail in
             (providerID == nil || detail.providerID == providerID) && (start.map { detail.date >= $0 } ?? true)
         }
-        List {
+        StoreSettingsList {
             Section {
                 Picker("时间范围", selection: $range) {
                     ForEach(AIUsageRange.pageRanges) { Text($0.title).tag($0) }
@@ -374,8 +374,8 @@ struct AIUsagePageView: View {
                 AIUsageLineText(AIUsageNaming.detailLine(detail))
             }
             Spacer()
-            if detail.estimated { Text("估").font(.caption).foregroundStyle(.secondary) }
-            if !detail.succeeded { Text("失败").font(.caption).foregroundStyle(.orange) }
+            if detail.estimated { Text("估").font(.caption).foregroundStyle(JerreaderTheme.secondaryText) }
+            if !detail.succeeded { Text("失败").font(.caption).foregroundStyle(JerreaderTheme.gold) }
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("usageDetailRow")

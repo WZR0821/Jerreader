@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
@@ -67,10 +68,13 @@ import com.jerreader.shared.ui.JerreaderLearningType
 import com.jerreader.shared.ui.LocalJerreaderColors
 import com.jerreader.shared.ui.JerreaderSegmentedPicker
 import com.jerreader.shared.ui.JerreaderRadius
+import com.jerreader.shared.ui.JerreaderRowSeparator
 import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.jerreaderPaperCard
 import com.jerreader.shared.ui.jerreaderQuoteBar
 import com.jerreader.shared.ui.plainSecondary
+import com.jerreader.shared.ui.settingsHeaderStyle
+import com.jerreader.shared.ui.storePanel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -373,6 +377,8 @@ private fun QuizSetup(
     onCancel: () -> Unit
 ) {
     val secondary = MaterialTheme.colorScheme.plainSecondary
+    // The notes outside the cards sit straight on the scene (spec A.1).
+    val onScene = MaterialTheme.colorScheme.onSurface
     val available = materials?.size
     var showing by remember(range, count) { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -398,10 +404,11 @@ private fun QuizSetup(
             }
         }
         item(key = "source") {
-            QuizSection("来源", extraTop = 0.dp, verticalPadding = 14.5.dp) {
-                Column(Modifier.testTag("quiz-range-card"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            QuizSection("来源", extraTop = 0.dp, verticalPadding = 0.dp) {
+                Column(Modifier.testTag("quiz-range-card")) {
                     if (fallback && range.source == QuizScope.SOURCE_FAVORITES) {
-                        Text("翻译缓存暂无合适材料，已选收藏。", style = JerreaderLearningType.footnote)
+                        Text("翻译缓存暂无合适材料，已选收藏。", Modifier.padding(vertical = 14.dp), style = JerreaderLearningType.footnote)
+                        JerreaderRowSeparator(0.dp)
                     }
                     QuizRow("来源") {
                         LearningMenuPicker(
@@ -416,23 +423,27 @@ private fun QuizSetup(
                             minHeight = 22.dp, horizontalPadding = 0.dp, chevronSize = 14.dp
                         )
                     }
+                    JerreaderRowSeparator(0.dp)
                     QuizRow("书籍") {
                         LearningMenuPicker(selected = range.bookId.orEmpty(), options = listOf("") + books.map { it.id },
                             description = "哪本书", label = { id -> if (id.isEmpty()) "所有书籍（不限书）" else books.find { it.id == id }?.title ?: "书籍已移除" },
-                            onSelect = { onRange(range.copy(bookId = it.ifBlank { null })) }, modifier = Modifier.testTag("quiz-book"))
+                            onSelect = { onRange(range.copy(bookId = it.ifBlank { null })) }, modifier = Modifier.testTag("quiz-book"), minHeight = 22.dp, horizontalPadding = 0.dp, chevronSize = 14.dp)
                     }
+                    JerreaderRowSeparator(0.dp)
                     QuizRow("时间") {
                         LearningMenuPicker(selected = range.recent, options = listOf(false, true), description = "时间",
-                            label = { if (it) "近七天" else "不限时间" }, onSelect = { onRange(range.copy(recent = it)) })
+                            label = { if (it) "近七天" else "不限时间" }, onSelect = { onRange(range.copy(recent = it)) }, minHeight = 22.dp, horizontalPadding = 0.dp, chevronSize = 14.dp)
                     }
+                    JerreaderRowSeparator(0.dp)
                     QuizRow("语言") {
                         LearningMenuPicker(selected = range.language.orEmpty(), options = listOf("", "ja", "en", "zh-Hans"), description = "语言",
                             label = { when(it) { "ja" -> "日语"; "en" -> "英语"; "zh-Hans" -> "简体中文"; else -> "不限语言" } },
-                            onSelect = { onRange(range.copy(language = it.ifBlank { null })) })
+                            onSelect = { onRange(range.copy(language = it.ifBlank { null })) }, minHeight = 22.dp, horizontalPadding = 0.dp, chevronSize = 14.dp)
                     }
+                    JerreaderRowSeparator(0.dp)
                     QuizRow("题型") {
                         LearningMenuPicker(selected = range.questionType.orEmpty(), options = QUIZ_TYPES.keys.toList(), description = "题型",
-                            label = { QUIZ_TYPES[it].orEmpty() }, onSelect = { onRange(range.copy(questionType = it.ifBlank { null })) })
+                            label = { QUIZ_TYPES[it].orEmpty() }, onSelect = { onRange(range.copy(questionType = it.ifBlank { null })) }, minHeight = 22.dp, horizontalPadding = 0.dp, chevronSize = 14.dp)
                     }
                 }
             }
@@ -478,7 +489,7 @@ private fun QuizSetup(
                         0 -> "当前范围没有可出题的材料。请调整筛选，或先翻译、收藏。"
                         else -> "将从${sourceTitle(range.source)}发送 $available 条材料的原文及相关释义给所选 AI，最多 ${minOf(count, available)} 题。每次最多发 20 条，选择题另发一次核对，联网可能产生费用。"
                     },
-                    modifier = Modifier.padding(horizontal = 20.dp), style = JerreaderLearningType.footnote, color = secondary
+                    modifier = Modifier.padding(horizontal = 20.dp), style = JerreaderLearningType.footnote, color = onScene
                 )
                 val removed = materials != null && materials.isEmpty() && bookRemoved
                 val resettable = !range.isRecommendation || fallback
@@ -522,7 +533,7 @@ private fun QuizSetup(
             Column(Modifier.padding(top = 22.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 if (ready != null) {
                     if (ready.questionCount < count) {
-                        Text("这次出了 ${ready.questionCount} 道，另外几句不适合出题。", style = JerreaderLearningType.footnote, color = secondary, modifier = Modifier.padding(horizontal = 20.dp))
+                        Text("这次出了 ${ready.questionCount} 道，另外几句不适合出题。", style = JerreaderLearningType.footnote, color = onScene, modifier = Modifier.padding(horizontal = 20.dp))
                     }
                     LearningButton(
                         onClick = { onResume(ready.id) }, kind = LearningButtonKind.FILLED, fullWidth = true, height = 48.dp,
@@ -537,13 +548,13 @@ private fun QuizSetup(
                 if (waiting) {
                     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         LearningButton(onClick = onCancel, kind = LearningButtonKind.PLAIN, modifier = Modifier.testTag("quiz-cancel")) { Text("取消出题") }
-                        Text("已发出的请求仍可能计费。", style = JerreaderLearningType.caption, color = secondary)
-                        Text("正在出题……可以先离开，出好后回到这里开始。", style = JerreaderLearningType.footnote, color = secondary, modifier = Modifier.testTag("quiz-waiting"))
+                        Text("已发出的请求仍可能计费。", style = JerreaderLearningType.caption, color = onScene)
+                        Text("正在出题……可以先离开，出好后回到这里开始。", style = JerreaderLearningType.footnote, color = onScene, modifier = Modifier.testTag("quiz-waiting"))
                     }
                 }
                 if (message != null) {
-                    // iOS `statusText`: a footnote in the secondary colour.
-                    Text(message, style = JerreaderLearningType.footnote, color = secondary, modifier = Modifier.testTag("quiz-message"))
+                    // iOS `statusText`: a footnote.
+                    Text(message, style = JerreaderLearningType.footnote, color = onScene, modifier = Modifier.testTag("quiz-message"))
                     if (message == quizFailureMessage("noQuestions")) {
                         LearningButton(onClick = { onRange(QuizScope(source = if (range.source == QuizScope.SOURCE_FAVORITES)
                             QuizScope.SOURCE_ALL else QuizScope.SOURCE_FAVORITES)) }, kind = LearningButtonKind.PLAIN) { Text("换个范围") }
@@ -552,7 +563,7 @@ private fun QuizSetup(
                 if (!configured) {
                     Text(
                         "也可以回到练习页，选择免费的本机练习。",
-                        style = JerreaderLearningType.footnote, color = secondary, modifier = Modifier.padding(horizontal = 20.dp).testTag("quiz-no-ai")
+                        style = JerreaderLearningType.footnote, color = onScene, modifier = Modifier.padding(horizontal = 20.dp).testTag("quiz-no-ai")
                     )
                 }
             }
@@ -571,33 +582,26 @@ private fun List<String>.toggled(value: String): List<String> = if (value in thi
 
 @Composable
 private fun QuizRow(title: String, content: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), style = JerreaderLearningType.body)
         content()
     }
 }
 
-/**
- * The card of an iOS `Form` section: the grouped row colour (white; 1C1C1E in dark), no shadow, a hairline.
- * Not the cream paper of the learning cards.
- */
+/** The board of a group, as every settings page has it. */
 @Composable
-private fun Modifier.quizFormCard(): Modifier {
-    val shape = RoundedCornerShape(JerreaderRadius.card)
-    val ground = jerreaderPalette.paper
-    return this.background(ground, shape)
-}
+private fun Modifier.quizFormCard(): Modifier = storePanel()
 
 /**
- * A section's header (subheadline semibold secondary, set 20 in) over its own Form card: header-to-card 12,
- * 12 more than the page's 16 between sections ([extraTop]), card padding h20 and v14.5 ([verticalPadding]).
+ * A section's title (the one of the settings pages, set 20 in) over its own board, 12 more than the page's 16
+ * between sections ([extraTop]), padding h20 and v14.5 ([verticalPadding]).
  */
 @Composable
 private fun QuizSection(title: String, extraTop: Dp = 12.dp, verticalPadding: Dp = 14.5.dp, content: @Composable () -> Unit) {
-    Column(Modifier.padding(top = extraTop), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.padding(top = extraTop), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            title, modifier = Modifier.padding(horizontal = 20.dp),
-            style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.plainSecondary
+            title, modifier = Modifier.padding(horizontal = 20.dp).semantics { heading() },
+            style = settingsHeaderStyle, color = MaterialTheme.colorScheme.onSurface
         )
         Column(Modifier.fillMaxWidth().quizFormCard().padding(horizontal = 20.dp, vertical = verticalPadding)) {
             content()

@@ -112,7 +112,7 @@ struct ReaderSettingsView: View {
     private func detailText(_ text: String) -> some View {
         Text(text)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(JerreaderTheme.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -271,7 +271,7 @@ struct ReaderSettingsView: View {
                 Text(title)
                 Spacer()
                 Text((1 - ReaderInterfaceDefaults.backgroundOpacity(value.wrappedValue)).formatted(.percent.precision(.fractionLength(0))))
-                    .foregroundStyle(.secondary).monospacedDigit()
+                    .foregroundStyle(JerreaderTheme.secondaryText).monospacedDigit()
             }
             Slider(value: Binding(get: { 1 - ReaderInterfaceDefaults.backgroundOpacity(value.wrappedValue) }, set: { value.wrappedValue = $0 }), in: 0...1, step: 0.05)
                 .accessibilityLabel(title)
@@ -441,7 +441,7 @@ struct ReaderSettingsView: View {
                 Text(title)
                 Spacer()
                 Text(valueText)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .monospacedDigit()
             }
             Slider(value: value, in: range, step: 0.1)
@@ -528,7 +528,7 @@ struct ReaderSettingsView: View {
                             .foregroundStyle(.primary)
                         Text("服务商、三语互译与提示词")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                     }
                     Spacer(minLength: JerreaderSpacing.xs)
                     JerreaderSymbol(name: "chevron.forward", size: 14)
@@ -546,15 +546,21 @@ struct ReaderSettingsView: View {
 
             ReaderSettingsDivider()
             VStack(alignment: .leading, spacing: 6) {
-                Picker("窗口打开时点别处", selection: Binding(
-                    get: { ReaderWindowSettings.OutsideTap.resolved(outsideTapRawValue) },
-                    set: { outsideTapRawValue = $0.rawValue }
-                )) {
-                    ForEach(ReaderWindowSettings.OutsideTap.allCases) { option in
-                        Text(option.title).tag(option)
+                // Outside a list the menu does not draw its own title.
+                HStack(spacing: JerreaderSpacing.sm) {
+                    Text("窗口打开时点别处").accessibilityHidden(true)
+                    Spacer(minLength: JerreaderSpacing.xs)
+                    Picker("窗口打开时点别处", selection: Binding(
+                        get: { ReaderWindowSettings.OutsideTap.resolved(outsideTapRawValue) },
+                        set: { outsideTapRawValue = $0.rawValue }
+                    )) {
+                        ForEach(ReaderWindowSettings.OutsideTap.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
                     }
+                    .labelsHidden()
+                    .accessibilityIdentifier("reader-window-outside-tap")
                 }
-                .accessibilityIdentifier("reader-window-outside-tap")
                 detailText("只关闭：这一下不翻页、不出新窗口。")
             }
             .readerSettingsRow()
@@ -765,7 +771,7 @@ struct ReaderEdgeModePicker: View {
             Text(mode == .off ? "轻扫或用上下页按钮翻页。" : mode == .blank
                  ? "仅点按两侧空白处翻页。点到文字仍可查词或翻译。"
                  : "点按两侧翻页，正文中间可查词或翻译。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
         }
     }
 }
@@ -790,7 +796,7 @@ struct ReaderTurnEffectPicker: View {
             .accessibilityLabel("翻页效果")
             Text("正文马上生效，漫画和图片 PDF 重开后生效。选“无动画”，点边缘和按钮直接换页，正文用手指拖仍跟手。滚动阅读、条漫和文字版 PDF 不卷页。开了减少动态效果，仿真翻页改为直接换页；内存较小的设备改用滑动；低电量模式也改用滑动。")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .onChange(of: effect) {
