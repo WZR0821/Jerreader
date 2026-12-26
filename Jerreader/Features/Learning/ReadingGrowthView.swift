@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 struct ReadingGrowthView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -91,6 +92,11 @@ struct ReadingGrowthView: View {
         }
         // Scoped to the report being switched on or off.
         .animation(stateAnimation, value: enabled)
+        .background {
+            if #available(iOS 26.0, *), enabled {
+                LearningHorizontalNavigation().allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
         .navigationTitle("阅读成长报告")
         .onChange(of: selectedBook) { _, _ in weeksAgo = 0 }
         .task(id: WeekTask(request: request, index: weeksAgo)) {
@@ -129,6 +135,40 @@ struct ReadingGrowthView: View {
     }
 }
 
+/// Decide the axis before the vertical report scroll can cancel the drag.
+/// A tap still goes to the date buttons. A cancelled drag settles in place.
+private struct WeekPan: UIGestureRecognizerRepresentable {
+    let changed: (CGFloat) -> Void
+    let ended: (CGFloat, CGFloat) -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let direction = pan.velocity(in: pan.view)
+            return abs(direction.x) > abs(direction.y)
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        let x = pan.translation(in: pan.view).x
+        switch pan.state {
+        case .began, .changed: changed(x)
+        case .ended: ended(x, pan.velocity(in: pan.view).x)
+        case .cancelled, .failed: ended(0, 0)
+        default: break
+        }
+    }
+}
+
 /// The range strip and the report share a fractional position. Only the current
 /// page and the adjacent reports are retained or exposed to gestures.
 private struct WeekCarousel<Header: View>: View {
@@ -161,21 +201,17 @@ private struct WeekCarousel<Header: View>: View {
         }
     }
 
-    private var pan: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onChanged { value in
-                let x = value.translation.width
-                guard abs(x) > abs(value.translation.height) else { return }
-                let blocked = x > 0 ? week >= oldest : week == 0
-                let t = x / travel
-                shift = blocked ? t / (3 + 4 * abs(t)) : min(1, max(-1, t))
-            }
-            .onEnded { value in
-                let x = value.translation.width
-                let flick = abs(x) > 14 && abs(value.velocity.width) > 520 && x * value.velocity.width > 0
-                let turn = abs(x) > abs(value.translation.height) && (abs(x) > travel * 0.25 || flick)
-                move(turn ? (x > 0 ? 1 : -1) : 0)
-            }
+    private func drag(_ x: CGFloat) {
+        guard !reduced else { return }
+        let blocked = x > 0 ? week >= oldest : week == 0
+        let t = x / travel
+        shift = blocked ? t / (3 + 4 * abs(t)) : min(1, max(-1, t))
+    }
+
+    private func settle(_ x: CGFloat, _ velocity: CGFloat) {
+        let flick = abs(x) > 14 && abs(velocity) > 520 && x * velocity > 0
+        let turn = abs(x) > travel * 0.25 || flick
+        move(turn ? (x > 0 ? 1 : -1) : 0)
     }
 
     var body: some View {
@@ -193,7 +229,7 @@ private struct WeekCarousel<Header: View>: View {
             }
         }
         .contentShape(Rectangle())
-        .simultaneousGesture(pan)
+        .gesture(WeekPan(changed: drag, ended: settle))
     }
 
     private var strip: some View {
@@ -260,6 +296,7 @@ private struct ReadingGrowthReport: View {
             LazyVGrid(columns: columns, alignment: .leading, spacing: JerreaderSpacing.sm) {
                 statTile("阅读天数", value: "\(report.readingDays * factor) / 7",
                     icon: "book.closed", tint: JerreaderTheme.gold)
+                    .accessibilityIdentifier("growth-reading-days")
                 statTile("阅读时长", value: String(format: "%.1f 分钟", seconds * Double(factor) / 60),
                     icon: "clock", tint: JerreaderTheme.accent)
                 statTile("书内查询", value: "\(queries) 次",

@@ -2,10 +2,10 @@ import SwiftData
 import SwiftUI
 import UIKit
 
-/// iOS 26 adds a pan anywhere on the page to go back. On a card that
-/// pan means “known”. Keep the leading-edge recognizer and back button.
+/// Reserve horizontal drags for rating a card or paging a report. Only
+/// suspend the iOS 26 content-wide back pan. Edge swipe and Back stay active.
 @available(iOS 26.0, *)
-private struct CardNavigation: UIViewControllerRepresentable {
+struct LearningHorizontalNavigation: UIViewControllerRepresentable {
     final class Controller: UIViewController {
         private weak var suspended: UIGestureRecognizer?
 
@@ -153,7 +153,7 @@ struct ReviewSessionView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
         .background {
             if #available(iOS 26.0, *), phase == .running {
-                CardNavigation().allowsHitTesting(false).accessibilityHidden(true)
+                LearningHorizontalNavigation().allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .jerreaderFocusPage()

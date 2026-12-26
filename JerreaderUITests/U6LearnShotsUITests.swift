@@ -774,38 +774,69 @@ final class U6LearnShotsUITests: U6ShotsCase {
             let heights = ["不认识", "模糊", "认识"].map { button($0).frame.height }
             XCTAssertLessThan((heights.max() ?? 0) - (heights.min() ?? 0), 1)
             shot("Q10", "review-word", "revealed-" + theme, darkToo: true)
-            let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-                .appendingPathComponent("shared/parity/u6-shots-seed.json")
-            guard let raw = try? Data(contentsOf: path),
-                  var seed = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
-                  var days = seed["readingDays"] as? [[String: Any]], var earlier = days.first else {
-                XCTFail("缺少阅读记录样本")
-                return
-            }
-            earlier["daysAgo"] = 16
-            days.append(earlier)
-            seed["readingDays"] = days
-            guard let data = try? JSONSerialization.data(withJSONObject: seed) else { XCTFail("样本编码失败"); return }
-            open("练习", pins: pins, environment: ["JERREADER_U6_SEED": String(decoding: data, as: UTF8.self)])
-            guard tap(element("practice-growth"), "阅读成长报告") else { return }
-            let strip = element("growth-week")
-            guard wait(strip, "周日期") else { return }
-            pause(1.1)
+            guard openWeeklyReport(pins) != nil else { return }
             shot("L16", "reading-growth", "week-" + theme, darkToo: true)
-            if theme == "native" && !dark {
-                let original = strip.label
-                strip.swipeRight()
-                pause(0.8)
-                XCTAssertNotEqual(strip.label, original)
-                shot("L16", "reading-growth", "previous-native")
-                strip.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
-                pause(0.8)
-                XCTAssertEqual(strip.label, original)
-                strip.swipeLeft()
-                pause(0.5)
-                XCTAssertEqual(strip.label, original)
-            }
         }
+    }
+
+    private func openWeeklyReport(_ pins: [String: String]) -> XCUIElement? {
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("shared/parity/u6-shots-seed.json")
+        guard let raw = try? Data(contentsOf: path),
+              var seed = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+              var days = seed["readingDays"] as? [[String: Any]], var earlier = days.first else {
+            XCTFail("缺少阅读记录样本")
+            return nil
+        }
+        earlier["daysAgo"] = 16
+        days.append(earlier)
+        seed["readingDays"] = days
+        guard let data = try? JSONSerialization.data(withJSONObject: seed) else { XCTFail("样本编码失败"); return nil }
+        open("练习", pins: pins, environment: ["JERREADER_U6_SEED": String(decoding: data, as: UTF8.self)])
+        guard tap(element("practice-growth"), "阅读成长报告") else { return nil }
+        let strip = element("growth-week")
+        guard wait(strip, "周日期") else { return nil }
+        pause(1.1)
+        return strip
+    }
+
+    // Separate the gesture check so it can run on its own without retaking
+    // the ten pairs of rating and growth images.
+    func testGrowthWeekSwipe() {
+        XCUIDevice.shared.appearance = .light
+        guard let strip = openWeeklyReport(["appearance.theme-color": "native"]) else { return }
+        let days = element("growth-reading-days")
+        guard wait(days, "本周阅读天数") else { return }
+        func value() -> String { days.label + " " + (days.value as? String ?? "") }
+        let original = strip.label
+        let currentDays = value()
+        print("U6 current week", strip.frame, original, currentDays)
+        strip.swipeRight()
+        pause(0.9)
+        let earlier = strip.label
+        guard earlier != original else { return XCTFail("右滑周条没有进入上一周") }
+        let earlierDays = value()
+        print("U6 previous week", earlier, earlierDays)
+        XCTAssertNotEqual(earlierDays, currentDays)
+        shot("L16", "reading-growth", "previous-native")
+        strip.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        pause(0.8)
+        XCTAssertEqual(strip.label, original)
+        XCTAssertEqual(value(), currentDays)
+        strip.swipeLeft()
+        pause(0.5)
+        XCTAssertEqual(strip.label, original)
+        strip.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5)).tap()
+        pause(0.8)
+        XCTAssertEqual(strip.label, earlier)
+        XCTAssertEqual(value(), earlierDays)
+        let y = days.frame.midY / app.frame.height
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: y))
+        let finish = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: y))
+        start.press(forDuration: 0.08, thenDragTo: finish, withVelocity: .slow, thenHoldForDuration: 0.1)
+        pause(0.8)
+        XCTAssertEqual(strip.label, original)
+        XCTAssertEqual(value(), currentDays)
     }
 
     func testReviewWords() {
