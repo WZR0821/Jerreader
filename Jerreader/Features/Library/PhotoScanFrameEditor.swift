@@ -408,6 +408,8 @@ struct PhotoScanFrameEditor: View {
                 HStack(spacing: 8) { framePresets }
                     .fixedSize(horizontal: true, vertical: false)
                 Menu("调框") { framePresets }
+                    // A menu above its trigger otherwise reverses the bottom bar's order.
+                    .menuOrder(.fixed)
                     .tint(.white)
                     .accessibilityIdentifier("photoFrame.presets")
             }

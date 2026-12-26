@@ -442,7 +442,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
         }
     }
 
-    func testNarrowFramePresets() {
+    func testNarrowFramePresetOrder() {
         XCUIDevice.shared.appearance = .light
         guard let photos = makePhotos(broken: false, count: 1),
               openReview(photos, ["--jerreader-frame-narrow"]) else { return }
@@ -459,6 +459,9 @@ final class U6HomeShotsUITests: U6ShotsCase {
               tap(command("photoFrame.presets", "调框"), "调框"),
               wait(command("photoFrame.full", "整张"), "整张"),
               wait(command("photoFrame.auto", "自动"), "自动") else { return }
+        let automatic = command("photoFrame.auto", "自动")
+        let full = command("photoFrame.full", "整张")
+        XCTAssertLessThan(automatic.frame.midY, full.frame.midY, "调框菜单必须按底栏的顺序显示自动、整张")
         shot("S10", "frame-editor", "menu")
     }
 
