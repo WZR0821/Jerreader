@@ -50,6 +50,20 @@ class ReaderWritingModeInjection {
 // Readium may quote "serif" as a literal family in the inline custom
 // property. A quoted generic name falls back to WebView's default sans.
 internal object JapaneseSerif {
+    // Readium also writes the user preference directly to the root element.
+    // At page load and when preferences change, use the CSSOM value: a
+    // serialized style selector is not reliable with a quoted generic.
+    // Only the live document changes. A publisher font or another user
+    // choice must remain exactly as supplied.
+    val normalizePreference = """
+        const fontKey = '--USER__fontFamily';
+        const family = root.style.getPropertyValue(fontKey).trim().toLowerCase();
+        if ((family === '"serif"' || family === "'serif'") &&
+            (document.getElementById('jerreader-mincho') || /[ぁ-ヿ]/.test(body.textContent.slice(0, 32768)))) {
+          root.style.setProperty(fontKey, 'JerreaderMincho, serif', root.style.getPropertyPriority(fontKey));
+        }
+    """.trimIndent()
+
     private val style = """
         <style id="jerreader-mincho">
         @font-face {font-family:JerreaderMincho;src:local("Noto Serif CJK JP"),local("NotoSerifCJKjp-Regular");
@@ -223,6 +237,7 @@ object ReaderWritingModeCss {
               }
               const body = document.body;
               if (!body) return 'loading';
+              ${JapaneseSerif.normalizePreference}
               return getComputedStyle(body).writingMode || '';
             })()
         """.trimIndent()

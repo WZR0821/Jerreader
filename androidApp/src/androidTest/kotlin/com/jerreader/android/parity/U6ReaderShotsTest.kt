@@ -161,19 +161,34 @@ class U6ReaderShotsTest : U6ShotsCase() {
         }
     }
 
+    private var onClosed: (() -> Unit)? = null
+
+    private fun markUnchanged(source: File, stored: File) {
+        fun stamp(file: File) = com.jerreader.android.library.PublicationIntegrity.capture(file) to
+            if (android.os.Build.VERSION.SDK_INT >= 26) java.nio.file.Files.getLastModifiedTime(file.toPath()) else null
+        val before = listOf(stamp(source), stamp(stored))
+        onClosed = {
+            check(before == listOf(stamp(source), stamp(stored))) { "书签或译文操作改写了原件或书库文件" }
+            println("U6 publication unchanged: "+stored.extension+" "+before.last().first.sha256)
+        }
+    }
+
     private fun leave() {
         reader?.close()
         reader = null
         comic?.close()
         comic = null
         activity = null
+        val verify = onClosed
+        onClosed = null
+        verify?.invoke()
     }
 
     // ----- opening ---------------------------------------------------------------------------------
 
     private fun open(
         book: Book, quick: Boolean = true, answer: U6ReaderAnswer = U6ReaderAnswer.NORMAL, keyless: Boolean = false, slowPages: Boolean = false,
-        encounter: Boolean = false, models: Boolean = false
+        encounter: Boolean = false, models: Boolean = false, verifyImmutable: Boolean = false
     ) {
         leave()
         var bookId = ""
@@ -202,7 +217,9 @@ class U6ReaderShotsTest : U6ShotsCase() {
             pageTranslationService = MockPageTranslationService(
                 streams = slowPages, pieceDelayMillis = if (slowPages) 2_000L else 80L
             )
-            bookId = importService.importPublication(Uri.fromFile(source)).book.id
+            val imported = importService.importPublication(Uri.fromFile(source)).book
+            bookId = imported.id
+            if (verifyImmutable) markUnchanged(source, publicationStore.resolvePublication(imported.publicationFileName))
         }
         val context = instrumentation.targetContext
         if (book == Book.COMIC || book == Book.COMIC_CHINESE) {
@@ -565,6 +582,8 @@ class U6ReaderShotsTest : U6ShotsCase() {
                 const actual = raster(style.fontFamily);
                 return JSON.stringify({family:style.fontFamily, mode:style.writingMode,
                   preference:document.documentElement.style.getPropertyValue('--USER__fontFamily'),
+                  computed:getComputedStyle(document.documentElement).getPropertyValue('--USER__fontFamily'),
+                  style:!!document.getElementById('jerreader-mincho'),
                   equalsSans:actual === raster('sans-serif'), equalsSerif:actual === raster('serif')});
               }
               return null;
@@ -622,12 +641,13 @@ class U6ReaderShotsTest : U6ShotsCase() {
     /** Isolate the font check from the already verified sentence boundaries. */
     @Test
     fun japaneseSerif() = eachAppearance {
-        open(Book.TEXT)
+        open(Book.TEXT, verifyImmutable = true)
         probeFont("horizontal")
         shot("D00", "page-novel")
-        open(Book.VERTICAL)
+        open(Book.VERTICAL, verifyImmutable = true)
         probeFont("vertical")
         shot("D00", "page-vertical")
+        leave()
     }
 
     @Test

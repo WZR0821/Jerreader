@@ -587,7 +587,10 @@ fun JerreaderLibraryApp(
                     if (searchFocused) LibraryToolbarButton(
                         JerreaderIcon.CLOSE,
                         onClick = {
-                            focusManager.clearFocus()
+                            // Removing the focused field can also remove its onFocusChanged
+                            // callback. Restore the header in the same state change.
+                            focusManager.clearFocus(force = true)
+                            searchFocused = false
                             searchQuery = ""
                             searchShown = false
                         },

@@ -142,17 +142,35 @@ class U6HomeShotsTest : U6ShotsCase() {
     /** Focus and dismiss in the grid, then check the dock above the software keyboard. */
     @Test
     fun focusedSearchLayout() = eachAppearance {
+        if (dark && !requested("H08", "dock-search", "results")) return@eachAppearance
         launch()
         if (!dark) {
             if (!openAll("全部小说")) return@eachAppearance
             scroll(-0.26f)
             if (!focusField("搜索框") || !waitFor("取消搜索")) return@eachAppearance
             shot("H07", "all-search", "keyboard")
-            type("雨")
-            shot("H07", "all-search", "results")
+            if (requested("H07", "all-search", "results")) {
+                type("雨")
+                shot("H07", "all-search", "results")
+            }
             type("龘龘")
             shot("H07", "all-search", "empty")
-            if (!tap("取消搜索") || !waitFor("返回书架") || !tap("返回书架")) return@eachAppearance
+            val restored = tap("取消搜索") && waitFor("返回书架")
+            if (restored && (find("取消搜索") != null || !waitFor("排序方式"))) {
+                miss("H07", "cancel did not restore the grid toolbar")
+            }
+            if (!restored || !tap("返回书架")) {
+                val visible = mutableListOf<String>()
+                nodes.findNode { node ->
+                    if (node.isVisibleToUser && node.isClickable) {
+                        (node.contentDescription ?: node.text)?.let { visible += it.toString().take(40) }
+                    }
+                    false
+                }
+                miss("H07", "after cancel: " + visible.take(24).joinToString())
+                // This remains a failure. The dock check starts independently.
+                launch()
+            }
         }
         if (!tap("搜索书籍")) return@eachAppearance
         SystemClock.sleep(1_200)

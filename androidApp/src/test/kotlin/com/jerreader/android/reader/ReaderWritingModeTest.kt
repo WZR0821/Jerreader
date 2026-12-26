@@ -33,6 +33,18 @@ class ReaderWritingModeTest {
         assertSame(chinese, JapaneseSerif.fit(chinese))
     }
 
+    @Test fun quotedGenericSerifUsesTheLivePreferenceOnlyOnJapanesePages() {
+        val rule = JapaneseSerif.normalizePreference
+        assertTrue(rule.contains("getPropertyValue(fontKey)"))
+        assertTrue(rule.contains("family === '\"serif\"'"))
+        assertTrue(rule.contains("family === \"'serif'\""))
+        assertTrue(rule.contains("JerreaderMincho, serif"))
+        assertTrue(rule.contains("getPropertyPriority(fontKey)"))
+        assertTrue(rule.contains("getElementById('jerreader-mincho')"))
+        assertFalse(rule.contains("innerHTML"))
+        assertFalse(rule.contains("sans-serif"))
+    }
+
     private fun styleFor(mode: String): String =
         "<style id=\"${ReaderWritingModeCss.STYLE_ID}\">${ReaderWritingModeCss.css(mode)}</style>"
 
