@@ -959,6 +959,7 @@ struct ReviewPickerView: View {
                             Spacer()
                             if row.due { Text("到期").font(.caption) }
                         }
+                        .contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     .listRowInsets(EdgeInsets(top: 10, leading: 28, bottom: 10, trailing: 28))
                     .listRowBackground(StoreGroupPanel(top: row.id == options.first?.id,

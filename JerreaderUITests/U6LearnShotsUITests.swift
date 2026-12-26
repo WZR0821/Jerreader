@@ -58,31 +58,67 @@ final class U6LearnShotsUITests: U6ShotsCase {
 
     // MARK: 今天 and 练习 (L)
 
-    // A delta run must not walk through unrelated dialogs or repeat existing shots.
+    // Keep the launch-heavy flows independent on a loaded simulator. Never
+    // walk an appearance whose evidence is already complete.
+    private func openNewPracticeCard() {
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "制作练习卡")).firstMatch
+        guard reveal(row, "制作练习卡") else { return }
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        guard wait(app.textFields.firstMatch, "挖空词输入框"),
+              wait(app.textViews.firstMatch, "可编辑题面"),
+              wait(button("保存并练习"), "新卡保存按钮") else { return }
+        pause()
+        shot("L15", "sentence-practice", "new-card")
+    }
+
+    func testRetakePracticeEditor() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["JERREADER_U6_COMPLETED"] != nil)
+        guard needsShot("L15", "sentence-practice", "new-card") else { return }
+        open("练习")
+        if tap(element("practice-cloze"), "原句挖空") { openNewPracticeCard() }
+    }
+
+    func testRetakeSuggestionPage() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["JERREADER_U6_COMPLETED"] != nil)
+        eachAppearance {
+            guard needsShot("L06", "suggestions") else { return }
+            openEmpty()
+            guard tap(element("today-demo"), "看演示"),
+                  tap(element("today-suggestions-open"), "查看"),
+                  wait(element("learning-suggestions"), "整理结果") else { return }
+            shot("L06", "suggestions")
+        }
+    }
+
     func testRetakeLearningRows() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["JERREADER_U6_COMPLETED"] != nil)
-        open("练习")
-        tap(element("practice-cloze"), "原句挖空")
-        let make = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "制作练习卡")).firstMatch
-        if tap(make, "new card"), wait(text("题面，可编辑"), "练习卡编辑器") {
-            pause()
-            shot("L15", "sentence-practice", "new-card")
-        }
         eachAppearance {
-            open(environment: ["JERREADER_U6_VERIFY_ORDER": "1"])
-            if tap(button("AI 整理"), "AI 整理"), wait(button("确认发送"), "organize sheet") {
-                shot("L05", "organize-confirm")
+            if needsShot("L05", "organize-confirm") {
+                open(environment: ["JERREADER_U6_VERIFY_ORDER": "1"])
+                if tap(button("AI 整理"), "AI 整理"), wait(button("确认发送"), "organize sheet") {
+                    shot("L05", "organize-confirm")
+                }
             }
-            open("词句本")
-            if tap(segment("notebook-segments", "句子与台词"), "句子与台词") {
-                pause()
-                shot("N00", "notebook", "sentences", darkToo: true)
+            if needsShot("N00", "notebook", "sentences") {
+                open("词句本")
+                if tap(segment("notebook-segments", "句子与台词"), "句子与台词") {
+                    pause()
+                    shot("N00", "notebook", "sentences", darkToo: true)
+                }
             }
+        }
+    }
+
+    func testRetakeNotebookHistory() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["JERREADER_U6_COMPLETED"] != nil)
+        eachAppearance {
+            guard needsShot("N01", "notebook-filter", "filtered") || needsShot("N05", "notebook-clear-history") else { return }
             open("词句本")
             if tap(element("notebook-filter-menu"), "filter menu"), tap(button("最近查过"), "最近查过") {
                 pause()
                 shot("N01", "notebook-filter", "filtered", darkToo: true)
-                if tap(element("notebook-filter-menu"), "filter menu"), tap(button("清空历史"), "清空历史") {
+                if needsShot("N05", "notebook-clear-history"),
+                   tap(element("notebook-filter-menu"), "filter menu"), tap(button("清空历史"), "清空历史") {
                     pause()
                     shot("N05", "notebook-clear-history")
                 }
@@ -318,11 +354,7 @@ final class U6LearnShotsUITests: U6ShotsCase {
                 back()
             }
             if !dark, needsShot("L15", "sentence-practice", "new-card") {
-                let make = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "制作练习卡")).firstMatch
-                if tap(make, "new card"), wait(text("题面，可编辑"), "练习卡编辑器") {
-                    pause()
-                    shot("L15", "sentence-practice", "new-card")
-                }
+                openNewPracticeCard()
             }
         }
     }
@@ -700,15 +732,28 @@ final class U6LearnShotsUITests: U6ShotsCase {
                 cancel()
             }
             reviewGroup { ("word", "word") }
-            open("练习")
-            tap(element("practice-words"), "词语复习")
-            if reveal(button("重置进度"), "重置进度") {
-                shot("Q11", "review-manage")
-                button("重置进度").tap()
-                if wait(button("确认重置"), "reset alert") {
-                    shot("Q11", "review-reset-confirm")
-                    cancel()
-                }
+            reviewManagement()
+        }
+    }
+
+    func testRetakeReviewManagement() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["JERREADER_U6_COMPLETED"] != nil)
+        eachAppearance {
+            if needsShot("Q11", "review-manage") || needsShot("Q11", "review-reset-confirm") {
+                reviewManagement()
+            }
+        }
+    }
+
+    private func reviewManagement() {
+        open("练习")
+        tap(element("practice-words"), "词语复习")
+        if reveal(button("重置进度"), "重置进度") {
+            shot("Q11", "review-manage")
+            button("重置进度").tap()
+            if wait(button("确认重置"), "reset alert") {
+                shot("Q11", "review-reset-confirm")
+                cancel()
             }
         }
     }
@@ -734,12 +779,20 @@ final class U6LearnShotsUITests: U6ShotsCase {
             shot("Q12", "review-picker")
             if !dark {
                 let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "食べる")).firstMatch
-                guard tap(card, "pick a card"), wait(button("开始复习 · 1 张"), "已选一张卡") else { return }
+                guard reveal(card, "pick a card") else { return }
+                card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                guard wait(button("清空勾选"), "勾选后的清空按钮"),
+                      wait(button("开始复习 · 1 张"), "已选一张卡") else { return }
                 pause()
                 shot("Q12", "review-picker", "checked")
-                if tap(button("语法"), "语法 filter") { pause(); shot("Q12", "review-picker", "grammar") }
+                if tap(button("语法"), "语法 filter") {
+                    pause()
+                    guard wait(button("开始复习 · 1 张"), "跨类别保留一张卡") else { return }
+                    shot("Q12", "review-picker", "grammar")
+                }
                 if tap(button(beginning: "按书"), "按书"), tap(button("春天的河流"), "没有卡片的书"),
-                   wait(text("这个范围内还没有卡片。"), "复习空范围") {
+                   wait(text("这个范围内还没有卡片。"), "复习空范围"),
+                   wait(button("开始复习 · 1 张"), "空范围保留一张卡") {
                     shot("Q12", "review-picker", "empty")
                 }
             }
@@ -789,36 +842,62 @@ final class U6LearnShotsUITests: U6ShotsCase {
 
     func testTranslateWordAndNoAI() {
         eachAppearance {
-            guard needsShot("T02", "translate", "word-added") || needsShot("T02", "translate", "no-ai") else { return }
-            open("翻译")
-            mode("词语")
-            shot("T02", "translate", "word", darkToo: true)
-            enter("serendipity")
-            tap(element("standalone-translate-button"), "翻译")
-            if wait(element("standalone-translation-result"), "word result") {
-                reveal(element("standalone-translation-add"), "加入生词本")
-                shot("T02", "translate", "word-result", darkToo: true)
-                // Scrolling through details can remove the row from the lazy view hierarchy.
-                if needsShot("T02", "translate", "word-result") {
-                    pages("T02", "translate", most: 3)
-                    for _ in 0..<2 {
-                        let add = element("standalone-translation-add")
-                        if add.exists && add.isHittable { break }
-                        if !scroll(down: false) { break }
-                    }
-                }
-                if tap(element("standalone-translation-add"), "加入生词本"), wait(button("已加入生词本"), "已加入生词本") {
-                    shot("T02", "translate", "word-added", darkToo: true)
-                }
+            if needsShot("T02", "translate", "word-added") || needsShot("T02", "translate", "word-result")
+                || needsShot("T02", "translate", "word") || (!dark && needsShot("T02", "translate", "scroll-2")) {
+                translateWordAndAdd()
             }
             guard needsShot("T02", "translate", "no-ai") else { return }
-            open("翻译", pins: ["translation.provider": "directAPI"], environment: ["JERREADER_U6_NO_KEY": "1"])
-            mode("句子")
-            enter("雨がやんだら、散歩に行こう。")
-            tap(element("standalone-translate-button"), "翻译")
-            pause(2)
-            shot("T02", "translate", "no-ai", darkToo: true)
+            translateWithoutKey()
         }
+    }
+
+    func testRetakeTranslationAction() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["JERREADER_U6_COMPLETED"] != nil)
+        eachAppearance {
+            if needsShot("T02", "translate", "word-added") || needsShot("T02", "translate", "word-result") {
+                translateWordAndAdd()
+            }
+        }
+    }
+
+    func testRetakeTranslationWithoutKey() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["JERREADER_U6_COMPLETED"] != nil)
+        eachAppearance {
+            if needsShot("T02", "translate", "no-ai") { translateWithoutKey() }
+        }
+    }
+
+    private func translateWordAndAdd() {
+        open("翻译")
+        mode("词语")
+        shot("T02", "translate", "word", darkToo: true)
+        enter("serendipity")
+        tap(element("standalone-translate-button"), "翻译")
+        if wait(element("standalone-translation-result"), "word result") {
+            reveal(element("standalone-translation-add"), "加入生词本")
+            shot("T02", "translate", "word-result", darkToo: true)
+            // Scrolling through details can remove the row from the lazy view hierarchy.
+            if !dark && needsShot("T02", "translate", "scroll-2") {
+                pages("T02", "translate", most: 3)
+                for _ in 0..<2 {
+                    let add = element("standalone-translation-add")
+                    if add.exists && add.isHittable { break }
+                    if !scroll(down: false) { break }
+                }
+            }
+            if tap(element("standalone-translation-add"), "加入生词本"), wait(button("已加入生词本"), "已加入生词本") {
+                shot("T02", "translate", "word-added", darkToo: true)
+            }
+        }
+    }
+
+    private func translateWithoutKey() {
+        open("翻译", pins: ["translation.provider": "directAPI"], environment: ["JERREADER_U6_NO_KEY": "1"])
+        mode("句子")
+        enter("雨がやんだら、散歩に行こう。")
+        tap(element("standalone-translate-button"), "翻译")
+        pause(2)
+        shot("T02", "translate", "no-ai", darkToo: true)
     }
 
     func testOfflineResources() {

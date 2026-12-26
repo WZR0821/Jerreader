@@ -210,17 +210,23 @@ final class U6ReaderShotsUITests: U6ShotsCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["JERREADER_U6_COMPLETED"] != nil)
         let words = fixture().words
         eachAppearance {
-            open(.text)
-            if openCard(), more() { shot("D17", "card-more") }
-            open(.text, quick: false)
-            if openWord(words.known, in: second, offsets: [12, 30, 48]),
-               press(element("word-window-more"), "word window more") {
-                shot("D32", "word-more")
+            if needsShot("D17", "card-more") {
+                open(.text)
+                if openCard(), more() { shot("D17", "card-more") }
             }
-            open(.comic, keyless: true)
-            if tapBalloon(), more(), comicMenuRow(element("translation-menu-other"), "其他操作") {
-                XCTAssertFalse(button("加入生词本").exists)
-                shot("D28", "comic-card", "other", darkToo: true)
+            if needsShot("D32", "word-more") {
+                open(.text, quick: false)
+                if openWord(words.known, in: second, offsets: [12, 30, 48]),
+                   press(element("word-window-more"), "word window more") {
+                    shot("D32", "word-more")
+                }
+            }
+            if needsShot("D28", "comic-card", "other") {
+                open(.comic, keyless: true)
+                if tapBalloon(), more(), comicMenuRow(element("translation-menu-other"), "其他操作") {
+                    XCTAssertFalse(button("加入生词本").exists)
+                    shot("D28", "comic-card", "other", darkToo: true)
+                }
             }
         }
     }
@@ -588,14 +594,16 @@ final class U6ReaderShotsUITests: U6ShotsCase {
     // MARK: Settings
 
     func testSettings() {
+        let sections = [("阅读方式", "D44", "settings-mode"), ("阅读界面", "D45", "settings-interface"),
+                        ("阅读交互", "D46", "settings-interaction"), ("字体与字号", "D47", "settings-font"),
+                        ("版面", "D48", "settings-layout"), ("背景", "D49", "settings-background"),
+                        ("翻译", "D50", "settings-translation")]
         eachAppearance {
+            guard needsShot("D43", "settings") || sections.contains(where: { needsShot($0.1, $0.2) }) else { return }
             open(.text)
             guard openSettings() else { return }
             shot("D43", "settings")
-            for (title, id, name) in [("阅读方式", "D44", "settings-mode"), ("阅读界面", "D45", "settings-interface"),
-                                      ("阅读交互", "D46", "settings-interaction"), ("字体与字号", "D47", "settings-font"),
-                                      ("版面", "D48", "settings-layout"), ("背景", "D49", "settings-background"),
-                                      ("翻译", "D50", "settings-translation")] {
+            for (title, id, name) in sections {
                 guard needsShot(id, name) else { continue }
                 if title == "阅读界面" {
                     if reveal(element("readerLayout-standard"), title) { shot(id, name) }

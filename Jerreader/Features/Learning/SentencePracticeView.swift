@@ -48,6 +48,8 @@ struct SentencePracticeView: View {
                                 .padding(.top, 4)
                         }
                     }
+                    // The paper background itself does not participate in hit testing.
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.98))
                 .learningStagger(order: LearningStagger.order(of: sentence, in: sentences), active: staggerActive)
