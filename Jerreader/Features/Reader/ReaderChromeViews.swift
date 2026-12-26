@@ -1005,6 +1005,12 @@ struct ReaderBookmarkFlag: View {
     @State private var holding = false
     @State private var from = 10.0
 
+    init(marked: Bool, event: Int, chrome: Bool) {
+        self.marked = marked
+        self.event = event
+        self.chrome = chrome
+    }
+
     private var ink: Color {
         let p = appearance.palette
         switch p.theme {
