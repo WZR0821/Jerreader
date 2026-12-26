@@ -110,6 +110,15 @@ class U6SettingsShotsTest : U6ShotsCase() {
         waitFor("主动度")
     }
 
+    /** The provider list uses a custom row, separate from the daily limit picker. */
+    @Test
+    fun modelMenuPosition() = eachAppearance(false) {
+        openLearningAI()
+        if (tap("学习用的模型") && waitFor("跟随翻译所用的")) {
+            shot("G07", "learning-ai", "model-menu")
+        }
+    }
+
     @Test
     fun learningAI() = eachAppearance {
         openLearningAI()

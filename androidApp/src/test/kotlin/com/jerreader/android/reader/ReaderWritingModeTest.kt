@@ -21,7 +21,12 @@ class ReaderWritingModeTest {
         val served = JapaneseSerif.fit(data)
         assertEquals(original, data.decodeToString())
         assertTrue(served.decodeToString().contains("local(\"Noto Serif CJK JP\")"))
-        assertTrue(served.decodeToString().contains("--USER__fontFamily: serif"))
+        for (family in listOf("serif", "'serif'", "\"serif\"")) {
+            for (gap in listOf("", " ")) {
+                assertTrue(served.decodeToString().contains("--USER__fontFamily:$gap$family"))
+            }
+        }
+        assertTrue(served.decodeToString().contains("--USER__fontFamily:JerreaderMincho,serif !important"))
         assertFalse(served.decodeToString().contains("sans-serif"))
         assertSame(served, JapaneseSerif.fit(served))
         val chinese = original.replace("春の朝", "春天的早晨").toByteArray()

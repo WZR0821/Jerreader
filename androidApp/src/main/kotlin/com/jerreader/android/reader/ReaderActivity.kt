@@ -2429,7 +2429,7 @@ class ReaderActivity : AppCompatActivity() {
                 latestLocatorJson = locatorJson
                 trackDeskPosition(locator)
                 currentProgress = PdfLocatorFormat.readingProgress(
-                    reported = locator.locations.totalProgression ?: currentProgress,
+                    reported = ReaderRulerProgress.reported(locator.locations, singleRulerPosition) ?: currentProgress,
                     position = locator.locations.position,
                     pageCount = if (pdfPublicationOpen) positions.size else 0
                 )
@@ -2659,6 +2659,9 @@ class ReaderActivity : AppCompatActivity() {
         turnAcrossSpine(chapterForTurn(), offset, landOnLast = false)
     }
 
+    private val singleRulerPosition: Boolean
+        get() = !pdfPublicationOpen && readingOrder.size == 1 && positions.size == 1
+
     private fun goToProgress(progress: Double) {
         val clamped = progress.coerceIn(0.0, 1.0)
         // `currentProgress` is left to the position the book reports. Setting
@@ -2668,7 +2671,10 @@ class ReaderActivity : AppCompatActivity() {
         // changed without the page moving at all.
         if (positions.isEmpty()) return
         val index = ((positions.size - 1) * clamped).toInt().coerceIn(0, positions.lastIndex)
-        val target = positions[index]
+        val indexed = positions[index]
+        val target = if (singleRulerPosition) indexed.copy(
+            locations = ReaderRulerProgress.withinResource(indexed.locations, clamped)
+        ) else indexed
         navigateToLocator(target, seekProgression = target.locations.progression)
     }
 

@@ -47,11 +47,15 @@ class ReaderWritingModeInjection {
 // Android WebView may use the sans fallback for CJK under generic serif.
 // Keep Readium in charge of font selection. Override only its explicit
 // generic serif choice, never a publisher font, and never the book file.
+// Readium may quote "serif" as a literal family in the inline custom
+// property. A quoted generic name falls back to WebView's default sans.
 internal object JapaneseSerif {
     private val style = """
         <style id="jerreader-mincho">
         @font-face {font-family:JerreaderMincho;src:local("Noto Serif CJK JP"),local("NotoSerifCJKjp-Regular");
         unicode-range:U+3000-30FF,U+31F0-31FF,U+3400-9FFF,U+F900-FAFF,U+FF00-FFEF}
+        :root[style*='--USER__fontFamily: "serif"'],:root[style*='--USER__fontFamily:"serif"'],
+        :root[style*="--USER__fontFamily: 'serif'"],:root[style*="--USER__fontFamily:'serif'"],
         :root[style*="--USER__fontFamily: serif"],:root[style*="--USER__fontFamily:serif"] {
           --USER__fontFamily:JerreaderMincho,serif !important
         }

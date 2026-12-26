@@ -682,34 +682,46 @@ class U6LearnShotsTest : U6ShotsCase() {
     // ----- 翻译 (T) --------------------------------------------------------------------------------
 
     @Test
-    fun translateSentence() = eachAppearance {
+    fun grammarEditorActions() = eachAppearance {
+        if (!dark) {
+            open("词句本")
+            if (tap("语法") && tap("编辑") && waitFor("保存")) shot("N08", "save-grammar", "edit")
+        }
+        openGrammarSheet(includeMenus = false)
+    }
+
+    private fun openGrammarSheet(includeMenus: Boolean) {
         open("翻译") {
             translationSettings.updateProviderMode(TranslationProviderMode.BACKEND_PROXY)
             translationSettings.updateBackendEndpoint("https://fixture.invalid/translate")
         }
         offlineProxy()
         tap("句子")
-        shot("T02", "translate")
-        if (!dark) {
+        if (includeMenus) shot("T02", "translate")
+        if (includeMenus && !dark) {
             popup("翻译服务：", "T02", "translate", "service-menu")
             popup("原文语言：", "T02", "translate", "source-menu")
             popup("译文语言：", "T02", "translate", "target-menu")
         }
         enter(SENTENCE)
-        if (!dark) shot("T02", "translate", "keyboard")
+        if (includeMenus && !dark) shot("T02", "translate", "keyboard")
         tapInPage("翻译")
-        if (!waitFor("雨停了就去散步吧。")) return@eachAppearance
-        if (reveal("AI 结构分析") == null) return@eachAppearance
-        shot("T02", "translate", "result", darkToo = true)
+        if (!waitFor("雨停了就去散步吧。") || reveal("AI 结构分析") == null) return
+        if (includeMenus) shot("T02", "translate", "result", darkToo = true)
         if (tap("AI 结构分析") && waitFor("语法与结构分析")) {
             reveal("保存到语法知识库")
-            shot("T02", "translate", "analysis", darkToo = true)
+            if (includeMenus) shot("T02", "translate", "analysis", darkToo = true)
             if (tap("保存到语法知识库") && waitFor("保存语法")) shot("N08", "save-grammar")
         }
     }
 
     @Test
+    fun translateSentence() = eachAppearance { openGrammarSheet(includeMenus = true) }
+
+    @Test
     fun translateWordAndNoAI() = eachAppearance {
+        if (!requested("T02", "translate", "word-added") && selectedFrames.isNotEmpty() &&
+            !requested("T02", "translate", "word-result") && !requested("T02", "translate", "no-ai")) return@eachAppearance
         open("翻译") { translationSettings.updateProviderMode(TranslationProviderMode.ON_DEVICE) }
         tap("词语")
         shot("T02", "translate", "word", darkToo = true)
@@ -718,12 +730,12 @@ class U6LearnShotsTest : U6ShotsCase() {
         if (waitFor("加入生词本", 30)) {
             reveal("加入生词本")
             shot("T02", "translate", "word-result", darkToo = true)
-            pages("T02", "translate", 3)
-            for (step in 1..2) {
-                if (find("加入生词本") != null || !scroll(-0.45f)) break
-            }
+            // Scrolling the nested dictionary can move the action above
+            // the viewport. Capture the transition while it is still visible.
             if (tap("加入生词本") && waitFor("已加入生词本")) shot("T02", "translate", "word-added", darkToo = true)
+            if (requested("T02", "translate", "scroll-2")) pages("T02", "translate", 3)
         }
+        if (!requested("T02", "translate", "no-ai")) return@eachAppearance
         val id = providerId
         open("翻译") {
             translationSettings.updateProviderMode(TranslationProviderMode.DIRECT_API)
@@ -748,17 +760,16 @@ class U6LearnShotsTest : U6ShotsCase() {
         pages("T05", "offline-resources")
     }
 
-    /**
-     * 语境查词. iOS reaches it from the reader's sample book; here the debug fixture shows the same sheet on its own
-     * sentence, so the words differ.
-     */
+    /** The same word and sentence as the iOS reader, using the bundled dictionary. */
     @Test
     fun contextualLookup() = eachAppearance {
+        if (!requested("T01", "contextual-lookup", "default") &&
+            (dark || !requested("T01", "contextual-lookup", "scroll-2"))) return@eachAppearance
         val intent = Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
             .putExtra("contextual", true).putExtra("dark", dark)
             .putExtra("word", "匂い").putExtra("wordContext", "図書館の扉を開けると、紙の匂いがふわりと広がった。")
         ActivityScenario.launch<LearningUiFixtureActivity>(intent).use {
-            if (waitUntil(30) { containing("匂い") != null && containing("正在查询") == null &&
+            if (waitUntil(75) { containing("匂い") != null && containing("正在查询") == null &&
                     (containing("加入生词本") != null || containing("取消收藏") != null) }) {
                 pause(600)
                 shot("T01", "contextual-lookup")

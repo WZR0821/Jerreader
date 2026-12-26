@@ -135,6 +135,13 @@ class LearningUiFixtureActivity : ComponentActivity() {
         fixtureGraph = graph
         openedSources.clear()
         lifecycleScope.launch {
+            // The U6 reader has already loaded its offline dictionary before
+            // opening the sheet. A standalone fixture starts in a cold process.
+            if (intent.getBooleanExtra("contextual", false) && intent.hasExtra("wordContext")) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    graph.offlineDictionary.japaneseChinese
+                }
+            }
             // The lookup sheet and the AI pages run on their own: with the learning seed behind them,
             // 食べる would already be in the notebook and the sheet would offer 取消收藏 first.
             val seeded = !intent.getBooleanExtra("empty", false) &&

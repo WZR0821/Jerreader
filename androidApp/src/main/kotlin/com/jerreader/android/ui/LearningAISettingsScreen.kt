@@ -476,16 +476,18 @@ private fun LearningModelRow(
                 )
                 JerreaderUpDownChevron(MaterialTheme.colorScheme.primary, Modifier.padding(start = 4.2.dp).size(13.dp))
             }
-            JerreaderMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                // iOS keeps the check's room in a group only while something in it is checked.
-                fun lead(any: Boolean) = if (any) JerreaderMenuLead.ICON else JerreaderMenuLead.NONE
-                choice("跟随翻译所用的", providerId.isEmpty(), lead(providerId.isEmpty())) { onSelect("", "") }
-                entries.forEach { entry ->
-                    val group = lead(entry.models.any { providerId == entry.id && model == it.id })
-                    JerreaderMenuDivider()
-                    JerreaderMenuHeading(entry.displayName, group)
-                    entry.models.forEach { option ->
-                        choice(option.id, providerId == entry.id && model == option.id, group) { onSelect(entry.id, option.id) }
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = 20.dp)) {
+                JerreaderMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    // iOS keeps the check's room in a group only while something in it is checked.
+                    fun lead(any: Boolean) = if (any) JerreaderMenuLead.ICON else JerreaderMenuLead.NONE
+                    choice("跟随翻译所用的", providerId.isEmpty(), lead(providerId.isEmpty())) { onSelect("", "") }
+                    entries.forEach { entry ->
+                        val group = lead(entry.models.any { providerId == entry.id && model == it.id })
+                        JerreaderMenuDivider()
+                        JerreaderMenuHeading(entry.displayName, group)
+                        entry.models.forEach { option ->
+                            choice(option.id, providerId == entry.id && model == option.id, group) { onSelect(entry.id, option.id) }
+                        }
                     }
                 }
             }

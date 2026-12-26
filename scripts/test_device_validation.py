@@ -35,6 +35,26 @@ class DevicePlans(unittest.TestCase):
             self.assertEqual(android.u6_limit("u6", [test], 240), 240)
         self.assertEqual(android.u6_limit("u6", [selected[-1]], 900), 240)
 
+    def test_u6_frame_filter_never_selects_extra_methods_or_changes_normal_runs(self):
+        env = {"JERREADER_U6_RETAKE": "1"}
+        names = "H11-folder__subfolders,H21-toast__default-dark,G07-learning-ai__model-menu"
+        key = "JERREADER_U6_RETAKE_FRAMES"
+        self.assertEqual(android.u6_frame_args(env), [])
+        self.assertEqual(android.u6_frame_args({**env, key: names}), ["-e", "jerreaderU6RetakeFrames", names])
+        methods = android.u6_round(env)
+        visual = list(android.U6_VISUAL_CHECKS)
+        self.assertEqual([visual[0]] + methods, android.u6_round({**env, key: names}))
+        frames = names + ",D00-page-vertical__default,H07-all-search__keyboard,N08-save-grammar__edit"
+        frames += ",D33-lookup__default,D13-nav-notes__swipe-edit"
+        active = {**env, key: frames, "JERREADER_U6_RETAKE_COMPLETED": ",".join(methods)}
+        self.assertEqual(android.u6_round(active), visual)
+        guard.verify_device_names(guard.ROOT, visual)
+        with self.assertRaises(ValueError):
+            android.u6_round({key: names})
+        for value in [names + "," + names, names + ",", "H11", "../H11-folder__a", "H11-folder__a -e b", "H11-folder__" + "a" * 8192]:
+            with self.assertRaises(ValueError):
+                android.u6_round({**env, key: value})
+
     def test_u6_resume_excludes_only_named_completed_retake_methods(self):
         opts = {"mode": "android-test", "android_scope": "u6"}
         env = {"JERREADER_U6_RETAKE": "1"}

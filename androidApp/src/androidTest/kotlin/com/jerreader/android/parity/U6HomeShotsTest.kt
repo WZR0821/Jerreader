@@ -139,6 +139,38 @@ class U6HomeShotsTest : U6ShotsCase() {
         }
     }
 
+    /** Focus and dismiss in the grid, then check the dock above the software keyboard. */
+    @Test
+    fun focusedSearchLayout() = eachAppearance {
+        launch()
+        if (!dark) {
+            if (!openAll("全部小说")) return@eachAppearance
+            scroll(-0.26f)
+            if (!focusField("搜索框") || !waitFor("取消搜索")) return@eachAppearance
+            shot("H07", "all-search", "keyboard")
+            type("雨")
+            shot("H07", "all-search", "results")
+            type("龘龘")
+            shot("H07", "all-search", "empty")
+            if (!tap("取消搜索") || !waitFor("返回书架") || !tap("返回书架")) return@eachAppearance
+        }
+        if (!tap("搜索书籍")) return@eachAppearance
+        SystemClock.sleep(1_200)
+        val title = soon(6) { find("在读") }
+        val field = editable()
+        if (title == null || field == null || !field.isFocused ||
+            android.graphics.Rect().also(title::getBoundsInScreen).top < 0) {
+            miss("底栏搜索", "在读 heading or focused field not visible")
+        }
+        shot("H08", "dock-search")
+        type("雨")
+        shot("H08", "dock-search", "results", darkToo = true)
+        if (!dark) {
+            type("龘龘")
+            shot("H08", "dock-search", "empty")
+        }
+    }
+
     @Test
     fun allPageSearch() = eachAppearance {
         launch()
@@ -212,11 +244,14 @@ class U6HomeShotsTest : U6ShotsCase() {
 
     @Test
     fun folderBrowser() = eachAppearance {
+        if (dark && selectedFrames.isNotEmpty() && !requested("H11", "folder", "default")) return@eachAppearance
         launch()
         if (openFolder(LibraryShelfKind.BOOKS)) {
             shot("H11", "folder")
-            if (setSwitch("包含子文件夹", true) && waitFor("8 子文件夹/夜の手紙.txt")) {
+            if (setSwitch("包含子文件夹", true) && reveal("8 子文件夹/夜の手紙.txt") != null) {
                 shot("H11", "folder", "subfolders")
+                if (selectedFrames.isNotEmpty()) return@eachAppearance
+                if (find("包含子文件夹") == null) scroll(-0.45f)
                 setSwitch("包含子文件夹", false)
             }
             if (tap("8 子文件夹") && waitFor("上一级")) {
@@ -321,14 +356,22 @@ class U6HomeShotsTest : U6ShotsCase() {
     @Test
     fun editBook() = eachAppearance {
         launch()
-        if (openEditor("月灯りの小径")) {
-            shot("H19", "edit-book")
-            scroll()
-            scroll()
-            shot("H19", "edit-book", "bottom")
-            tap("取消")
+        val mixed = listOf("随笔", "教材", "小说", "あさ", "カメラ", "Apple", "Zebra", "第2卷", "第10卷")
+            .sortedWith(com.jerreader.shared.library.LibraryNaturalOrder)
+        val locale = java.util.Locale.getDefault()
+        if (locale.language != "zh" || mixed != listOf("第2卷", "第10卷", "教材", "随笔", "小说", "Apple", "Zebra", "あさ", "カメラ")) {
+            miss("书架自然排序", "$locale $mixed")
         }
         if (openEditor("月灯りの小径")) {
+            shot("H19", "edit-book")
+            if (!dark && requested("H19", "edit-book", "bottom")) {
+                scroll()
+                scroll()
+                shot("H19", "edit-book", "bottom")
+            }
+            tap("取消")
+        }
+        if (requested("H19", "edit-book", "keyboard") && openEditor("月灯りの小径")) {
             if (focusField("书名输入框")) shot("H19", "edit-book", "keyboard")
             tap("取消")
         }
@@ -343,6 +386,7 @@ class U6HomeShotsTest : U6ShotsCase() {
 
     @Test
     fun batchEdit() = eachAppearance {
+        if (dark && selectedFrames.isNotEmpty() && !requested("H20", "batch-edit", "default")) return@eachAppearance
         launch()
         if (!tap("书架更多操作") || !tapStarting("批量整理小说") || !waitFor("全选")) return@eachAppearance
         shot("H20", "batch-edit")
@@ -397,17 +441,19 @@ class U6HomeShotsTest : U6ShotsCase() {
                 // Keep the emulator display and other tasks untouched.
                 onActivity { main ->
                     val content = main.findViewById<android.view.View>(android.R.id.content)
-                    content.layoutParams = content.layoutParams.apply {
-                        width = (main.resources.displayMetrics.density * 300).toInt()
-                    }
+                    val width = (main.resources.displayMetrics.density * 248).toInt()
+                    val inset = ((content.width - width) / 2).coerceAtLeast(0)
+                    content.setPadding(inset, 0, inset, 0)
+                    content.requestLayout()
                 }
+                instrumentation.waitForIdleSync()
                 if (waitFor("调框") && tap("调框") && waitFor("整张")) {
                     shot("S10", "frame-editor", "menu")
                     back()
                 }
             }
         }
-        if (!dark && openReview(photos, magnifier = true) && tap("调整边框，第 1 页") && waitFor("放大镜")) {
+        if (!dark && selectedFrames.isEmpty() && openReview(photos, magnifier = true) && tap("调整边框，第 1 页") && waitFor("放大镜")) {
             shot("S10", "frame-editor", "dragging")
         }
     }
@@ -423,7 +469,8 @@ class U6HomeShotsTest : U6ShotsCase() {
         if (!openReview(makePhotos(broken = false)) || !tap("继续") || !waitFor("确认照片", 90)) return@eachAppearance
         SystemClock.sleep(2_000)
         shot("S03", "confirm-pages")
-        if (tap("编辑页面") && waitFor("应用", 30)) {
+        if ((selectedFrames.isEmpty() || requested("S06", "page-editor", "default")) &&
+            tap("编辑页面") && waitFor("应用", 30)) {
             SystemClock.sleep(2_000)
             shot("S06", "page-editor")
             if (!dark) {
@@ -688,8 +735,9 @@ class U6HomeShotsTest : U6ShotsCase() {
         folder.deleteRecursively()
         check(folder.mkdirs())
         for (index in 0 until 3) {
-            val bitmap = Bitmap.createBitmap(1_600, 1_200, Bitmap.Config.ARGB_8888)
+            val bitmap = Bitmap.createBitmap(1_200, 900, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
+            canvas.scale(0.75f, 0.75f)
             canvas.drawColor(Color.rgb(54, 40, 32))
             canvas.translate(800f, 600f)
             canvas.rotate(index * 3f - 4f)
@@ -724,7 +772,7 @@ class U6HomeShotsTest : U6ShotsCase() {
     /** 继续 is enabled once every photo is made into a page. */
     private fun waitForPhotos(): Boolean {
         if (!waitFor("校对照片", 30)) return false
-        val ready = soon(90) {
+        val ready = soon(115) {
             var node = find("继续")
             while (node != null && !node.isClickable) node = node.parent
             node?.takeIf { it.isEnabled }

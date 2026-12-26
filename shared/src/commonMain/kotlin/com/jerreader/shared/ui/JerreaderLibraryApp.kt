@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -48,7 +49,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -373,6 +376,8 @@ fun JerreaderLibraryApp(
     val gridState = rememberLazyGridState()
     val isSearchActive = searchQuery.isNotBlank()
     var searchShown by rememberSaveable { mutableStateOf(false) }
+    var searchFocused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     val revealDistance = with(LocalDensity.current) { 32.dp.toPx() }
     val searchScroll = remember(gridState, revealDistance, isSearchActive) {
         object : NestedScrollConnection {
@@ -450,6 +455,7 @@ fun JerreaderLibraryApp(
         backProgress = 0f
         searchQuery = ""
         searchShown = false
+        searchFocused = false
         isLibraryMenuExpanded = false
         allVisible = false
     }
@@ -498,7 +504,7 @@ fun JerreaderLibraryApp(
         bottomBar = bottomBar,
         topBar = {
             if (allVisible) Column(Modifier.fillMaxWidth()) {
-                StoreLintel(if (shelfKind == LibraryShelfKind.BOOKS) StoreTitle.ALL_NOVELS else StoreTitle.ALL_COMICS,
+                if (!searchFocused) StoreLintel(if (shelfKind == LibraryShelfKind.BOOKS) StoreTitle.ALL_NOVELS else StoreTitle.ALL_COMICS,
                     leading = {
                         LibraryToolbarButton(JerreaderIcon.CHEVRON_LEFT, ::leaveGrid,
                             modifier = Modifier.semantics { contentDescription = "返回书架" })
@@ -559,8 +565,14 @@ fun JerreaderLibraryApp(
                     }
                     }
                 }
-                if (searchShown || isSearchActive) Column(Modifier.padding(horizontal = 20.dp)) {
-                    LibrarySearchField(searchQuery) { query ->
+                if (searchShown || isSearchActive || searchFocused) Row(
+                    Modifier.padding(horizontal = 20.dp).then(
+                        if (searchFocused) Modifier.statusBarsPadding().padding(top = 8.dp) else Modifier
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LibrarySearchField(searchQuery, Modifier.weight(1f), { searchFocused = it }) { query ->
                         val wasSearching = searchQuery.isNotBlank()
                         searchQuery = query
                         // The dashboard comes back above 全部小说 when a search is
@@ -572,6 +584,15 @@ fun JerreaderLibraryApp(
                             gridState.requestScrollToItem(0)
                         }
                     }
+                    if (searchFocused) LibraryToolbarButton(
+                        JerreaderIcon.CLOSE,
+                        onClick = {
+                            focusManager.clearFocus()
+                            searchQuery = ""
+                            searchShown = false
+                        },
+                        modifier = Modifier.semantics { contentDescription = "取消搜索" }
+                    )
                 }
                 Spacer(Modifier.padding(bottom = 8.dp))
             }
@@ -915,10 +936,14 @@ fun JerreaderLibraryApp(
 }
 
 @Composable
-private fun LibrarySearchField(value: String, onValueChange: (String) -> Unit) {
-    // iOS uses a filled, rounded search field rather than an outlined one.
+private fun LibrarySearchField(
+    value: String,
+    modifier: Modifier,
+    onFocusChange: (Boolean) -> Unit,
+    onValueChange: (String) -> Unit
+) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         // 2.10.0 (A2): iOS 26's search field is 44 high with a capsule outline.
         shape = RoundedCornerShape(22.dp),
         color = jerreaderPalette.paper
@@ -936,7 +961,7 @@ private fun LibrarySearchField(value: String, onValueChange: (String) -> Unit) {
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
-                modifier = Modifier.weight(1f).padding(vertical = 7.dp),
+                modifier = Modifier.weight(1f).padding(vertical = 7.dp).onFocusChanged { onFocusChange(it.isFocused) },
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 singleLine = true,

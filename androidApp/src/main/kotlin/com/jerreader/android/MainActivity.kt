@@ -683,6 +683,21 @@ class MainActivity : ComponentActivity() {
                     }
                 } }
                 if (searching) {
+                    // HomeBookSearch already consumes IME insets. Avoid also
+                    // panning the entire activity when the dock takes focus.
+                    if (android.os.Build.VERSION.SDK_INT >= 30) {
+                        androidx.compose.runtime.DisposableEffect(window) {
+                            val mask = android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
+                            val previous = window.attributes.softInputMode and mask
+                            fun adjust(value: Int) {
+                                window.attributes = window.attributes.also {
+                                    it.softInputMode = (it.softInputMode and mask.inv()) or value
+                                }
+                            }
+                            adjust(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+                            onDispose { adjust(previous) }
+                        }
+                    }
                     com.jerreader.shared.ui.HomeBookSearch(state.books, dismiss = { searching = false },
                         open = { id -> searching = false; openBook(id) }, cover = { book -> AndroidBookCover(book) })
                 }

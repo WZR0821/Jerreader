@@ -14,6 +14,9 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.jerreader.android.AppGraph
 import com.jerreader.android.JerreaderApplication
 import com.jerreader.android.MainActivity
@@ -105,10 +108,15 @@ abstract class U6ShotsCase {
         androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("jerreaderU6Retake") == "true"
     }
 
+    protected val selectedFrames by lazy {
+        InstrumentationRegistry.getArguments().getString("jerreaderU6RetakeFrames")?.split(',')?.toSet().orEmpty()
+    }
+
     // The delta pass shares the ordinary offline interactions. Avoid writing
     // an unrelated frame, including transient frames captured outside shot().
     protected fun requested(id: String, name: String, state: String): Boolean {
         if (!retake) return true
+        if (selectedFrames.isNotEmpty() && "$id-${name}__$state${if (dark) "-dark" else ""}" !in selectedFrames) return false
         return when (id) {
             "G06" -> state == "service-menu" || state.startsWith("scroll-")
             "G07" -> state in setOf("cap-menu", "model-menu", "reminder")
@@ -128,7 +136,7 @@ abstract class U6ShotsCase {
             "D00", "D02", "D05", "D06", "D16", "D18", "D19", "D20", "D21", "D24", "D28", "D33", "D41" -> true
             "D08" -> state == "return"
             "D12", "D13", "D15" -> true
-            "D25" -> state == "detail"
+            "D25" -> state == "detail" || (state == "card" && selectedFrames.isNotEmpty())
             "D31" -> state == "unknown"
             "D43", "D44", "D45", "D53" -> true
             "D50" -> state == "outside-menu"
@@ -151,6 +159,14 @@ abstract class U6ShotsCase {
         U6ShotsSeed(JSONObject(instrumentation.context.assets.open("u6-shots-seed.json").bufferedReader().readText()))
     }
 
+    // ActivityThread can restore the guest's locale between @Before and
+    // the first composition. Keep the same zh_CN fixture as the iOS runner.
+    private val fixtureLocale = ActivityLifecycleCallback { activity, stage ->
+        if (activity is MainActivity && (stage == Stage.PRE_ON_CREATE || stage == Stage.RESUMED)) {
+            Locale.setDefault(Locale.SIMPLIFIED_CHINESE)
+        }
+    }
+
     @Before
     fun isolate() {
         locale = Locale.getDefault()
@@ -159,10 +175,12 @@ abstract class U6ShotsCase {
         TimeZone.setDefault(TimeZone.getTimeZone(seed.json.getString("timeZone")))
         realGraph = app.graph
         originalGraph = graphField.get(app)
+        ActivityLifecycleMonitorRegistry.getInstance().addLifecycleCallback(fixtureLocale)
     }
 
     @After
     fun restore() {
+        ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(fixtureLocale)
         scenario?.close()
         scenario = null
         graphField.set(app, originalGraph)
@@ -280,21 +298,28 @@ abstract class U6ShotsCase {
         return false
     }
 
-    /** Scrolls down to [label] if need be, then taps it. A heading with the same words is passed over. */
-    // The row title can bubble up to the sheet's click handler. Require the switch
-    // itself to change state before using the input or list that it reveals.
+    // A Compose switch may expose its name on a virtual child and the
+    // checkable action on the parent. Keep both tied to the same row.
     protected fun setSwitch(label: String, checked: Boolean): Boolean {
-        fun toggle() = driver.findNode {
-            it.contentDescription?.toString() == label && it.isCheckable && onScreen(it)
+        fun toggle(): AccessibilityNodeInfo? {
+            val title = find(label) ?: return null
+            val bounds = Rect().also(title::getBoundsInScreen)
+            return driver.findNode { candidate ->
+                if (!candidate.isCheckable || !candidate.isClickable || !onScreen(candidate)) return@findNode false
+                val rect = Rect().also(candidate::getBoundsInScreen)
+                candidate.said(label) || (bounds.centerY() in rect.top until rect.bottom &&
+                    rect.centerX() >= bounds.centerX())
+            }
         }
         val node = reveal(label, ::toggle) ?: return false
         if (node.isChecked == checked) return true
-        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK) &&
+        if (node.isEnabled && node.performAction(AccessibilityNodeInfo.ACTION_CLICK) &&
             poll(5) { toggle()?.takeIf { it.isChecked == checked } } != null) return true
         miss(label, "switch did not change state")
         return false
     }
 
+    /** Scrolls down to [label] if need be, then taps it. A heading with the same words is passed over. */
     protected fun tap(label: String): Boolean = tapFound(label) { findControl { it.said(label) } }
 
     protected fun tapStarting(label: String): Boolean = tapFound(label) {

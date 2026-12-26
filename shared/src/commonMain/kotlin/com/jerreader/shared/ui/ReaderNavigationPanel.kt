@@ -546,17 +546,22 @@ private fun SwipeActionRow(
                         .fillMaxHeight()
                         .width(with(density) { abs(shown).toDp() })
                         .clipToBounds()
-                        .background(if (editing) colors.accent else colors.vermilion)
+                        .semantics { contentDescription = if (editing) "编辑" else "删除" }
                         .clickable {
                             close()
                             if (editing) onEdit?.invoke() else onDelete()
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        if (editing) "编辑" else "删除", color = if (editing) colors.onAccent else Color.White,
-                        style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false
-                    )
+                    Box(
+                        Modifier.size(44.dp).background(colors.accent, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        JerreaderGlyph(
+                            if (editing) JerreaderIcon.PENCIL else JerreaderIcon.TRASH,
+                            colors.onAccent, Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }

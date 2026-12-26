@@ -203,9 +203,10 @@ fun GrammarNoteEditor(draft: GrammarNoteEntity, repository: LearningRecordReposi
           // The iOS sheet's inline bar: 56 tall, its buttons 20 points from the edges.
           Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically) {
-              LearningButton(enabled = !saving, onClick = onClose) { Text("取消") }
+              LearningButton(enabled = !saving, onClick = onClose, kind = LearningButtonKind.TINTED) { Text("取消") }
               Text("保存语法", style = JerreaderLearningType.headline)
-              LearningButton(enabled = !saving && title.isNotBlank() && explanation.isNotBlank(), onClick = {
+              LearningButton(kind = LearningButtonKind.TINTED,
+                  enabled = !saving && title.isNotBlank() && explanation.isNotBlank(), onClick = {
                   saving = true
                   scope.launch {
                       try {

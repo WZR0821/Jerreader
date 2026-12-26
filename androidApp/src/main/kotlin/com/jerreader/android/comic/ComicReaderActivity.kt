@@ -2376,6 +2376,13 @@ private fun ComicFloatingTranslationLayer(
                     if (soundLookup != null) {
                         ComicSoundEntry(lookup = soundLookup)
                     } else {
+                        if (ComicCardLanguages.isAlreadyChinese(success.result)) {
+                            Text(
+                                ComicPageTranslationPolicy.ALREADY_CHINESE,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = jerreaderPalette.secondaryText
+                            )
+                        }
                         if (interfacePreferences.japaneseFuriganaEnabled &&
                             success.result.targetLanguage == LanguageCode.JAPANESE
                         ) {

@@ -264,13 +264,44 @@ U6_RETAKE_METHODS = {
 }
 
 
+# A method can finish while a screenshot still shows a layout problem.
+# Check just that changed control, without repeating the full passing flow.
+U6_VISUAL_CHECKS = {
+    "parity.U6SettingsShotsTest#modelMenuPosition": ("G07-learning-ai__model-menu",),
+    "parity.U6HomeShotsTest#focusedSearchLayout": ("H07-all-search__", "H08-dock-search__"),
+    "parity.U6LearnShotsTest#grammarEditorActions": ("N08-save-grammar__",),
+    "parity.U6ReaderShotsTest#japaneseSerif": ("D00-page-novel__", "D00-page-vertical__"),
+    "parity.U6ReaderShotsTest#lookupDefinition": ("D33-lookup__",),
+    "parity.U6ReaderShotsTest#navigationSwipeButtons": ("D12-nav-bookmarks__swipe", "D13-nav-notes__swipe-"),
+}
+
+
+def u6_frame_args(env):
+    """Optional allowlist of individual missed frames within selected methods."""
+    frames = env.get("JERREADER_U6_RETAKE_FRAMES", "")
+    if not frames:
+        return []
+    names = frames.split(",")
+    if (env.get("JERREADER_U6_RETAKE") != "1" or len(frames) > 8192
+            or len(names) != len(set(names))
+            or not all(re.fullmatch(r"[A-Z][0-9]{2}[a-z]?-[a-z0-9-]+__[a-z0-9-]+", n) for n in names)):
+        raise ValueError("Expected unique U6 frame names without platform suffixes")
+    return ["-e", "jerreaderU6RetakeFrames", frames]
+
+
 def u6_round(env):
+    u6_frame_args(env)
     if env.get("JERREADER_U6_RETAKE") != "1":
         return list(U6_ROUND)
     selected = [U6_FIFTY] + [
         f"parity.U6{area}ShotsTest#{method}"
         for area, methods in U6_RETAKE_METHODS.items() for method in methods.split()
     ]
+    frames = env.get("JERREADER_U6_RETAKE_FRAMES", "").split(",")
+    extras = [test for test, prefixes in U6_VISUAL_CHECKS.items()
+              if any(frame.startswith(prefixes) for frame in frames)]
+    if extras:
+        selected = extras + selected
     # A safety stop can leave a partial run. Omit only explicitly listed,
     # previously verified methods. Neither the order nor the limits change.
     completed = env.get("JERREADER_U6_RETAKE_COMPLETED", "")
@@ -1077,6 +1108,7 @@ def main():
             book_extra = ["-e", "jerreaderRealRubyBytes", str(real_ruby_book.stat().st_size)] if named_book else []
             if scope == "u6" and os.environ.get("JERREADER_U6_RETAKE") == "1":
                 book_extra += ["-e", "jerreaderU6Retake", "true"]
+                book_extra += u6_frame_args(os.environ)
             named_photos = scope == "classes" and photo_folder
             if named_photos:
                 command(["shell", "rm", "-rf", PHOTO_DIR_DEVICE_PATH], timeout=60)
