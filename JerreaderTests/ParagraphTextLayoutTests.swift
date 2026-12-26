@@ -38,7 +38,7 @@ final class ParagraphTextLayoutTests: XCTestCase {
 
     func testWideningChineseTranslationReflowsWithoutChangingSelection() throws {
         let text = "译文，不出自任何书籍，只用来让浮窗里的文字多过一屏。"
-        let view = laidOut(text, language: .simplifiedChinese, wrapChineseTranslation: true)
+        let view = laidOut(text, language: .simplifiedChinese)
         let target = (text as NSString).range(of: "浮")
         view.selectedRange = target
         let range = try XCTUnwrap(view.selectedTextRange)
@@ -53,6 +53,75 @@ final class ParagraphTextLayoutTests: XCTestCase {
         XCTAssertEqual(view.selectedRange, target)
         XCTAssertEqual(view.attributedText.string, text)
         XCTAssertTrue(view.isSelectable && !view.isEditable)
+    }
+
+    /// Same samples as the macOS comparison, laid out by the actual selectable iOS text view.
+    func testChineseTranslationBreaksKeepPunctuationWordsAndNumbersTogether() throws {
+        let samples = [
+            "译文，不出自任何书籍，只用来让浮窗里的文字多过一屏。译文，不出自任何书籍，只用来让浮窗里的文字多过一屏。",
+            "他说：“你好，Elizabeth Bennet。”然后离开了图书馆，走进雨里；没有人知道他去了哪里，连Mr. Darcy也不知道……",
+            "第一章里提到的《早晨的图书馆》，是1998年出版的（初版印了3,000册），后来在Amazon上卖得很好。"
+        ]
+        let forbiddenHead = Set("，。、；：？！”’）》」』】…%")
+        let forbiddenTail = Set("“‘（《「『【")
+        let tokens = try NSRegularExpression(pattern: #"[A-Za-z]+|[0-9]+(?:,[0-9]{3})*"#)
+        let fonts = [
+            UIFont(name: "PingFangSC-Regular", size: 16.5) ?? UIFont.systemFont(ofSize: 16.5),
+            JerreaderParagraphLayout.font(for: .large, maximumPointSize: nil)
+        ]
+        for font in fonts {
+            for text in samples {
+                let view = laidOut(text, language: .simplifiedChinese, fontOverride: font)
+                let style = try XCTUnwrap(view.textStorage.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+                XCTAssertEqual(style.lineBreakMode, .byWordWrapping)
+                XCTAssertEqual(style.alignment, .justified)
+                let full = NSRange(location: 0, length: view.textStorage.length)
+                let protected = tokens.matches(in: text, range: full).map(\.range)
+                for width in 200...340 {
+                    let lines = try paragraphLines(view, width: CGFloat(width))
+                    let context = "\(font.fontName) \(font.pointSize)pt width=\(width)"
+                    XCTAssertEqual(lines.joined(), text, context)
+                    XCTAssertGreaterThan(lines.count, 1, context)
+                    var boundary = 0
+                    for (previous, next) in zip(lines, lines.dropFirst()) {
+                        boundary += previous.utf16.count
+                        let detail = "\(context) \(previous)｜\(next)"
+                        let head = try XCTUnwrap(next.first(where: { !$0.isWhitespace }), detail)
+                        let tail = try XCTUnwrap(previous.last(where: { !$0.isWhitespace }), detail)
+                        XCTAssertFalse(forbiddenHead.contains(head), "行首标点 \(detail)")
+                        XCTAssertFalse(forbiddenTail.contains(tail), "行尾开括号 \(detail)")
+                        XCTAssertFalse(protected.contains { $0.location < boundary && boundary < NSMaxRange($0) },
+                                       "英文或数字断开 \(detail)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Hold the string, font and language fixed while changing only the width history.
+    /// Also log the isolated suffix, as it lacks the preceding Mock and the earlier lines.
+    func testD26TranslationLayoutBeforeAndAfterWidening() throws {
+        let sentence = "这是一段为了检查窗口滚动而写的很长的 Mock 译文，不出自任何书籍，只用来让浮窗里的文字多过一屏。"
+        let text = "这是 Mock 翻译结果，用于离线开发与界面测试。" + String(repeating: sentence, count: 7)
+        let view = laidOut(text, language: .simplifiedChinese, initialWidth: 288)
+        func report(_ label: String, _ view: JerreaderParagraphTextView, _ width: CGFloat) throws -> [String] {
+            let lines = try paragraphLines(view, width: width)
+            print("E4 \(label) bounds=\(view.bounds.width) container=\(view.textContainer.size.width) "
+                  + "insets=\(view.textContainerInset) padding=\(view.textContainer.lineFragmentPadding) "
+                  + "dot=\(view.showsStreamingDot) selected=\(view.selectedRange) lines=\(lines)")
+            return lines
+        }
+        _ = try report("initial", view, 288)
+        _ = try report("drag", view, 312)
+        let widened = try report("released", view, 317)
+        let fresh = try report("fresh", laidOut(text, language: .simplifiedChinese, initialWidth: 317), 317)
+        XCTAssertEqual(widened, fresh, "Same width must give the same lines after resizing")
+        let short = "译文，不出自任何书籍，只用来让浮窗里的文字多过一屏。"
+        let isolated = laidOut(String(repeating: short, count: 2), language: .simplifiedChinese, initialWidth: 317)
+        _ = try report("isolated", isolated, 317)
+        _ = try report("no language attribute", laidOut(text, language: nil, initialWidth: 317), 317)
+        let streaming = laidOut(text, language: .simplifiedChinese, isStreaming: true, initialWidth: 317)
+        _ = try report("dot", streaming, 317)
     }
 
     func testLatinTextKeepsARaggedEdge() {
@@ -153,9 +222,11 @@ final class ParagraphTextLayoutTests: XCTestCase {
         maximumPointSize: CGFloat? = nil,
         dynamicTypeSize: DynamicTypeSize = .large,
         isStreaming: Bool = false,
-        wrapChineseTranslation: Bool = false
+        fontOverride: UIFont? = nil,
+        initialWidth: CGFloat? = nil
     ) -> JerreaderParagraphTextView {
-        let font = JerreaderParagraphLayout.font(for: dynamicTypeSize, maximumPointSize: maximumPointSize)
+        let width = initialWidth ?? Self.width
+        let font = fontOverride ?? JerreaderParagraphLayout.font(for: dynamicTypeSize, maximumPointSize: maximumPointSize)
         let view = JerreaderParagraphTextView()
         view.attributedText = JerreaderParagraphLayout.attributedText(
             text,
@@ -163,21 +234,49 @@ final class ParagraphTextLayoutTests: XCTestCase {
             furigana: furigana,
             language: language,
             lineSpacing: 5,
-            reservesStreamingDot: isStreaming,
-            wrapChineseTranslation: wrapChineseTranslation
+            reservesStreamingDot: isStreaming
         )
         view.dotFont = font
         view.showsStreamingDot = isStreaming
-        let size = view.sizeThatFits(CGSize(width: Self.width, height: .greatestFiniteMagnitude))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: Self.width + 40, height: size.height + 40))
+        let size = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width + 40, height: size.height + 40))
         window.backgroundColor = .white
         window.overrideUserInterfaceStyle = .light
-        view.frame = CGRect(x: 20, y: 20, width: Self.width, height: ceil(size.height))
+        view.frame = CGRect(x: 20, y: 20, width: width, height: ceil(size.height))
         window.addSubview(view)
         window.isHidden = false
         windows.append(window)
         view.layoutIfNeeded()
         return view
+    }
+
+    /// All fixtures here are single paragraphs. Reading layoutManager on a TextKit 2
+    /// view would change its engine, so consult the active engine's own line ranges.
+    private func paragraphLines(_ view: JerreaderParagraphTextView, width: CGFloat) throws -> [String] {
+        let size = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        view.frame.size = CGSize(width: width, height: ceil(size.height))
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.textContainer.size.width, width, accuracy: 0.5)
+        var ranges: [NSRange] = []
+        if let manager = view.textLayoutManager {
+            _ = manager.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
+                ranges.append(contentsOf: fragment.textLineFragments.map(\.characterRange))
+                return true
+            }
+        } else {
+            let manager = view.layoutManager
+            let glyphs = manager.glyphRange(for: view.textContainer)
+            manager.enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, glyphs, _ in
+                ranges.append(manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil))
+            }
+        }
+        let text = view.textStorage.string
+        let lines = try ranges.filter { $0.length > 0 }.map { range in
+            let indices = try XCTUnwrap(Range(range, in: text))
+            return String(text[indices])
+        }
+        XCTAssertEqual(lines.joined(), text, "Incomplete line ranges at \(width) pt")
+        return lines
     }
 
     /// One rect a line, as the selection would draw them, in the view.

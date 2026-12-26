@@ -476,15 +476,17 @@ final class U6ReaderShotsUITests: U6ShotsCase {
 
     func testCardLongAndResize() {
         eachAppearance {
-            open(.text, extra: ["--jerreader-mock-long-translation"])
+            open(.text, extra: ["--jerreader-mock-long-translation", "--jerreader-d26-layout"])
             guard openCard() else { return }
             shot("D24", "card-long")
+            recordTranslationLayout("D24")
             let handle = element("window-resize-handle")
             guard wait(handle, "resize handle") else { return }
             let outward: CGFloat = handle.frame.midX > app.frame.width / 2 ? 1 : -1
             drag(handle, dx: 60 * outward, dy: 110)
             shot("D26", "card-resize")
-            if !dark {
+            recordTranslationLayout("D26")
+            if !dark && needsShot("D26", "card-resize", "small") {
                 let again = element("window-resize-handle")
                 if wait(again, "resize handle") {
                     drag(again, dx: -130 * outward, dy: -200)
@@ -492,6 +494,22 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                 }
             }
         }
+    }
+
+    private func recordTranslationLayout(_ stage: String) {
+        let body = app.textViews.matching(NSPredicate(format: "label CONTAINS %@", "不出自任何书籍")).firstMatch
+        guard body.waitForExistence(timeout: 5), let trace = body.value as? String,
+              trace.hasPrefix("E4 container="), trace.contains("浮窗@") else {
+            miss(stage, "缺少译文实际排版数据")
+            return
+        }
+        let label = "\(stage)-layout-\(dark ? "dark" : "light")"
+        let report = "\(label) textViewFrame=\(body.frame)\n\(trace)"
+        print(report)
+        let attachment = XCTAttachment(string: report)
+        attachment.name = label
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func drag(_ handle: XCUIElement, dx: CGFloat, dy: CGFloat) {

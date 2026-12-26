@@ -1752,8 +1752,6 @@ struct JerreaderParagraphText: UIViewRepresentable {
     var highlightRanges: [NSRange] = []
     /// A highlight that lies below the scroll view's window is scrolled in.
     var scrollsHighlightIntoView = false
-    /// Let short Chinese translation lines take another character before justification.
-    var wrapChineseTranslation = false
     /// A single tap on the text with nothing selected: the UTF-16 offset of
     /// the character under the finger, nil on empty space. Not set: taps are
     /// not watched.
@@ -1804,7 +1802,6 @@ struct JerreaderParagraphText: UIViewRepresentable {
         let isStreaming: Bool
         let pointSize: CGFloat
         let lineSpacing: CGFloat
-        let wrapChineseTranslation: Bool
     }
 
     func makeCoordinator() -> Coordinator {
@@ -1837,8 +1834,7 @@ struct JerreaderParagraphText: UIViewRepresentable {
             language: language,
             isStreaming: isStreaming,
             pointSize: font.pointSize,
-            lineSpacing: lineSpacing,
-            wrapChineseTranslation: wrapChineseTranslation
+            lineSpacing: lineSpacing
         )
         if context.coordinator.shown != shown {
             context.coordinator.shown = shown
@@ -1849,8 +1845,7 @@ struct JerreaderParagraphText: UIViewRepresentable {
                 furigana: furigana,
                 language: language,
                 lineSpacing: lineSpacing,
-                reservesStreamingDot: isStreaming,
-                wrapChineseTranslation: wrapChineseTranslation
+                reservesStreamingDot: isStreaming
             )
             view.dotFont = font
             view.setNeedsLayout()
@@ -1946,15 +1941,14 @@ enum JerreaderParagraphLayout {
         font: UIFont,
         furigana: Bool,
         justified: Bool,
-        lineSpacing: CGFloat,
-        wrapByCharacter: Bool = false
+        lineSpacing: CGFloat
     ) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         if justified {
             style.alignment = .justified
             style.lineBreakStrategy = []
-            // Leave the string and its UTF-16 selection/highlight offsets intact.
-            if wrapByCharacter { style.lineBreakMode = .byCharWrapping }
+            // Preserve punctuation rules and Latin word boundaries in mixed CJK paragraphs.
+            style.lineBreakMode = .byWordWrapping
         } else {
             style.alignment = .natural
         }
@@ -1978,8 +1972,7 @@ enum JerreaderParagraphLayout {
         furigana: Bool,
         language: LanguageCode?,
         lineSpacing: CGFloat,
-        reservesStreamingDot: Bool,
-        wrapChineseTranslation: Bool = false
+        reservesStreamingDot: Bool
     ) -> NSAttributedString {
         // Reserve the ruby band only when a reading will actually be drawn.
         // Use the same segmentation for sizing and rendering the paragraph.
@@ -1989,8 +1982,7 @@ enum JerreaderParagraphLayout {
             font: font,
             furigana: hasReadings,
             justified: isMostlyCJK(text),
-            lineSpacing: lineSpacing,
-            wrapByCharacter: wrapChineseTranslation && !furigana && language == .simplifiedChinese
+            lineSpacing: lineSpacing
         )
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font,
@@ -2121,7 +2113,14 @@ final class JerreaderParagraphTextView: UITextView {
     override var accessibilityValue: String? {
         get {
 #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("--jerreader-check-ink-selection") {
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("--jerreader-d26-layout"),
+               arguments.contains("--jerreader-mock-translation-ui-test"),
+               arguments.contains("--jerreader-mock-long-translation"),
+               textStorage.string.contains("译文，不出自任何书籍，只用来让浮窗") {
+                return d26LayoutReport()
+            }
+            if arguments.contains("--jerreader-check-ink-selection") {
                 let selected = selectedRange
                 return selected.location != NSNotFound && selected.length > 0 && selected.length < textStorage.length
                     ? "partial-\(selected.length)" : "no-partial-selection"
@@ -2131,6 +2130,68 @@ final class JerreaderParagraphTextView: UITextView {
         }
         set {}
     }
+
+#if DEBUG
+    /// Read the live, settled view. Accessing UITextView.layoutManager here would
+    /// switch a TextKit 2 view to TextKit 1 and invalidate the observation.
+    private func d26LayoutReport() -> String {
+        let source = textStorage.string as NSString
+        let all = NSRange(location: 0, length: source.length)
+        let languageKey = NSAttributedString.Key(kCTLanguageAttributeName as String)
+        let rubyKey = NSAttributedString.Key(kCTRubyAnnotationAttributeName as String)
+        let padding = textContainer.lineFragmentPadding
+        var log = [
+            "E4 container=\(textContainer.size.width) usable=\(textContainer.size.width - 2 * padding) "
+                + "bounds=\(bounds.width) inset=\(textContainerInset) padding=\(padding) "
+                + "exclusions=\(textContainer.exclusionPaths.count) TextKit=\(textLayoutManager == nil ? 1 : 2)",
+            "selection=\(selectedRange) detectors=\(dataDetectorTypes.rawValue) "
+                + "preferred=\(Locale.preferredLanguages.first ?? "-") UTF16=\(source.length)",
+            "streaming=\(showsStreamingDot) dotHidden=\(dot.isHidden) dotFrame=\(dot.frame) "
+                + "thinSpace=\(source.range(of: "\u{2009}")) attachment=\(source.range(of: "\u{FFFC}"))"
+        ]
+        textStorage.enumerateAttributes(in: all, options: []) { attributes, run, _ in
+            let font = attributes[.font] as? UIFont
+            let style = attributes[.paragraphStyle] as? NSParagraphStyle
+            let keys = attributes.keys.map(\.rawValue).sorted().joined(separator: ",")
+            let language = attributes[languageKey] as? String ?? "unspecified"
+            let mode = style.map { String($0.lineBreakMode.rawValue) } ?? "-"
+            log.append("run=\(run) lang=\(language) font=\(font?.fontName ?? "-")@\(font?.pointSize ?? 0) "
+                + "mode=\(mode) strategy=\(style?.lineBreakStrategy.rawValue ?? 0) "
+                + "highlight=\(attributes[.backgroundColor] != nil) link=\(attributes[.link] != nil) "
+                + "ruby=\(attributes[rubyKey] != nil) keys=\(keys)")
+        }
+
+        // UITextInput's word spans are evidence about its tokenizer, not a claim
+        // about private line-break rules. Report the rendered lines independently.
+        func unit(at index: Int, _ granularity: UITextGranularity) -> String {
+            guard let pos = position(from: beginningOfDocument, offset: index),
+                  let range = tokenizer.rangeEnclosingPosition(pos, with: granularity, inDirection: .storage(.forward))
+            else { return "unavailable" }
+            let start = offset(from: beginningOfDocument, to: range.start)
+            let end = offset(from: beginningOfDocument, to: range.end)
+            return "\(start)..<\(end) \(text(in: range) ?? "")"
+        }
+        func glyphOrigin(at index: Int) -> String {
+            guard let start = position(from: beginningOfDocument, offset: index),
+                  let end = position(from: start, offset: 1),
+                  let range = textRange(from: start, to: end) else { return "unavailable" }
+            return String(describing: firstRect(for: range).origin)
+        }
+        var search = all
+        while search.length > 0 {
+            let match = source.range(of: "浮窗", options: [], range: search)
+            guard match.location != NSNotFound else { break }
+            let i = match.location
+            let before = unit(at: max(0, i - 1), .line)
+            let after = unit(at: i, .line)
+            log.append("浮窗@\(i) 让=\(glyphOrigin(at: max(0, i - 1))) 浮=\(glyphOrigin(at: i)) 窗=\(glyphOrigin(at: i + 1)) "
+                + "words=[\(unit(at: i, .word))][\(unit(at: i + 1, .word))] "
+                + "line=\(before)" + (before == after ? "" : " | \(after)"))
+            search = NSRange(location: NSMaxRange(match), length: source.length - NSMaxRange(match))
+        }
+        return log.joined(separator: "\n")
+    }
+#endif
 
     /// Debug builds with `--jerreader-mock-alignment-ui-test`: the value is
     /// "index:x,y,w,h;..." of every character in screen points.

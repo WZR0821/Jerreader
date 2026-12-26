@@ -3177,8 +3177,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                         isStreaming: isStreaming,
                         accessibilityText: isAlreadyChinese ? "已是中文，原文：\(text)" : "译文：\(text)",
                         highlightRanges: highlights,
-                        scrollsHighlightIntoView: true,
-                        wrapChineseTranslation: !isAlreadyChinese
+                        scrollsHighlightIntoView: true
                     )
                 }
             }
