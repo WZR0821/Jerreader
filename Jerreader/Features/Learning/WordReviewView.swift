@@ -243,6 +243,8 @@ struct ReviewSessionView: View {
                 deck(item)
                 pinnedControls(item)
             }
+            // Let the last grade scroll fully above the floating dock after the drag settles.
+            .padding(.bottom, dockInset)
             .id(item.id)
             .disabled(locked)
         }
