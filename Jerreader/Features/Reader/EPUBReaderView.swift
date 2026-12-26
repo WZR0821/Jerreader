@@ -99,26 +99,31 @@ struct EPUBReaderScreen: View {
         model.isComicBook ? "comic" : (model.book.format == .pdf ? "pdf" : "novel")
     }
 
-    var body: some View {
+    @ViewBuilder
+    private var readerPageLayers: some View {
+        // Only the layout mode moves the page: showing or hiding the bars
+        // in the immersive layout must never make Readium paginate again.
+        readerContent
+            .transaction { $0.animation = nil }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .padding(.top, reservesChromeSpace ? topChromeHeight : 0)
+            .padding(.bottom, reservesChromeSpace ? bottomChromeHeight : 0)
+
+        rulerLayers
+
+        ReaderBookmarkFlag(marked: model.isCurrentLocationBookmarked,
+                           event: bookmarkEvent,
+                           chrome: model.isChromeVisible)
+            .id(model.bookmarkPageKey)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .zIndex(1.5)
+    }
+
+    private var readerLayers: some View {
         ZStack {
-            // Only the layout mode moves the page: showing or hiding the bars
-            // in the immersive layout must never make Readium paginate again.
-            readerContent
-                .transaction { $0.animation = nil }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .padding(.top, reservesChromeSpace ? topChromeHeight : 0)
-                .padding(.bottom, reservesChromeSpace ? bottomChromeHeight : 0)
-
-            rulerLayers
-
-            ReaderBookmarkFlag(marked: model.isCurrentLocationBookmarked,
-                               event: bookmarkEvent,
-                               chrome: model.isChromeVisible)
-                .id(model.bookmarkPageKey)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-                .zIndex(1.5)
+            readerPageLayers
 
             // Each bar fades and slides on its own (see `readerChrome`); the
             // pair stops taking touches and leaves VoiceOver as one.
@@ -217,6 +222,10 @@ struct EPUBReaderScreen: View {
                     .zIndex(4)
             }
         }
+    }
+
+    private var animatedReader: some View {
+        readerLayers
         // The follow-up field's keyboard must not resize the page, which
         // would make Readium paginate again; the card moves above the
         // keyboard by itself (ReaderTranslationLayer).
@@ -257,6 +266,10 @@ struct EPUBReaderScreen: View {
             reduceMotion ? nil : JerreaderMotion.stateChange,
             value: model.comicPageTranslation
         )
+    }
+
+    var body: some View {
+        animatedReader
         // 整页翻译这一页？ (2.5.0): a sheet, not an alert, so the count of
         // what is sent fills in once the page has been read (an alert keeps
         // the message it opened with). Pulling it down is 取消.
