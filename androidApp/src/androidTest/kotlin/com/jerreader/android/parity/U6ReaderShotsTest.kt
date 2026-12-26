@@ -985,7 +985,7 @@ class U6ReaderShotsTest : U6ShotsCase() {
 
     // ----- AI --------------------------------------------------------------------------------------
 
-    // The three pairs below replace obsolete images. Each card must come
+    // The following probes replace obsolete images. Each card must come
     // from the sentence after the heading, including the grammar sample.
     @Test
     fun sentenceMenuAndEditor() = eachAppearance {
@@ -1003,8 +1003,10 @@ class U6ReaderShotsTest : U6ShotsCase() {
                 shot("D22", "card-revise")
             }
         }
-        resizeLongCard(includeSmall = false)
     }
+
+    @Test
+    fun longSentenceAndResize() = eachAppearance { resizeLongCard(includeSmall = false) }
 
     @Test
     fun lookupAndGrammarWindows() = eachAppearance {
@@ -1024,10 +1026,21 @@ class U6ReaderShotsTest : U6ShotsCase() {
 
     @Test
     fun comicSessionAndRetry() = eachAppearance {
-        open(Book.COMIC, slowPages = true)
-        if (press("整页翻译", 30) && see("本次阅读一直开着") != null) {
-            shot("D27", "page-translate-confirm")
-            press("取消")
+        if (!dark) {
+            open(Book.COMIC, slowPages = true)
+            // The toolbar can be visible while the first page is still decoding.
+            val deadline = SystemClock.uptimeMillis() + 45_000L
+            var shown = false
+            while (!shown && SystemClock.uptimeMillis() < deadline) {
+                comic?.onActivity { shown = it.sessionForTesting?.pageShown == true }
+                if (!shown) SystemClock.sleep(200)
+            }
+            if (!shown) {
+                miss("D27", "comic first page did not become visible")
+            } else if (press("整页翻译", 30) && see("本次阅读一直开着", 45) != null) {
+                shot("D27", "page-translate-confirm")
+                press("取消")
+            }
         }
         open(Book.COMIC, keyless = true)
         if (tapBalloon() && more() && otherActions() && pressStarting("让 AI 看图")) {

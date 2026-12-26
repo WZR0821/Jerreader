@@ -75,11 +75,12 @@ internal fun ComicVisionPanel(session: ComicReaderSession, card: ComicCardState,
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            // 10 between the body's items, so 12 under the translation.
-            .padding(top = 2.dp)
+            // Keep both the original translation and the action clear of the
+            // scroll fades, even when the balloon leaves only a short window.
+            .padding(top = if (vision is ComicVisionPhase.Failed) 0.dp else 2.dp)
             .then(if (vision is ComicVisionPhase.Failed) Modifier else Modifier.bringIntoViewRequester(requester))
             .background(fill, shape)
-            .padding(12.dp),
+            .padding(horizontal = 12.dp, vertical = if (vision is ComicVisionPhase.Failed) 6.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         when (vision) {
@@ -113,7 +114,7 @@ internal fun ComicVisionPanel(session: ComicReaderSession, card: ComicCardState,
                     )
                 }
             }
-            is ComicVisionPhase.Failed -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            is ComicVisionPhase.Failed -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(vision.message, fontSize = 13.sp, lineHeight = 17.sp, color = palette.secondaryText)
                 TranslationCardTextButton(
                     title = "重试",

@@ -281,6 +281,8 @@ fun TranslationCard(
     selectionEntries: List<TranslationMenuEntry> = emptyList(),
     /** What was opened from 更多 that belongs under the translation in every phase (a comic's 让 AI 看图). */
     belowTranslation: (@Composable () -> Unit)? = null,
+    /** The inline failure panel already includes spacing below its retry button. */
+    compactFailure: Boolean = false,
     /** Persisted favourite state (matches iOS); null falls back to local state. */
     isFavorited: Boolean? = null,
     /** Whether the source sentence is being read aloud (matches iOS). */
@@ -445,6 +447,7 @@ fun TranslationCard(
                 loadingTitle = loadingTitle,
                 translationContent = translationContent,
                 belowTranslation = belowTranslation,
+                compactFailure = compactFailure,
                 isRetryCoolingDown = isRetryCoolingDown,
                 onRetry = onRetry,
                 onOpenSettings = onOpenSettings,
@@ -784,6 +787,7 @@ private fun TranslationCardBody(
     loadingTitle: String,
     translationContent: (@Composable (TranslationCardState.Success) -> Unit)?,
     belowTranslation: (@Composable () -> Unit)?,
+    compactFailure: Boolean,
     isRetryCoolingDown: Boolean,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -814,11 +818,14 @@ private fun TranslationCardBody(
             .steppedWindowText(LocalReaderWindowSized.current)
             .padding(
                 start = JerreaderSpacing.md, end = JerreaderSpacing.md, top = 2.dp,
-                // iOS: 8 under a translation that ends the window, 14 under anything else.
-                bottom = if (sourceSection == null && belowTranslation == null && state is TranslationCardState.Success &&
-                    (state.isStreaming || state.result.translatedText.isNotBlank())) 8.dp else 14.dp
+                bottom = when {
+                    compactFailure -> 0.dp
+                    sourceSection == null && belowTranslation == null && state is TranslationCardState.Success &&
+                        (state.isStreaming || state.result.translatedText.isNotBlank()) -> 8.dp
+                    else -> 14.dp
+                }
             ),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(if (compactFailure) 4.dp else 10.dp)
     ) {
         if (showsPhase) key(phase) {
             // A streaming success keeps its phase. Capture the preceding loading

@@ -2366,6 +2366,7 @@ private fun ComicFloatingTranslationLayer(
                     onShowBlockPicture = { showsBlockPicture = true }
                 ),
                 // 让 AI 看图, once asked for, under the translation in every phase.
+                compactFailure = cardState.vision is ComicVisionPhase.Failed,
                 belowTranslation = cardState.vision?.let { vision ->
                     @Composable { ComicVisionPanel(session = session, card = cardState, vision = vision) }
                 },

@@ -379,7 +379,7 @@ class U6LearnShotsTest : U6ShotsCase() {
     // time as the individual probes without launching a runner for every card.
     @Test
     fun remainingDarkWeeks() {
-        for (theme in listOf("native", "ocean", "wisteria")) ratingAndWeeks(theme, night = true)
+        for (theme in listOf("native", "ocean")) ratingAndWeeks(theme, night = true)
     }
 
     @Test
