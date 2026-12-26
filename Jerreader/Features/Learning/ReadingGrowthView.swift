@@ -265,6 +265,9 @@ private struct WeekCarousel<Header: View>: View {
                 if let report = pages[ago] {
                     ReadingGrowthReport(report: report)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        // Clipping hides an adjacent page visually. Exclude its
+                        // children as well, including the lazy grid's stat tiles.
+                        .accessibilityElement(children: ago == week ? .contain : .ignore)
                         .accessibilityHidden(ago != week)
                         .offset(x: (position - CGFloat(ago)) * (width + 12))
                 }

@@ -805,9 +805,14 @@ final class U6LearnShotsUITests: U6ShotsCase {
     func testGrowthWeekSwipe() {
         XCUIDevice.shared.appearance = .light
         guard let strip = openWeeklyReport(["appearance.theme-color": "native"]) else { return }
-        let days = element("growth-reading-days")
-        guard wait(days, "本周阅读天数") else { return }
-        func value() -> String { days.label + " " + (days.value as? String ?? "") }
+        guard wait(element("growth-reading-days"), "本周阅读天数") else { return }
+        func value() -> String {
+            let tiles = app.descendants(matching: .any).matching(identifier: "growth-reading-days")
+            XCTAssertEqual(tiles.count, 1, "只读当前周的统计")
+            let tile = tiles.firstMatch
+            XCTAssertTrue(app.frame.contains(CGPoint(x: tile.frame.midX, y: tile.frame.midY)))
+            return tile.label + " " + (tile.value as? String ?? "")
+        }
         let original = strip.label
         let currentDays = value()
         print("U6 current week", strip.frame, original, currentDays)
@@ -830,7 +835,7 @@ final class U6LearnShotsUITests: U6ShotsCase {
         pause(0.8)
         XCTAssertEqual(strip.label, earlier)
         XCTAssertEqual(value(), earlierDays)
-        let y = days.frame.midY / app.frame.height
+        let y = element("growth-reading-days").frame.midY / app.frame.height
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: y))
         let finish = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: y))
         start.press(forDuration: 0.08, thenDragTo: finish, withVelocity: .slow, thenHoldForDuration: 0.1)

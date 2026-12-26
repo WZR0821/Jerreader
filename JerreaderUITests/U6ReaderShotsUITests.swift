@@ -252,7 +252,26 @@ final class U6ReaderShotsUITests: U6ShotsCase {
     func testInkWisteria() { pageInk("wisteria") }
     func testInkGraphite() { pageInk("graphite") }
 
+    // On a cold EPUB launch the toolbar is ready before the first Readium page.
+    // Capture the bookmark against actual text, never against a loading spinner.
+    func testBookmarkAfterColdPagination() {
+        eachAppearance {
+            guard dark else { return }
+            open(.text, cardAI: true, pins: ["appearance.theme-color": "amber"])
+            bookmarkFrame("novel-amber")
+        }
+    }
+
     private func bookmarkFrame(_ variant: String) {
+        if variant.hasPrefix("novel-") || variant.hasPrefix("ipad-") {
+            let paragraph = app.webViews.staticTexts
+                .matching(NSPredicate(format: "label BEGINSWITH %@", first)).firstMatch
+            guard wait(paragraph, "正文完成分页", timeout: 60) else { return }
+            guard app.activityIndicators.firstMatch.waitForNonExistence(timeout: 30) else {
+                miss("D00", "正文仍在加载")
+                return
+            }
+        }
         guard press(button("添加当前书签"), "添加当前书签"),
               wait(button("移除当前书签"), "已保存书签") else { return }
         pause(2.1)
