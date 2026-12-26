@@ -171,7 +171,6 @@ struct GrammarNoteEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
-                        .tint(JerreaderTheme.accent)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
@@ -190,11 +189,11 @@ struct GrammarNoteEditor: View {
                             try context.save(); dismiss()
                         } catch { context.rollback(); self.error = "语法收藏未能保存，请重试。" }
                     }
-                    .tint(JerreaderTheme.accent)
                     .disabled(!draft.isValid)
                 }
             }
         }
+        .tint(JerreaderTheme.accent)
     }
 }
 
