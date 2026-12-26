@@ -13,6 +13,16 @@
   "origin": "set to the place left by the first drag and kept through further drags; shown after release while |here - origin| * 60 >= 1 (1e-9 tolerance); cleared by the third page turn, by returning, by closing, or by dragging back within one cell; hidden while dragging"
  },
  "cases": {
+  "bookmark": [
+   {"marked":false,"change":0,"ms":0,"length":0},
+   {"marked":true,"change":0,"ms":0,"length":10},
+   {"marked":true,"change":1,"ms":0,"length":0},
+   {"marked":true,"change":1,"ms":520,"length":44},
+   {"marked":true,"change":1,"ms":1720,"length":44},
+   {"marked":true,"change":1,"ms":1960,"length":10},
+   {"marked":false,"change":-1,"ms":240,"length":0},
+   {"marked":false,"change":-1,"ms":0,"length":10}
+  ],
   "scale": [
    {
     "finger": 30.0,

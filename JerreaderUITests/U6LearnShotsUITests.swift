@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// 3.0.0 U6, the learning and translate area (checklists L, N, Q and T). Android's twin is
@@ -719,6 +720,92 @@ final class U6LearnShotsUITests: U6ShotsCase {
             guard tap(button("认识"), "认识") else { break }
         }
         if wait(element("review-result"), "review finished") { shot("Q10", "review-finished", "default", darkToo: false) }
+    }
+
+    func testPadForecastAndWeekEdges() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let modes: [(UIDeviceOrientation, String, [String])] = [
+            (.portrait, "portrait", []), (.landscapeLeft, "landscape", []),
+            (.portrait, "390pt", ["--jerreader-store-narrow"])
+        ]
+        for (orientation, name, args) in modes {
+            XCUIDevice.shared.orientation = orientation
+            let pins = ["appearance.theme-color": "native"]
+            let maxText = name == "390pt" ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : []
+            launch(Self.learning + args + maxText, pins: pins)
+            guard tap(button("练习"), "练习"),
+                  tap(element("practice-words"), "词语复习"), tap(element("review-begin"), "开始复习"),
+                  tap(element("review-reveal"), "显示释义"), wait(button("不认识"), "预告") else { return }
+            let controls = ["不认识", "模糊", "认识"].map { button($0) }
+            for control in controls {
+                XCTAssertTrue((control.value as? String)?.hasSuffix("后") == true)
+                XCTAssertGreaterThanOrEqual(control.frame.height, 44)
+                XCTAssertLessThan(abs(control.frame.height - controls[0].frame.height), 1)
+                XCTAssertGreaterThanOrEqual(control.frame.minX, app.frame.minX)
+                XCTAssertLessThanOrEqual(control.frame.maxX, app.frame.maxX)
+            }
+            shot("Q10", "review-word", "ipad-" + name)
+            launch(Self.learning + args, pins: pins)
+            guard tap(button("练习"), "练习"), tap(element("practice-growth"), "阅读成长报告"),
+                  wait(element("growth-week"), "周日期") else { return }
+            pause(1.2)
+            shot("L16", "reading-growth", "ipad-" + name)
+        }
+    }
+
+    func testWeeksNative() { ratingAndWeeks("native") }
+    func testWeeksOcean() { ratingAndWeeks("ocean") }
+    func testWeeksAmber() { ratingAndWeeks("amber") }
+    func testWeeksWisteria() { ratingAndWeeks("wisteria") }
+    func testWeeksGraphite() { ratingAndWeeks("graphite") }
+
+    private func ratingAndWeeks(_ theme: String) {
+        eachAppearance {
+            let pins = ["appearance.theme-color": theme]
+            open("练习", pins: pins)
+            guard tap(element("practice-words"), "词语复习"),
+                  tap(element("review-begin"), "开始复习"),
+                  wait(element("review-reveal"), "显示释义") else { return }
+            XCTAssertFalse(button("不认识").exists)
+            element("review-reveal").tap()
+            guard wait(button("不认识"), "复习评级") else { return }
+            XCTAssertEqual(button("不认识").value as? String, "10 分钟后")
+            let heights = ["不认识", "模糊", "认识"].map { button($0).frame.height }
+            XCTAssertLessThan((heights.max() ?? 0) - (heights.min() ?? 0), 1)
+            shot("Q10", "review-word", "revealed-" + theme, darkToo: true)
+            let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("shared/parity/u6-shots-seed.json")
+            guard let raw = try? Data(contentsOf: path),
+                  var seed = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+                  var days = seed["readingDays"] as? [[String: Any]], var earlier = days.first else {
+                XCTFail("缺少阅读记录样本")
+                return
+            }
+            earlier["daysAgo"] = 16
+            days.append(earlier)
+            seed["readingDays"] = days
+            guard let data = try? JSONSerialization.data(withJSONObject: seed) else { XCTFail("样本编码失败"); return }
+            open("练习", pins: pins, environment: ["JERREADER_U6_SEED": String(decoding: data, as: UTF8.self)])
+            guard tap(element("practice-growth"), "阅读成长报告") else { return }
+            let strip = element("growth-week")
+            guard wait(strip, "周日期") else { return }
+            pause(1.1)
+            shot("L16", "reading-growth", "week-" + theme, darkToo: true)
+            if theme == "native" && !dark {
+                let original = strip.label
+                strip.swipeRight()
+                pause(0.8)
+                XCTAssertNotEqual(strip.label, original)
+                shot("L16", "reading-growth", "previous-native")
+                strip.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+                pause(0.8)
+                XCTAssertEqual(strip.label, original)
+                strip.swipeLeft()
+                pause(0.5)
+                XCTAssertEqual(strip.label, original)
+            }
+        }
     }
 
     func testReviewWords() {

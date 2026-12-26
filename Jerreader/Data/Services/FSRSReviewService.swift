@@ -41,6 +41,16 @@ enum FSRSRows {
         )
     }
 
+    static func startingCard(kind: String, key: String, legacy: WordReviewState, in context: ModelContext) -> JerreaderFSRSCard? {
+        let stored = legacy.isNew ? nil : row(kind: kind, key: key, in: context)
+        return stored.map(card) ?? legacyCard(legacy)
+    }
+
+    static func scheduledCard(kind: String, key: String, in context: ModelContext) -> JerreaderFSRSCard? {
+        guard let row = row(kind: kind, key: key, in: context), row.reps > 0 else { return nil }
+        return card(row)
+    }
+
     static func unknownCount(_ state: WordReviewState) -> Int { state.answers.filter { !$0.known }.count }
 
     static func row(kind: String, key: String, in context: ModelContext) -> FSRSStateRecord? {
@@ -72,7 +82,7 @@ final class FSRSReviewService {
     /// Grades one answer; returns the review record to store (the ladder step and answers as before, the due time
     /// from FSRS). The FSRS row is inserted or updated in the context; the caller saves.
     func grade(
-        itemKind: String, itemKey: String, legacy: WordReviewState, grade: ReviewGrade, at answeredAt: Date, bookID: UUID?
+        itemKind: String, itemKey: String, legacy: WordReviewState, grade: ReviewGrade, at answeredAt: Date, bookID: UUID?, forecast: ReviewForecast? = nil
     ) -> WordReviewState {
         var ladder = legacy
         ladder.grade(grade, at: answeredAt, bookID: bookID)
@@ -84,7 +94,8 @@ final class FSRSReviewService {
         let converted = stored == nil ? FSRSRows.legacyCard(legacy) : nil
         let atMinutes = JerreaderFSRSScheduler.minutes(from: answeredAt)
         let card = stored.map(FSRSRows.card) ?? converted ?? JerreaderFSRSCard.new(atMinutes: atMinutes)
-        let next = scheduler.review(card, grade: FSRSRows.grade(grade), atMinutes: atMinutes)
+        let next = forecast?.answer(FSRSRows.grade(grade), atMinutes: atMinutes)
+            ?? scheduler.review(card, grade: FSRSRows.grade(grade), atMinutes: atMinutes)
         let reps = (stored?.reps ?? legacy.answers.count) + 1
         let lapses = (stored?.lapses ?? FSRSRows.unknownCount(legacy)) + (grade == .unknown ? 1 : 0)
         let migrated = stored?.migratedFromLegacy ?? (converted != nil)

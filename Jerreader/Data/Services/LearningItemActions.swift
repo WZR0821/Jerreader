@@ -274,7 +274,7 @@ struct QuizAnswering {
     }
 
     /// A grammar point has no word record: its FSRS row (kind "grammar", key = itemKey) is all there is.
-    func gradeGrammar(itemKey: String, grade: ReviewGrade, at date: Date) {
+    func gradeGrammar(itemKey: String, grade: ReviewGrade, at date: Date, forecast: ReviewForecast? = nil) {
         let row = FSRSRows.row(kind: FSRSRows.grammar, key: itemKey, in: context) ?? {
             let created = FSRSStateRecord(itemKind: FSRSRows.grammar, itemKey: itemKey, at: date)
             context.insert(created)
@@ -282,7 +282,9 @@ struct QuizAnswering {
         }()
         let minutes = JerreaderFSRSScheduler.minutes(from: date)
         let card = row.reps == 0 ? JerreaderFSRSCard.new(atMinutes: minutes) : FSRSRows.card(row)
-        FSRSRows.apply(JerreaderFSRSScheduler.app.review(card, grade: FSRSRows.grade(grade), atMinutes: minutes), to: row)
+        let next = forecast?.answer(FSRSRows.grade(grade), atMinutes: minutes)
+            ?? JerreaderFSRSScheduler.app.review(card, grade: FSRSRows.grade(grade), atMinutes: minutes)
+        FSRSRows.apply(next, to: row)
         row.reps += 1
         if grade == .unknown { row.lapses += 1 }
         row.updatedAt = date

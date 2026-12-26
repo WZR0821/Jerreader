@@ -25,6 +25,7 @@ final class EPUBReaderViewModel {
     private(set) var bookmarks: [ReadingBookmarkRecord] = []
     private(set) var annotations: [ReadingAnnotationRecord] = []
     private(set) var isCurrentLocationBookmarked = false
+    private(set) var bookmarkPageKey = ""
     let searchModel = ReaderSearchModel()
     let companion: ReaderCompanionModel
     var searchResults: [ReaderSearchResult] { searchModel.results }
@@ -3022,6 +3023,7 @@ final class EPUBReaderViewModel {
         )
         progress = readingProgress(at: locator, fallback: 0)
         refreshChapterTimeEstimate()
+        bookmarkPageKey = ReadingBookmarkStore.key(bookID: book.id, locator: locator)
         isCurrentLocationBookmarked = bookmarkStore.isBookmarked(
             bookID: book.id,
             locator: locator
@@ -3139,8 +3141,10 @@ final class EPUBReaderViewModel {
         bookmarks = bookmarkStore.bookmarks(for: book.id)
         guard let locator = currentLocator ?? controller?.currentLocator else {
             isCurrentLocationBookmarked = false
+            bookmarkPageKey = ""
             return
         }
+        bookmarkPageKey = ReadingBookmarkStore.key(bookID: book.id, locator: locator)
         isCurrentLocationBookmarked = bookmarkStore.isBookmarked(
             bookID: book.id,
             locator: locator
@@ -3301,6 +3305,11 @@ final class EPUBReaderViewModel {
                     .installTranslationUITestSelection(frameInWindow: frame)
             }
             backendTranslationTask = Task { [weak self] in
+                if ProcessInfo.processInfo.arguments.contains("--jerreader-ink-midpoint") ||
+                    ProcessInfo.processInfo.arguments.contains("--jerreader-check-ink-selection") {
+                    try? await Task.sleep(for: .milliseconds(800))
+                    guard !Task.isCancelled else { return }
+                }
                 await self?.performPendingTranslation(
                     using: MockTranslationService(streamsPartialText: streams)
                 )

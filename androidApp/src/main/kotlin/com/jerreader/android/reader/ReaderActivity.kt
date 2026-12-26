@@ -338,6 +338,7 @@ class ReaderActivity : AppCompatActivity() {
     private var isAddingCurrentWordToVocabulary by mutableStateOf(false)
     private var isCurrentWordInVocabulary by mutableStateOf(false)
 
+    internal var inkSampleForTesting: Float? = null
     internal var translationCardFrameForTesting: RectF? = null
         private set
     internal var translationViewportForTesting: RectF? = null
@@ -541,6 +542,8 @@ class ReaderActivity : AppCompatActivity() {
     private var rulerMarks by mutableStateOf(emptyList<Int>())
     private var rulerHasChapters by mutableStateOf(false)
     private var isCurrentPositionBookmarked by mutableStateOf(false)
+    private var bookmarkEvent by mutableIntStateOf(0)
+    private var bookmarkPage by mutableStateOf("")
     private var currentChapterIndex by mutableIntStateOf(-1)
     private var currentChapterName by mutableStateOf("")
     // Keep the title shown in the bars separate from the title used by reading sessions.
@@ -1273,6 +1276,10 @@ class ReaderActivity : AppCompatActivity() {
             readerComposeView {
                 val appPreferences by graph.appSettings.preferences.collectAsState()
                 val density = LocalDensity.current
+                com.jerreader.shared.ui.ReaderBookmarkFlag(
+                    bookmarkPage, isCurrentPositionBookmarked, bookmarkEvent, isChromeVisible,
+                    with(density) { systemBarTopPx.toDp() }
+                )
                 ReaderRulerOverlay(
                     state = rulerState,
                     progress = currentProgress,
@@ -2700,6 +2707,7 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun refreshBookmarkState() {
         val locator = latestLocator
+        bookmarkPage = locator?.let(::deskPosition).orEmpty()
         isCurrentPositionBookmarked = locator != null && bookmarkAt(locator) != null
     }
 
@@ -2721,6 +2729,12 @@ class ReaderActivity : AppCompatActivity() {
                     excerpt = locator.text.highlight ?: locator.text.after?.take(60),
                     progress = locator.locations.totalProgression ?: currentProgress
                 )
+            }.onSuccess { added ->
+                if (bookmarkPage == deskPosition(locator)) {
+                    isCurrentPositionBookmarked = added
+                    val next = kotlin.math.abs(bookmarkEvent) + 1
+                    bookmarkEvent = if (added) next else -next
+                }
             }.onFailure { readerAlertMessage = "暂时无法更新书签，请稍后重试。" }
         }
     }
@@ -3907,6 +3921,7 @@ class ReaderActivity : AppCompatActivity() {
                 FloatingSurface(cardModifier, paperState.opacity, windowLayout, dragging = floatingCardDragging) {
                     TranslationCard(
                         state = translation,
+                        inkSample = inkSampleForTesting,
                         // 更多 names the direction while it loads, from the
                         // same choice the tap controllers send.
                         requestSourceLanguage = requestSource,

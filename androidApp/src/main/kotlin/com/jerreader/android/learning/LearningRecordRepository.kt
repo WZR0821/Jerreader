@@ -466,22 +466,24 @@ class LearningRecordRepository(
 
     /** Grades a saved translation (FSRS when [fsrs] is set, else the 1/3/7/14/30/60 day ladder); null if it no longer exists. */
     suspend fun gradeFavorite(key: String, grade: ReviewGrade, nowMillis: Long = now(),
-                              expected: TranslationFavoriteEntity? = null): WordReviewState? = atomic {
+                              expected: TranslationFavoriteEntity? = null, forecast: com.jerreader.shared.review.ReviewForecast? = null): WordReviewState? = atomic {
         val favorite = dao.translationFavorite(key) ?: return@atomic null
         if (expected != null && favorite.reviewJson != expected.reviewJson) return@atomic null
         val state = WordReviewCodec.decode(favorite.reviewJson)
-        val next = fsrs?.grade(FsrsRows.SENTENCE, key, state, grade, nowMillis, favorite.bookId) ?: state.grade(grade, nowMillis, favorite.bookId)
+        if (forecast != null && forecast.original != fsrs?.startingCard(FsrsRows.SENTENCE, key, state)) return@atomic null
+        val next = fsrs?.grade(FsrsRows.SENTENCE, key, state, grade, nowMillis, favorite.bookId, forecast) ?: state.grade(grade, nowMillis, favorite.bookId)
         dao.updateFavoriteReview(key, WordReviewCodec.encode(next))
         next
     }
 
     /** Grades a notebook word the same way; null if it no longer exists. */
     suspend fun gradeWord(key: String, grade: ReviewGrade, nowMillis: Long = now(), bookId: String? = null,
-                          expected: WordLookupEntity? = null): WordReviewState? = atomic {
+                          expected: WordLookupEntity? = null, forecast: com.jerreader.shared.review.ReviewForecast? = null): WordReviewState? = atomic {
         val word = dao.word(key)?.takeIf { it.isFavorite } ?: return@atomic null
         if (expected != null && word.reviewJson != expected.reviewJson) return@atomic null
         val state = WordReviewCodec.decode(word.reviewJson)
-        val next = fsrs?.grade(FsrsRows.WORD, key, state, grade, nowMillis, bookId) ?: state.grade(grade, nowMillis, bookId)
+        if (forecast != null && forecast.original != fsrs?.startingCard(FsrsRows.WORD, key, state)) return@atomic null
+        val next = fsrs?.grade(FsrsRows.WORD, key, state, grade, nowMillis, bookId, forecast) ?: state.grade(grade, nowMillis, bookId)
         saveReview(key, next)
         next
     }

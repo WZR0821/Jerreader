@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import com.jerreader.shared.learning.ReaderPracticeRules
 import com.jerreader.shared.review.Fsrs
 import com.jerreader.shared.review.FsrsScheduler
+import com.jerreader.shared.review.ReviewForecast
 import com.jerreader.shared.review.ReviewGrade
 import com.jerreader.shared.translation.*
 import java.time.LocalDate
@@ -73,7 +74,7 @@ internal data class PracticeLine(
         graph.readSentences.write(ReadSentenceInput(ReadingOrigin(bookId, title, kind, locatorJson = locator, pageIndex = page, regionJson = region),
             source, result.translatedText, result.sourceLanguage, result.targetLanguage, result.providerIdentifier))
     }
-    suspend fun grade(database: JerreaderDatabase, rating: ReviewGrade, reviewing: Boolean, hinted: Boolean, objective: Boolean?, attempt: String): Boolean =
+    suspend fun grade(database: JerreaderDatabase, rating: ReviewGrade, reviewing: Boolean, hinted: Boolean, objective: Boolean?, attempt: String, forecast: ReviewForecast? = null): Boolean =
         database.withTransaction {
             val dao = database.learningAiDao()
             val now = System.currentTimeMillis()
@@ -81,7 +82,9 @@ internal data class PracticeLine(
             if (reviewing) {
                 val row = dao.fsrsState("direct|$key") ?: return@withTransaction false
                 if (row.dueAtEpochMillis > now) return@withTransaction false
-                val next = FsrsScheduler().review(if (row.reps == 0) Fsrs.newCard(now) else FsrsRows.card(row), rating, now)
+                val start = if (row.reps == 0) null else FsrsRows.card(row)
+                if (forecast != null && forecast.original != start) return@withTransaction false
+                val next = forecast?.answer(rating, now) ?: FsrsScheduler().review(start ?: Fsrs.newCard(now), rating, now)
                 dao.upsertFsrsState(FsrsRows.row("direct", key, next, row.reps + 1, row.lapses + (if (rating == ReviewGrade.Unknown) 1 else 0), false, now))
             }
             val scope = if (reviewing) """{"direct":"review"}""" else """{"direct":"practice"}"""
@@ -301,6 +304,14 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
             var hint by remember { mutableStateOf(0) }
             var revealed by remember { mutableStateOf(false) }
             var graded by remember { mutableStateOf(false) }
+            var forecast by remember { mutableStateOf<ReviewForecast?>(null) }
+            LaunchedEffect(review, line.key, revealed) {
+                if (review && revealed) {
+                    val row = graph.database.learningAiDao().fsrsState("direct|" + line.key)
+                    val start = row?.takeIf { it.reps > 0 }?.let(FsrsRows::card)
+                    forecast = ReviewForecast(start, System.currentTimeMillis())
+                }
+            }
             var busy by remember { mutableStateOf(false) }
             var preparing by remember { mutableStateOf(false) }
             var favorite by remember { mutableStateOf<Boolean?>(null) }
@@ -409,21 +420,26 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                         Text(line.result.translatedText, style = MaterialTheme.typography.titleMedium)
                         if (!graded) {
                             Text(if (review) "复习评级" else "本次自评，不调整复习间隔", style = MaterialTheme.typography.labelMedium)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("不认识" to ReviewGrade.Unknown, "模糊" to ReviewGrade.Fuzzy, "认识" to ReviewGrade.Known).forEach { (label, value) ->
-                                    PracticeButton(label, {
-                                        save("保存失败，请重试。") {
-                                            if ((canSave || review) && !line.grade(graph.database, value, review, hint > 0, right, attempt)) {
-                                                graded = true
-                                                note = "本句已评过或已移出复习，已跳过。"
-                                                return@save
-                                            }
-                                            outcomes.add(right?.let { if (!it) "与原句不同" else if (hint > 0) "提示后还原" else "与原句一致" }
-                                                ?: "只看答案后自评")
-                                            graded = true
-                                            note = if (review) "已安排下次复习。" else if (canSave) "已记录本次练习。" else "本次练习不留记录。"
-                                        }
-                                    }, Modifier.weight(1f), enabled = !busy)
+                            fun rate(value: ReviewGrade) {
+                                save("保存失败，请重试。") {
+                                    if ((canSave || review) && !line.grade(graph.database, value, review, hint > 0, right, attempt, forecast)) {
+                                        graded = true
+                                        note = "本句已评过或已移出复习，已跳过。"
+                                        return@save
+                                    }
+                                    outcomes.add(right?.let { if (!it) "与原句不同" else if (hint > 0) "提示后还原" else "与原句一致" }
+                                        ?: "只看答案后自评")
+                                    graded = true
+                                    note = if (review) "已安排下次复习。" else if (canSave) "已记录本次练习。" else "本次练习不留记录。"
+                                }
+                            }
+                            if (review) {
+                                forecast?.let { ReviewGradeButtons(busy, it) { choice -> rate(choice.rating()) } }
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    com.jerreader.shared.learning.ReviewGrade.entries.forEach { grade ->
+                                        PracticeButton(grade.title, { rate(grade.rating()) }, Modifier.weight(1f), enabled = !busy)
+                                    }
                                 }
                             }
                         }

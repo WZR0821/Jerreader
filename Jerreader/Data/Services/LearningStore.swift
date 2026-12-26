@@ -124,12 +124,13 @@ enum LearningStore {
         _ favorite: TranslationFavoriteRecord,
         _ grade: ReviewGrade,
         at now: Date = Date(),
+        forecast: ReviewForecast? = nil,
         in modelContext: ModelContext
     ) throws {
         // 2.10.0: FSRS decides the next due time; the old record keeps the answers and the same due time.
         let review = FSRSReviewService(context: modelContext).grade(
             itemKind: FSRSRows.sentence, itemKey: favorite.favoriteKey, legacy: state(of: favorite),
-            grade: grade, at: now, bookID: favorite.bookID
+            grade: grade, at: now, bookID: favorite.bookID, forecast: forecast
         )
         favorite.reviewData = try JSONEncoder().encode(review)
         try save(modelContext)
@@ -141,25 +142,29 @@ enum LearningStore {
         _ word: WordLookupRecord,
         _ grade: ReviewGrade,
         at now: Date = Date(),
+        forecast: ReviewForecast? = nil,
         bookID: UUID? = nil,
         in modelContext: ModelContext
     ) throws {
         let review = FSRSReviewService(context: modelContext).grade(
             itemKind: FSRSRows.word, itemKey: word.lookupKey, legacy: state(of: word),
-            grade: grade, at: now, bookID: bookID
+            grade: grade, at: now, bookID: bookID, forecast: forecast
         )
         word.reviewData = try JSONEncoder().encode(review)
         try save(modelContext)
     }
 
     /// Save together with the answer. A stale card produces neither a schedule update nor an answer.
-    static func advanceDirectIfDue(_ key: String, grade: ReviewGrade, at stamp: Date, in context: ModelContext) throws -> Bool {
+    static func advanceDirectIfDue(_ key: String, grade: ReviewGrade, at stamp: Date, forecast: ReviewForecast? = nil, in context: ModelContext) throws -> Bool {
         let stateKey = "direct|" + key
         let request = FetchDescriptor<FSRSStateRecord>(predicate: #Predicate { $0.stateKey == stateKey })
         guard let row = try context.fetch(request).first, row.dueAt <= stamp else { return false }
         let minutes = JerreaderFSRSScheduler.minutes(from: stamp)
         let start = row.reps == 0 ? JerreaderFSRSCard.new(atMinutes: minutes) : FSRSRows.card(row)
-        FSRSRows.apply(JerreaderFSRSScheduler.app.review(start, grade: FSRSRows.grade(grade), atMinutes: minutes), to: row)
+        if let forecast, forecast.original != (row.reps == 0 ? nil : start) { return false }
+        let next = forecast?.answer(FSRSRows.grade(grade), atMinutes: minutes)
+            ?? JerreaderFSRSScheduler.app.review(start, grade: FSRSRows.grade(grade), atMinutes: minutes)
+        FSRSRows.apply(next, to: row)
         row.reps += 1; row.updatedAt = stamp
         if grade == .unknown { row.lapses += 1 }
         return true

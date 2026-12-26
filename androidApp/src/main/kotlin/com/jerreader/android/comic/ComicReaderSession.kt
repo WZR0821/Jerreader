@@ -666,6 +666,8 @@ class ComicReaderSession(
     private var cardCounter = 0L
     private var resumedAt = System.currentTimeMillis()
 
+    var bookmarkEvent by mutableIntStateOf(0)
+        private set
     val isCurrentPageBookmarked: Boolean
         get() = bookmarkForPage(currentPage) != null
 
@@ -855,6 +857,10 @@ class ComicReaderSession(
                 excerpt = "第 ${page + 1} / $count 页",
                 progress = progress
             )
+            if (page == currentPage) {
+                val next = kotlin.math.abs(bookmarkEvent) + 1
+                bookmarkEvent = if (added) next else -next
+            }
             showNotice(if (added) "已添加书签" else "已移除书签", forMillis = 1_600)
         }
     }

@@ -1,6 +1,7 @@
 package com.jerreader.shared.parity
 
 import com.jerreader.shared.review.Fsrs
+import com.jerreader.shared.review.ReviewForecast
 import com.jerreader.shared.review.FsrsCard
 import com.jerreader.shared.review.FsrsScheduler
 import com.jerreader.shared.review.FsrsState
@@ -78,6 +79,34 @@ class FsrsParityTest {
         val p = doc.getJSONObject("algorithm").getJSONArray("parameters")
         assertEquals(21, p.length())
         for (i in 0 until 21) assertEquals(p.getDouble(i), Fsrs.DEFAULT_PARAMETERS[i], "w[$i]")
+    }
+
+    @Test
+    fun preparedChoiceRetainsTheDisplayedInterval() {
+        val cases = doc.getJSONObject("preview")
+        val scheduler = FsrsScheduler()
+        val blank = ReviewForecast(null, 123L)
+        for (grade in ReviewGrade.entries) {
+            assertEquals(cases.getJSONObject("new").getString(grade.name.lowercase()), blank.label(grade))
+            assertEquals(scheduler.review(Fsrs.newCard(124L), grade, 124L), blank.answer(grade, 124L))
+        }
+        for (unit in cases.getJSONArray("units").objects()) {
+            assertEquals(unit.getString("label"), ReviewForecast.intervalLabel(unit.getLong("minutes")))
+        }
+        for (case in doc.getJSONObject("app").getJSONArray("cases").objects()) {
+            var card = Fsrs.newCard(ms(case.getDouble("startMinutes")))
+            for (row in case.getJSONArray("reviews").objects()) {
+                val at = ms(row.getDouble("atMinutes"))
+                val forecast = ReviewForecast(card, at)
+                for (grade in ReviewGrade.entries) {
+                    val expected = scheduler.review(card, grade, at)
+                    assertEquals(expected, forecast.answer(grade, at))
+                    val late = at + ms(1441.0)
+                    assertEquals(expected.dueMs - at, forecast.answer(grade, late).dueMs - late)
+                }
+                card = scheduler.review(card, gradeOf(row.get("grade")), at)
+            }
+        }
     }
 
     @Test

@@ -720,6 +720,10 @@ private func checkLearningLoop() throws {
         if case .int(let n) = value { return n }
         return -1
     }
+    for c in rows("growthWeeks") {
+        expect(LearningLoop.week(number(c["ago"]), delta: number(c["delta"]), oldest: number(c["oldest"])),
+               number(c["end"]), "week boundaries")
+    }
     for c in rows("weakSection") {
         expect(LearningLoop.showWeakest(number(c[0])), number(c[1]) == 1, "distinct incorrect topics")
     }

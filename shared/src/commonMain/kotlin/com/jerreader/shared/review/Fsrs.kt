@@ -239,3 +239,26 @@ object LegacyReviewConverter {
         )
     }
 }
+
+/** Freeze each choice on reveal and use that interval from the instant of the answer. */
+class ReviewForecast(val original: FsrsCard?, private val point: Long) {
+    private val choices = FsrsScheduler().let { scheduler ->
+        ReviewGrade.entries.associateWith { scheduler.review(original ?: Fsrs.newCard(point), it, point) }
+    }
+
+    fun answer(grade: ReviewGrade, now: Long): FsrsCard {
+        val card = choices.getValue(grade)
+        return card.copy(dueMs = now + (card.dueMs - point), lastReviewMs = now)
+    }
+
+    fun label(grade: ReviewGrade): String = intervalLabel((choices.getValue(grade).dueMs - point) / 60_000L)
+
+    companion object {
+        fun intervalLabel(minutes: Long): String = when {
+            minutes >= 43200 && minutes % 43200 == 0L -> "${minutes / 43200} 个月后"
+            minutes >= 1440 && minutes % 1440 == 0L -> "${minutes / 1440} 天后"
+            minutes >= 60 && minutes % 60 == 0L -> "${minutes / 60} 小时后"
+            else -> "$minutes 分钟后"
+        }
+    }
+}

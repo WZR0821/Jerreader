@@ -2109,7 +2109,16 @@ final class JerreaderParagraphTextView: UITextView {
     /// The label carries the text; the value would read it a second time.
     /// (A UI test of 原文点词对照 asks for where each character is instead.)
     override var accessibilityValue: String? {
-        get { exposesCharacterGeometry ? characterGeometry() : nil }
+        get {
+#if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--jerreader-check-ink-selection") {
+                let selected = selectedRange
+                return selected.location != NSNotFound && selected.length > 0 && selected.length < textStorage.length
+                    ? "partial-\(selected.length)" : "no-partial-selection"
+            }
+#endif
+            return exposesCharacterGeometry ? characterGeometry() : nil
+        }
         set {}
     }
 

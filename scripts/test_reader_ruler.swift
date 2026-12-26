@@ -31,6 +31,12 @@ struct ReaderRulerTests {
             print("FAIL cannot read shared/parity/reader_ruler.json (run from the repository root)")
             exit(1)
         }
+        let bookmarks = groups["bookmark"] as? [[String: Any]] ?? []
+        expect(bookmarks.count == 8, "bookmark cases")
+        for item in bookmarks {
+            let sample = PageBookmark.frame(marked: item["marked"] as! Bool, change: item["change"] as! Int, ms: item["ms"] as! Int)
+            expect(sample.length == number(item["length"]) && sample.tip == 0, "bookmark length or tip")
+        }
         var count = 0
         for (group, check) in [
             ("scale", checkScale), ("marks", checkMarks), ("chapter", checkChapter),

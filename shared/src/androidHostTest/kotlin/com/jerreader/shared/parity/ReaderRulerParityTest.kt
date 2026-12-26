@@ -17,6 +17,14 @@ class ReaderRulerParityTest {
     private val tolerance = 0.001
 
     @Test
+    fun bookmarkEndsAtThePageState() = cases("bookmark").forEach { case ->
+        val frame = com.jerreader.shared.library.PageBookmark.frame(
+            case.getBoolean("marked"), case.getInt("change"), case.getInt("ms"))
+        assertEquals(case.getDouble("length"), frame.length, tolerance)
+        assertEquals(0.0, frame.tip, tolerance)
+    }
+
+    @Test
     fun theFixtureIsComplete() {
         val groups = fixture().getJSONObject("cases")
         val count = groups.keys().asSequence().sumOf { groups.getJSONArray(it).length() }

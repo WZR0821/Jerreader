@@ -725,7 +725,8 @@ fun JerreaderTintedButton(
     enabled: Boolean = true,
     tint: Color = jerreaderPalette.store.text,
     height: Dp = 44.dp,
-    fullWidth: Boolean = false
+    fullWidth: Boolean = false,
+    subtitle: String? = null
 ) {
     val source = remember { MutableInteractionSource() }
     val base = if (fullWidth) modifier.fillMaxWidth() else modifier
@@ -740,8 +741,17 @@ fun JerreaderTintedButton(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             icon?.let { JerreaderGlyph(it, tint, Modifier.size(16.dp)) }
-            Text(text, color = tint.copy(alpha = if (enabled) 1f else 0.45f), fontSize = 15.sp, lineHeight = 18.sp,
-                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val ink = tint.copy(alpha = if (enabled) 1f else 0.45f)
+            if (subtitle == null) {
+                Text(text, color = ink, fontSize = 15.sp, lineHeight = 18.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else {
+                Column(Modifier.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(text, color = ink, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text(subtitle, color = ink, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center)
+                }
+            }
         }
     }
 }

@@ -38,12 +38,11 @@ struct ReadingGrowthView: View {
     @AppStorage(ReadingActivity.enabledKey) private var enabled = true
     @State private var selectedBook: UUID?
     @State private var weeksAgo = 0
-    @State private var prepared: (request: ReadingGrowthSnapshot.Request, value: ReadingGrowthSnapshot)?
+    @State private var prepared: (request: ReadingGrowthSnapshot.Request, pages: [Int: ReadingGrowthSnapshot])?
 
     private var calendar: Calendar { var value = Calendar(identifier: .iso8601); value.timeZone = .current; return value }
     private var start: Date {
-        calendar.date(byAdding: .weekOfYear, value: -weeksAgo,
-            to: calendar.dateInterval(of: .weekOfYear, for: Date())!.start)!
+        calendar.dateInterval(of: .weekOfYear, for: Date())!.start
     }
 
     private var stateAnimation: Animation {
@@ -56,7 +55,7 @@ struct ReadingGrowthView: View {
             reviews: reviewHistory,
             start: start, bookID: selectedBook, calendar: calendar, enabled: enabled,
             attempts: enabled ? attempts : [], today: calendar.startOfDay(for: Date()))
-        let report = prepared?.request == request ? prepared?.value : nil
+        let pages = prepared?.request == request ? prepared?.pages ?? [:] : [:]
         LearningPage {
             LibraryReadingStatsCard(summary: LibraryReadingStatsSummary(books: books), rollsIn: false)
             LearningCard {
@@ -69,7 +68,7 @@ struct ReadingGrowthView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if enabled {
-                LearningCard {
+                WeekCarousel(week: $weeksAgo, request: request, pages: pages) {
                     HStack(spacing: JerreaderSpacing.sm) {
                         JerreaderIconTile(systemImage: "books.vertical", tint: JerreaderTheme.jade, size: 32)
                         Text("书籍")
@@ -86,38 +85,6 @@ struct ReadingGrowthView: View {
                         .fill(JerreaderTheme.line)
                         .frame(height: 0.5)
                         .accessibilityHidden(true)
-                    HStack(spacing: JerreaderSpacing.xs) {
-                        Button { weeksAgo += 1 } label: {
-                            HStack(spacing: 4) {
-                                JerreaderSymbol(name: "chevron.left", size: 13)
-                                Text("上一周")
-                            }
-                        }
-                        .disabled(weeksAgo >= 103)
-                        Spacer(minLength: JerreaderSpacing.xs)
-                        Button { weeksAgo -= 1 } label: {
-                            HStack(spacing: 4) {
-                                Text("下一周")
-                                JerreaderSymbol(name: "chevron.right", size: 13)
-                            }
-                        }
-                        .disabled(weeksAgo == 0)
-                    }
-                    .buttonStyle(LearningActionStyle(kind: .tinted))
-                    Text("\(ReadingActivity.key(start, calendar: calendar)) 起的一周")
-                        .font(.headline)
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                        .animation(stateAnimation, value: weeksAgo)
-                }
-                .transition(.opacity)
-                LearningCard {
-                    if let report {
-                        ReadingGrowthReport(report: report)
-                    } else {
-                        Text("正在汇总阅读记录…")
-                            .foregroundStyle(JerreaderTheme.secondaryText)
-                    }
                 }
                 .transition(.opacity)
             }
@@ -125,17 +92,148 @@ struct ReadingGrowthView: View {
         // Scoped to the report being switched on or off.
         .animation(stateAnimation, value: enabled)
         .navigationTitle("阅读成长报告")
-        .task(id: request) {
+        .onChange(of: selectedBook) { _, _ in weeksAgo = 0 }
+        .task(id: WeekTask(request: request, index: weeksAgo)) {
             guard request.enabled else { return }
-            let worker = Task.detached(priority: .userInitiated) {
-                try ReadingGrowthSnapshot(request: request, checkpoint: { try Task.checkCancellation() })
+            let cached = pages
+            let index = weeksAgo
+            let worker = Task.detached(priority: .userInitiated) { () throws -> (Int, [Int: ReadingGrowthSnapshot]) in
+                func snapshot(_ ago: Int) throws -> ReadingGrowthSnapshot {
+                    if let page = cached[ago] { return page }
+                    var part = request
+                    part.start = request.calendar.date(byAdding: .weekOfYear, value: -ago, to: request.start)!
+                    return try ReadingGrowthSnapshot(request: part, checkpoint: { try Task.checkCancellation() })
+                }
+                let current = try snapshot(index)
+                let oldest = current.oldestWeek
+                let here = LearningLoop.week(index, delta: 0, oldest: oldest)
+                var output: [Int: ReadingGrowthSnapshot] = [:]
+                for ago in max(0, here - 1)...min(oldest, here + 1) {
+                    if ago == index { output[ago] = current }
+                    else { output[ago] = try snapshot(ago) }
+                }
+                return (here, output)
             }
             let result = try? await withTaskCancellationHandler {
                 try await worker.value
             } onCancel: { worker.cancel() }
-            guard !Task.isCancelled, let result else { return }
-            prepared = (request, result)
+            guard !Task.isCancelled, let (here, output) = result else { return }
+            weeksAgo = here
+            prepared = (request, output)
         }
+    }
+
+    private struct WeekTask: Equatable {
+        let request: ReadingGrowthSnapshot.Request
+        let index: Int
+    }
+}
+
+/// The range strip and the report share a fractional position. Only the current
+/// page and the adjacent reports are retained or exposed to gestures.
+private struct WeekCarousel<Header: View>: View {
+    @Binding var week: Int
+    let request: ReadingGrowthSnapshot.Request
+    let pages: [Int: ReadingGrowthSnapshot]
+    @ViewBuilder var header: Header
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var width: CGFloat = 0
+    @State private var shift: CGFloat = 0
+    private var oldest: Int { pages[week]?.oldestWeek ?? week }
+    private var indexes: [Int] { pages.keys.sorted() }
+    private var travel: CGFloat { max(1, width - 88) }
+    private var position: CGFloat { CGFloat(week) + (reduced ? 0 : shift) }
+
+    private func dateRange(_ ago: Int) -> String {
+        let calendar = request.calendar
+        let first = calendar.date(byAdding: .weekOfYear, value: -ago, to: request.start)!
+        let last = calendar.date(byAdding: .day, value: 6, to: first)!
+        let left = ReadingActivity.key(first, calendar: calendar)
+        let right = ReadingActivity.key(last, calendar: calendar)
+        return left + " – " + (left.prefix(4) == right.prefix(4) ? String(right.suffix(5)) : right)
+    }
+
+    private func move(_ by: Int) {
+        let next = LearningLoop.week(week, delta: by, oldest: oldest)
+        withAnimation(reduced ? nil : .easeOut(duration: 0.24)) {
+            if pages[next] != nil { week = next }
+            shift = 0
+        }
+    }
+
+    private var pan: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                let x = value.translation.width
+                guard abs(x) > abs(value.translation.height) else { return }
+                let blocked = x > 0 ? week >= oldest : week == 0
+                let t = x / travel
+                shift = blocked ? t / (3 + 4 * abs(t)) : min(1, max(-1, t))
+            }
+            .onEnded { value in
+                let x = value.translation.width
+                let flick = abs(x) > 14 && abs(value.velocity.width) > 520 && x * value.velocity.width > 0
+                let turn = abs(x) > abs(value.translation.height) && (abs(x) > travel * 0.25 || flick)
+                move(turn ? (x > 0 ? 1 : -1) : 0)
+            }
+    }
+
+    var body: some View {
+        VStack(spacing: JerreaderSpacing.md) {
+            LearningCard {
+                header
+                strip
+            }
+            LearningCard {
+                if pages[week] == nil {
+                    Text("正在汇总阅读记录…").foregroundStyle(JerreaderTheme.secondaryText)
+                } else {
+                    figures
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(pan)
+    }
+
+    private var strip: some View {
+        ZStack {
+            ForEach(indexes, id: \.self) { ago in
+                Button { move(ago - week) } label: {
+                    Text(dateRange(ago)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 8).frame(width: max(1, travel - 8)).frame(minHeight: 44)
+                        .foregroundStyle(ago == week ? JerreaderTheme.accent : JerreaderTheme.secondaryText)
+                        .background(JerreaderTheme.accent.opacity(ago == week ? 0.13 : 0.06),
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .offset(x: (position - CGFloat(ago)) * travel)
+            }
+        }
+        .frame(maxWidth: .infinity).clipped().contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(dateRange(week))
+        .accessibilityIdentifier("growth-week")
+        .accessibilityActions {
+            if week < oldest { Button("上一周") { move(1) } }
+            if week > 0 { Button("下一周") { move(-1) } }
+        }
+        .accessibilityAdjustableAction { direction in move(direction == .increment ? -1 : 1) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    private var figures: some View {
+        ZStack(alignment: .top) {
+            ForEach(indexes, id: \.self) { ago in
+                if let report = pages[ago] {
+                    ReadingGrowthReport(report: report)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityHidden(ago != week)
+                        .offset(x: (position - CGFloat(ago)) * (width + 12))
+                }
+            }
+        }.frame(maxWidth: .infinity).clipped()
     }
 }
 

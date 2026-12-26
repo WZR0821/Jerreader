@@ -476,7 +476,14 @@ def probe_animation_scale(command, test_class):
                           "reader.ReaderWindowAcceptanceTest#sentenceClip", "reader.ReaderWindowAcceptanceTest#chapters",
                           "reader.ReaderWindowTest#turnEnglishPaper", "reader.ReaderWindowTest#turnJapanesePaper",
                           "reader.ReaderWindowTest#sentenceOpeningClip", "reader.ReaderWindowTest#turnAcrossChaptersAndBack",
-                          "learning.LearningUiParityTest#nativeThemeChoicesPersist"):
+                          "learning.LearningUiParityTest#nativeThemeChoicesPersist",
+                          "parity.U6ReaderShotsTest#selectInkTwentyTimes",
+                          "parity.U6LearnShotsTest#weeksNative", "parity.U6LearnShotsTest#weeksOcean",
+                          "parity.U6LearnShotsTest#weeksWisteria", "parity.U6LearnShotsTest#weeksAmber",
+                          "parity.U6LearnShotsTest#weeksGraphite",
+                          "parity.U6ReaderShotsTest#inkNative", "parity.U6ReaderShotsTest#inkOcean",
+                          "parity.U6ReaderShotsTest#inkWisteria", "parity.U6ReaderShotsTest#inkAmber",
+                          "parity.U6ReaderShotsTest#inkGraphite"):
         yield
         return
 

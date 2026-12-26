@@ -230,3 +230,39 @@ public struct JerreaderFSRSScheduler: Sendable {
                                  difficulty: initialDifficulty(rating: 2), dueAtMinutes: due, lastReviewAtMinutes: last)
     }
 }
+
+/// A reveal freezes all three decisions. A slow answer moves the clock origin,
+/// never the chosen interval (even across an elapsed-day boundary).
+struct ReviewForecast: Sendable {
+    private let choices: [JerreaderFSRSGrade: JerreaderFSRSCard]
+    private let point: Double
+    let original: JerreaderFSRSCard?
+
+    init(_ card: JerreaderFSRSCard?, atMinutes now: Double) {
+        original = card
+        point = now
+        let start = card ?? .new(atMinutes: now)
+        choices = Dictionary(uniqueKeysWithValues: [JerreaderFSRSGrade.unknown, .fuzzy, .known].map {
+            ($0, JerreaderFSRSScheduler.app.review(start, grade: $0, atMinutes: now))
+        })
+    }
+
+    func answer(_ grade: JerreaderFSRSGrade, atMinutes now: Double) -> JerreaderFSRSCard {
+        var result = choices[grade]!
+        result.dueAtMinutes = now + (result.dueAtMinutes - point)
+        result.lastReviewAtMinutes = now
+        return result
+    }
+
+    func label(_ grade: JerreaderFSRSGrade) -> String {
+        Self.intervalLabel(minutes: Int((choices[grade]!.dueAtMinutes - point).rounded()))
+    }
+
+    // Keep non-integral months in days rather than rounding off a due day.
+    static func intervalLabel(minutes: Int) -> String {
+        for (unit, name) in [(43200, "个月"), (1440, "天"), (60, "小时")] where minutes >= unit && minutes % unit == 0 {
+            return "\(minutes / unit) \(name)后"
+        }
+        return "\(minutes) 分钟后"
+    }
+}

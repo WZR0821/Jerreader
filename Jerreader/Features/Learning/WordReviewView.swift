@@ -93,6 +93,7 @@ struct ReviewSessionView: View {
     @State private var bookVotes: [UUID: Int] = [:]
     @State private var current: ReviewCardContext?
     @State private var revealed = false
+    @State private var forecast: ReviewForecast?
     @State private var moreBelow = false
     @State private var locked = false
     @State private var shift = CGSize.zero
@@ -283,6 +284,15 @@ struct ReviewSessionView: View {
             .scrollDisabled(horizontal == true || locked)
             .background { paper }
             .contentShape(Rectangle())
+            .overlay(alignment: .top) {
+                if pastLine, let forecast, !locked {
+                    let grade: ReviewGrade = shift.width > 0 ? .known : .unknown
+                    Text("\(grade.title) · \(forecast.label(FSRSRows.grade(grade)))")
+                        .font(.subheadline.bold()).padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule()).padding(.top, 8)
+                        .allowsHitTesting(false)
+                }
+            }
             .accessibilityIdentifier("review-sheet")
             .simultaneousGesture(swipe, isEnabled: revealed && !locked)
             .onChange(of: touching) { _, active in
@@ -342,7 +352,7 @@ struct ReviewSessionView: View {
                 answerActions(item, speakWord: nil, speakSentence: favorite.sourceText,
                               language: favorite.sourceLanguage ?? .japanese)
             }
-            gradeButtons()
+            if let forecast { ForecastButtons(forecast: forecast, pick: answer) }
         } else if case .sentence = item.subject { revealButton("显示译文") }
         else { revealButton("显示释义") }
     }
@@ -450,7 +460,11 @@ struct ReviewSessionView: View {
     }
 
     private func revealButton(_ title: String) -> some View {
-        Button { revealed = true } label: {
+        Button {
+            guard let current else { return }
+            forecast = ReviewForecast(current.startingCard(in: context), atMinutes: JerreaderFSRSScheduler.minutes(from: Date()))
+            revealed = true
+        } label: {
             Text(title).frame(maxWidth: .infinity)
         }
         .buttonStyle(LearningActionStyle(kind: .filled))
@@ -494,28 +508,6 @@ struct ReviewSessionView: View {
         }
     }
 
-    private func gradeButtons() -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { gradeButtonList }
-            VStack(spacing: 8) { gradeButtonList }
-        }
-    }
-
-    private var gradeButtonList: some View {
-        ForEach(ReviewGrade.allCases, id: \.rawValue) { grade in
-            Button(grade.title) { answer(grade) }
-                .buttonStyle(JerreaderTintedButtonStyle(height: 48, fullWidth: true, tint: tint(for: grade)))
-        }
-    }
-
-    private func tint(for grade: ReviewGrade) -> Color {
-        switch grade {
-        case .unknown: return JerreaderTheme.vermilion
-        case .fuzzy: return JerreaderTheme.gold
-        case .known: return JerreaderTheme.jade
-        }
-    }
-
     // MARK: 流程
 
     private func begin() {
@@ -552,7 +544,7 @@ struct ReviewSessionView: View {
         horizontal = nil
         pastLine = false
         do {
-            guard try item.applyIfCurrent(grade, in: context) else {
+            guard try item.applyIfCurrent(grade, forecast: forecast, in: context) else {
                 locked = false
                 shift = .zero
                 if !queue.isEmpty { queue.removeFirst() }
@@ -768,24 +760,36 @@ final class ReviewCardContext: Identifiable {
     }
 
     // The model instances are live. Compare with the data captured when the card was shown.
-    func applyIfCurrent(_ grade: ReviewGrade, in context: ModelContext) throws -> Bool {
+    func startingCard(in context: ModelContext) -> JerreaderFSRSCard? {
+        switch subject {
+        case let .word(word):
+            return FSRSRows.startingCard(kind: FSRSRows.word, key: word.lookupKey, legacy: LearningStore.state(of: word), in: context)
+        case let .sentence(sentence):
+            return FSRSRows.startingCard(kind: FSRSRows.sentence, key: sentence.favoriteKey, legacy: LearningStore.state(of: sentence), in: context)
+        case let .grammar(point, _, _):
+            return FSRSRows.scheduledCard(kind: FSRSRows.grammar, key: point.itemKey, in: context)
+        }
+    }
+
+    func applyIfCurrent(_ grade: ReviewGrade, forecast: ReviewForecast? = nil, in context: ModelContext) throws -> Bool {
+        if let forecast, forecast.original != startingCard(in: context) { return false }
         let recordID = id
         switch subject {
         case .word:
             let request = FetchDescriptor<WordLookupRecord>(predicate: #Predicate { $0.id == recordID })
             guard let word = try context.fetch(request).first, word.isFavorite,
                   word.reviewData == presentedReview, LearningStore.state(of: word).isInQueue else { return false }
-            try LearningStore.gradeWord(word, grade, bookID: bookID, in: context)
+            try LearningStore.gradeWord(word, grade, forecast: forecast, bookID: bookID, in: context)
         case .sentence:
             let request = FetchDescriptor<TranslationFavoriteRecord>(predicate: #Predicate { $0.id == recordID })
             guard let sentence = try context.fetch(request).first, sentence.reviewData == presentedReview,
                   LearningStore.state(of: sentence).isInQueue else { return false }
-            try LearningStore.grade(sentence, grade, in: context)
+            try LearningStore.grade(sentence, grade, forecast: forecast, in: context)
         case let .grammar(point, _, revision):
             guard let current = try context.fetch(FetchDescriptor<LearningItemRecord>(predicate: #Predicate { $0.id == recordID })).first,
                   current.status == "accepted", current.kind == "grammar",
                   FSRSRows.row(kind: FSRSRows.grammar, key: point.itemKey, in: context)?.updatedAt == revision else { return false }
-            QuizAnswering(context: context).gradeGrammar(itemKey: point.itemKey, grade: grade, at: Date())
+            QuizAnswering(context: context).gradeGrammar(itemKey: point.itemKey, grade: grade, at: Date(), forecast: forecast)
             try context.save()
         }
         return true
@@ -1030,5 +1034,43 @@ struct ReviewPickerView: View {
             chosen.formIntersection(rows.map(\.id))
             failed = false
         } catch { failed = true }
+    }
+}
+
+struct ForecastButtons: View {
+    let forecast: ReviewForecast
+    let pick: (ReviewGrade) -> Void
+    @ScaledMetric(relativeTo: .subheadline) private var height: CGFloat = 58
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { buttons }
+            VStack(spacing: 8) { buttons }
+        }
+    }
+
+    private var buttons: some View {
+        ForEach(ReviewGrade.allCases, id: \.rawValue) { grade in
+            let delay = forecast.label(FSRSRows.grade(grade))
+            Button { pick(grade) } label: {
+                VStack(spacing: 2) {
+                    Text(grade.title)
+                    Text(delay).font(.caption)
+                }
+                .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(JerreaderTintedButtonStyle(height: height, fullWidth: true, tint: tint(grade)))
+            .accessibilityLabel(grade.title)
+            .accessibilityValue(delay)
+        }
+    }
+
+    private func tint(_ grade: ReviewGrade) -> Color {
+        switch grade {
+        case .unknown: return JerreaderTheme.vermilion
+        case .fuzzy: return JerreaderTheme.gold
+        case .known: return JerreaderTheme.jade
+        }
     }
 }

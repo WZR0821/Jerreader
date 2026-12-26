@@ -27,7 +27,8 @@ data class ReadingGrowthSnapshot(
     val queries: Int,
     val answerCount: Int,
     val knownAnswers: Int,
-    val repetitions: Int = 0, val correctCount: Int = 0, val objectiveCount: Int = 0, val learningStreak: Int = 0
+    val repetitions: Int = 0, val correctCount: Int = 0, val objectiveCount: Int = 0, val learningStreak: Int = 0,
+    val oldestWeek: Int = 0
 ) {
     data class Attempt(val at: Long, val correct: Boolean?, val bookId: String?)
     val readingDays = rows.count { it.second.seconds > 0 }
@@ -38,9 +39,14 @@ data class ReadingGrowthSnapshot(
             selectedBook: String?, zone: ZoneId, attempts: List<Attempt> = emptyList(), today: LocalDate = LocalDate.now(zone), checkpoint: () -> Unit = {}): ReadingGrowthSnapshot {
             val dates = (0L..6L).map { start.plusDays(it).toString() }
             val days = dates.associateWith { ReadingDay() }.toMutableMap()
+            var earliest = today
             activities.forEach { raw ->
                 checkpoint()
                 val activity = ReadingActivity.decode(raw)
+                activity.days.asSequence().filter { it.value.seconds > 0 || it.value.queries > 0 }
+                    .minOfOrNull { it.key }?.let { day ->
+                        runCatching { LocalDate.parse(day) }.getOrNull()?.let { earliest = minOf(earliest, it) }
+                    }
                 dates.forEach { key ->
                     activity.days[key]?.let { day ->
                         val existing = days.getValue(key)
@@ -73,7 +79,11 @@ data class ReadingGrowthSnapshot(
             var streak = 0
             while (today.minusDays(streak.toLong()) in active) streak++
             val rows = dates.map { it to days.getValue(it) }
-            return ReadingGrowthSnapshot(rows, rows.sumOf { it.second.seconds }, rows.sumOf { it.second.queries }, count, known, repeats, graded.count { it }, graded.size, streak)
+            earliest = minOf(earliest, active.minOrNull() ?: earliest)
+            val monday = java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)
+            val oldest = java.time.temporal.ChronoUnit.WEEKS.between(earliest.with(monday), today.with(monday)).toInt()
+            return ReadingGrowthSnapshot(rows, rows.sumOf { it.second.seconds }, rows.sumOf { it.second.queries },
+                count, known, repeats, graded.count { it }, graded.size, streak, oldest)
         }
     }
 }

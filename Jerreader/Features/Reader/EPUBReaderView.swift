@@ -72,6 +72,7 @@ struct EPUBReaderScreen: View {
     /// Bumped by the bookmark button only, so the bounce and the haptic
     /// follow a tap rather than every page that happens to be bookmarked.
     @State private var bookmarkAddedCount = 0
+    @State private var bookmarkEvent = 0
     @State private var bookmarkRemovedCount = 0
 
     init(
@@ -110,6 +111,14 @@ struct EPUBReaderScreen: View {
                 .padding(.bottom, reservesChromeSpace ? bottomChromeHeight : 0)
 
             rulerLayers
+
+            ReaderBookmarkFlag(marked: model.isCurrentLocationBookmarked,
+                               event: bookmarkEvent,
+                               chrome: model.isChromeVisible)
+                .id(model.bookmarkPageKey)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .zIndex(1.5)
 
             // Each bar fades and slides on its own (see `readerChrome`); the
             // pair stops taking touches and leaves VoiceOver as one.
@@ -673,8 +682,10 @@ struct EPUBReaderScreen: View {
                 if model.isCurrentLocationBookmarked != wasBookmarked {
                     if model.isCurrentLocationBookmarked {
                         bookmarkAddedCount += 1
+                        bookmarkEvent = bookmarkAddedCount
                     } else {
                         bookmarkRemovedCount += 1
+                        bookmarkEvent = -bookmarkRemovedCount
                     }
                 }
             } label: {
@@ -2047,6 +2058,7 @@ enum ReaderCardHeaderMetrics {
 }
 
 private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
+    @State private var loadingRequest: UUID?
     @AppStorage(ReaderInterfaceDefaults.japaneseFuriganaKey)
     private var japaneseFuriganaEnabled = false
     /// 窗口不透明度 (2.10.0): nil until the slider is moved.
@@ -2135,8 +2147,8 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         .onAppear { ReaderOpeningTrace.mark("surfaceMounted") }
 #endif
         .animation(
-            reduceMotion || isDragging || ReaderWindowMotion.isGrowing ? nil : JerreaderMotion.stateChange,
-            value: translationPhaseIdentity
+            reduceMotion || isDragging || ReaderWindowMotion.isGrowing ? nil : .easeOut(duration: 0.24),
+            value: translationBodyIdentity
         )
         // Into and out of 原文修订: the old content goes in 0.12s, the new
         // comes in 0.2s, without a bounce.
@@ -2956,6 +2968,13 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         }
     }
 
+    private var bodyTransition: AnyTransition {
+        if reduceMotion { return .identity }
+        if case .loading = model.translationState { return .identity }
+        if case .text = bodyContent { return .identity }
+        return .opacity.combined(with: .scale(scale: 0.985, anchor: .top))
+    }
+
     /// A book's body. 2.6.1: under it, while 原文 is open, the 原文
     /// section with 注音 and 修订, as on a comic's card, in every phase (a
     /// corrected passage shows while it is translated).
@@ -2999,9 +3018,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 }
             }
             .id(translationBodyIdentity)
-            .transition(
-                .opacity.combined(with: .scale(scale: 0.985, anchor: .top))
-            )
+            .transition(bodyTransition)
             .modifier(sourceSectionFollower(proxy))
         }
     }
@@ -3023,9 +3040,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                         ZStack(alignment: .topLeading) {
                             comicPhaseContent
                                 .id(translationBodyIdentity)
-                                .transition(
-                                    .opacity.combined(with: .scale(scale: 0.985, anchor: .top))
-                                )
+                                .transition(bodyTransition)
                         }
                     }
                     comicSourceSection
@@ -3111,6 +3126,8 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     private func translationTextContent(_ text: String, isStreaming: Bool) -> some View {
         translatedText(text, isStreaming: isStreaming)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(ReaderInkReveal(active: !reduceMotion && !isAlreadyChinese && loadingRequest != nil
+                && loadingRequest == model.translationState.request?.id))
             .padding(.horizontal, 16)
             .padding(.top, 2)
             .padding(.bottom, 8)
@@ -3247,8 +3264,9 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         switch model.translationState {
         case .idle:
             EmptyView()
-        case .loading:
+        case let .loading(request):
             ReaderCardSkeleton(title: loadingTitle, detail: loadingDetail, paper: cardPaper)
+                .onAppear { loadingRequest = request.id }
         case .success:
             EmptyView()
         case let .failure(_, error):

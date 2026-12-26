@@ -11,6 +11,23 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import com.jerreader.shared.learning.LearningLoop
+import com.jerreader.shared.ui.LocalJerreaderReduceMotion
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,7 +97,7 @@ fun ReadingGrowthScreen(graph: AppGraph) {
     var selected by remember { mutableStateOf<String?>(null) }
     var weeksAgo by remember { mutableIntStateOf(0) }
     val zone = ZoneId.systemDefault()
-    val start = LocalDate.now(zone).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).minusWeeks(weeksAgo.toLong())
+    val start = LocalDate.now(zone).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     val activities = remember(books, selected) { books.filter { selected == null || it.id == selected }.map { it.activityJson } }
     val favorites by remember(graph) { graph.learningRecords.observeTranslationFavorites() }.collectAsStateWithLifecycle(emptyList())
     val answers by remember(graph, preferences.growthEnabled) {
@@ -93,16 +110,29 @@ fun ReadingGrowthScreen(graph: AppGraph) {
             favorites.filterNot { it.favoriteKey.startsWith("demo|") }.map { it.reviewJson } + retired.map { it.value }
     }
     val request = GrowthRequest(activities, reviews, start, selected, zone, preferences.growthEnabled)
-    val prepared by produceState<Pair<GrowthRequest, ReadingGrowthSnapshot>?>(null, request, answers) {
-        if (request.enabled) value = request to withContext(Dispatchers.Default) {
-            ReadingGrowthSnapshot.create(request.activities, request.reviews, request.start, request.book, request.zone,
-                attempts = answers.filter { it.status == "answered" }.distinctBy { it.answer.questionId }.map {
-                    ReadingGrowthSnapshot.Attempt(it.answer.answeredAtEpochMillis,
-                        it.answer.correct.takeUnless { _ -> it.type == "recall" }, it.bookId)
-                }, checkpoint = { ensureActive() })
+    val prepared by produceState<Pair<GrowthRequest, Map<Int, ReadingGrowthSnapshot>>?>(null, request, answers, weeksAgo) {
+        if (!request.enabled) {
+            value = null
+            return@produceState
         }
+        val attempts = answers.filter { it.status == "answered" }.distinctBy { it.answer.questionId }.map {
+            ReadingGrowthSnapshot.Attempt(it.answer.answeredAtEpochMillis,
+                it.answer.correct.takeUnless { _ -> it.type == "recall" }, it.bookId)
+        }
+        val index = weeksAgo
+        val (here, pages) = withContext(Dispatchers.Default) {
+            fun report(ago: Int) = ReadingGrowthSnapshot.create(
+                request.activities, request.reviews, request.start.minusWeeks(ago.toLong()), request.book,
+                request.zone, attempts = attempts, checkpoint = { ensureActive() })
+            val current = report(index)
+            val center = LearningLoop.week(index, 0, current.oldestWeek)
+            val range = maxOf(0, center - 1)..minOf(current.oldestWeek, center + 1)
+            center to range.associateWith { if (it == index) current else report(it) }
+        }
+        value = request to pages
+        weeksAgo = here
     }
-    val report = prepared?.takeIf { it.first == request }?.second
+    val pages = prepared?.takeIf { it.first == request }?.second.orEmpty()
     val palette = jerreaderPalette
     val bookChoices = remember(books) { listOf<String?>(null) + books.map { it.id } }
     LearningPage {
@@ -126,11 +156,7 @@ fun ReadingGrowthScreen(graph: AppGraph) {
         }
         if (preferences.growthEnabled) {
             item(key = "week", contentType = "week") {
-                LearningCard(Modifier.animateItem(
-                    fadeInSpec = JerreaderLearningMotion.stateChange(),
-                    placementSpec = JerreaderLearningMotion.stateChange(),
-                    fadeOutSpec = JerreaderLearningMotion.stateChange()
-                )) {
+                WeekCarousel(weeksAgo, pages, start, { weeksAgo = it }) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         JerreaderIconTile(JerreaderIcon.BOOKS, tint = palette.jade, size = 32.dp)
                         // The picker carries the label for TalkBack.
@@ -146,42 +172,98 @@ fun ReadingGrowthScreen(graph: AppGraph) {
                                 options = bookChoices,
                                 description = "书籍",
                                 label = { id -> books.firstOrNull { it.id == id }?.title ?: "全部书籍" },
-                                onSelect = { selected = it }
+                                onSelect = { selected = it; weeksAgo = 0 }
                             )
                         }
                     }
                     GrowthHairline()
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LearningButton(kind = LearningButtonKind.TINTED, enabled = weeksAgo < 103, onClick = { weeksAgo++ }) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                JerreaderGlyph(JerreaderIcon.CHEVRON_LEFT, LocalContentColor.current, Modifier.size(13.dp))
-                                Text("上一周")
-                            }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        LearningButton(kind = LearningButtonKind.TINTED, enabled = weeksAgo > 0, onClick = { weeksAgo-- }) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("下一周")
-                                JerreaderGlyph(JerreaderIcon.CHEVRON_RIGHT, LocalContentColor.current, Modifier.size(13.dp))
-                            }
-                        }
-                    }
-                    GrowthRollingText(
-                        text = "$start 起的一周",
-                        style = JerreaderLearningType.headline.jerreaderTabularDigits()
-                    )
                 }
             }
-            item(key = "report", contentType = "report") {
-                LearningCard(Modifier.animateItem(
-                    fadeInSpec = JerreaderLearningMotion.stateChange(),
-                    placementSpec = JerreaderLearningMotion.stateChange(),
-                    fadeOutSpec = JerreaderLearningMotion.stateChange()
-                )) {
-                    if (report == null) {
-                        Text("正在汇总阅读记录…", color = MaterialTheme.colorScheme.plainSecondary)
-                    } else {
-                        GrowthReport(report)
+        }
+    }
+}
+
+@Composable
+private fun WeekCarousel(
+    week: Int, pages: Map<Int, ReadingGrowthSnapshot>, start: LocalDate, select: (Int) -> Unit,
+    header: @Composable () -> Unit
+) {
+    val palette = jerreaderPalette
+    val reduced = LocalJerreaderReduceMotion.current
+    val scope = rememberCoroutineScope()
+    val oldest = pages[week]?.oldestWeek ?: week
+    var shift by remember(week) { mutableStateOf(0f) }
+    var settling by remember(week) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun move(delta: Int) {
+        settling?.cancel()
+        val next = LearningLoop.week(week, delta, oldest).takeIf { it in pages } ?: week
+        settling = scope.launch {
+            if (!reduced) {
+                androidx.compose.animation.core.animate(shift, (next - week).toFloat(),
+                    animationSpec = androidx.compose.animation.core.tween(
+                        240, easing = androidx.compose.animation.core.CubicBezierEasing(0f, 0f, 0.58f, 1f)
+                    )) { x, _ -> shift = x }
+            }
+            select(next)
+            shift = 0f
+        }
+    }
+    fun range(ago: Int): String {
+        val first = start.minusWeeks(ago.toLong())
+        val last = first.plusDays(6)
+        return first.toString() + " – " + (if (first.year == last.year) last.toString().takeLast(5) else last.toString())
+    }
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val distance = maxWidth - 20.dp
+        val travel = (maxWidth - 120.dp).coerceAtLeast(48.dp)
+        val density = LocalDensity.current
+        val pixels = with(density) { travel.toPx() }
+        // Keep total finger travel separate from the damped displacement.
+        // Pulling back to the start must also unwind the resistance exactly.
+        val raw = remember(week) { floatArrayOf(0f) }
+        val drag = rememberDraggableState { dx ->
+            raw[0] += dx / pixels
+            val x = raw[0]
+            val end = (x > 0f && week >= oldest) || (x < 0f && week == 0)
+            shift = if (end) x / (3f + 4f * kotlin.math.abs(x)) else x.coerceIn(-1f, 1f)
+        }
+        val position = week + if (reduced) 0f else shift
+        Column(Modifier.draggable(drag, Orientation.Horizontal, onDragStarted = {
+            settling?.cancel()
+            raw[0] = shift
+        }, onDragStopped = { velocity ->
+            val flick = kotlin.math.abs(shift) * pixels > 14 * density.density && kotlin.math.abs(velocity) > 520 * density.density && velocity * shift > 0f
+            move(if (kotlin.math.abs(shift) > 0.25f || flick) if (shift > 0f) 1 else -1 else 0)
+        }), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            LearningCard {
+                header()
+                Box(Modifier.fillMaxWidth().clipToBounds().clearAndSetSemantics {
+                    contentDescription = range(week)
+                    customActions = buildList {
+                        if (week < oldest) add(CustomAccessibilityAction("上一周") { move(1); true })
+                        if (week > 0) add(CustomAccessibilityAction("下一周") { move(-1); true })
+                    }
+                }, contentAlignment = Alignment.Center) {
+                    for (ago in pages.keys) key(ago) {
+                        Box(Modifier.offset(x = travel * (position - ago)).width(travel - 8.dp).heightIn(min = 44.dp)
+                            .background(palette.accent.copy(alpha = if (ago == week) 0.13f else 0.06f), RoundedCornerShape(14.dp))
+                            .clickable(enabled = ago != week) { move(ago - week) }.padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center) {
+                            Text(range(ago), style = JerreaderLearningType.subheadline.jerreaderTabularDigits(),
+                                fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                color = if (ago == week) palette.accent else palette.secondaryText)
+                        }
+                    }
+                }
+            }
+            LearningCard {
+                if (pages[week] == null) {
+                    Text("正在汇总阅读记录…", color = MaterialTheme.colorScheme.plainSecondary)
+                } else Box(Modifier.fillMaxWidth().clipToBounds()) {
+                    for ((ago, report) in pages) key(ago) {
+                        GrowthReport(report, Modifier.offset(x = distance * (position - ago))
+                            .then(if (ago == week) Modifier else Modifier.clearAndSetSemantics {}))
                     }
                 }
             }

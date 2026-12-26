@@ -43,6 +43,8 @@ import com.jerreader.android.data.LearningItemEntity
 import com.jerreader.android.data.ReadSentenceEntity
 import com.jerreader.android.data.FsrsStateEntity
 import com.jerreader.android.learning.FsrsReviewService
+import com.jerreader.android.learning.rating
+import com.jerreader.shared.review.ReviewForecast
 import com.jerreader.android.learning.FsrsRows
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -167,7 +169,8 @@ internal data class ReviewCard(
     val subject: ReviewSubject,
     val encounter: WordEncounterEntity?,
     val status: VocabularyStatus,
-    val bookId: String?
+    val bookId: String?,
+    val startingCard: com.jerreader.shared.review.FsrsCard? = null
 )
 
 /** Where 回到原文 goes: a book, a saved place, and a comic balloon to outline. */
@@ -210,7 +213,8 @@ private suspend fun loadReviewCard(graph: AppGraph, candidate: ReviewCandidate, 
             val example = examples.firstOrNull { scopeBookId == null || scopeBookId == it.bookId } ?: examples.firstOrNull()
             val state = dao.fsrsState(FsrsRows.key(FsrsRows.GRAMMAR, point.itemKey))
             ReviewCard(point.itemKey, ReviewSubject.Grammar(point, example, state), null,
-                if (state == null) VocabularyStatus.NEW else VocabularyStatus.LEARNING, example?.bookId)
+                if (state == null) VocabularyStatus.NEW else VocabularyStatus.LEARNING, example?.bookId,
+                state?.let(FsrsRows::card))
         }
         ReviewItemKind.WORD -> {
             val word = repository.lookupRecord(candidate.id) ?: return null
@@ -223,7 +227,8 @@ private suspend fun loadReviewCard(graph: AppGraph, candidate: ReviewCandidate, 
                 subject = ReviewSubject.Word(word),
                 encounter = encounter,
                 status = VocabularyStatusRules.of(state),
-                bookId = encounter?.bookId ?: word.sourceBookId
+                bookId = encounter?.bookId ?: word.sourceBookId,
+                startingCard = FsrsReviewService(graph.database.learningAiDao()).startingCard(FsrsRows.WORD, word.lookupKey, state)
             )
         }
         ReviewItemKind.SENTENCE -> {
@@ -235,7 +240,8 @@ private suspend fun loadReviewCard(graph: AppGraph, candidate: ReviewCandidate, 
                 subject = ReviewSubject.Sentence(favorite),
                 encounter = null,
                 status = VocabularyStatusRules.of(state),
-                bookId = favorite.bookId
+                bookId = favorite.bookId,
+                startingCard = FsrsReviewService(graph.database.learningAiDao()).startingCard(FsrsRows.SENTENCE, favorite.favoriteKey, state)
             )
         }
     }
@@ -276,6 +282,7 @@ fun ReviewSessionScreen(
     var votes by remember { mutableStateOf(emptyMap<String, Int>()) }
     var current by remember { mutableStateOf<ReviewCard?>(null) }
     var revealed by remember { mutableStateOf(false) }
+    var forecast by remember { mutableStateOf<ReviewForecast?>(null) }
     var moreRemain by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -339,6 +346,7 @@ fun ReviewSessionScreen(
     fun answer(grade: ReviewGrade) {
         val card = current ?: return
         if (busy || !revealed) return
+        val prepared = forecast ?: return
         busy = true
         scope.launch {
             try {
@@ -346,7 +354,7 @@ fun ReviewSessionScreen(
                 val saved = when (val subject = card.subject) {
                     is ReviewSubject.Word -> {
                         // 2.10.0: the next due time comes from FSRS (the repository decides); the record keeps the answer as before.
-                        repository.gradeWord(subject.word.lookupKey, grade, now, card.bookId, subject.word)
+                        repository.gradeWord(subject.word.lookupKey, grade, now, card.bookId, subject.word, prepared)
                     }
                     is ReviewSubject.Grammar -> graph.database.withTransaction {
                         val dao = graph.database.learningAiDao()
@@ -354,9 +362,9 @@ fun ReviewSessionScreen(
                         if (dao.itemByKey(key)?.status != "accepted" ||
                             dao.fsrsState(FsrsRows.key(FsrsRows.GRAMMAR, key)) != subject.schedule) null
                         else FsrsReviewService(dao).grade(FsrsRows.GRAMMAR, key, WordReviewState(
-                            lastScheduledAt = subject.schedule?.updatedAtEpochMillis), grade, now, card.bookId)
+                            lastScheduledAt = subject.schedule?.updatedAtEpochMillis), grade, now, card.bookId, prepared)
                     }
-                    is ReviewSubject.Sentence -> repository.gradeFavorite(subject.favorite.favoriteKey, grade, now, subject.favorite)
+                    is ReviewSubject.Sentence -> repository.gradeFavorite(subject.favorite.favoriteKey, grade, now, subject.favorite, prepared)
                 }
                 if (saved == null) {
                     queue = queue.drop(1)
@@ -542,7 +550,11 @@ fun ReviewSessionScreen(
                             progress = { exit.value },
                             saveFailures = saveFailures,
                             shelfIds = shelfIds,
-                            onReveal = { revealed = true },
+                            forecast = forecast.takeIf { revealed },
+                            onReveal = {
+                                forecast = ReviewForecast(card.startingCard, System.currentTimeMillis())
+                                revealed = true
+                            },
                             onGrade = ::answer,
                             onSpeak = ::speak,
                             onOpenSource = ::openSource
@@ -626,6 +638,7 @@ private fun ReviewRunningCard(
     progress: () -> Float,
     saveFailures: Int,
     shelfIds: Set<String>,
+    forecast: ReviewForecast?,
     onReveal: () -> Unit,
     onGrade: (ReviewGrade) -> Unit,
     onSpeak: (String, LanguageCode) -> Unit,
@@ -644,7 +657,7 @@ private fun ReviewRunningCard(
             )
             JerreaderProgressBar(progress = if (planned > 0) completed.toFloat() / planned else 0f)
         }
-        ReviewDeck((planned - completed - 1).coerceIn(0, 2), revealed, saving, leaving, progress, saveFailures, onGrade) {
+        ReviewDeck((planned - completed - 1).coerceIn(0, 2), revealed, saving, leaving, progress, saveFailures, forecast, onGrade) {
             when (val subject = card.subject) {
                 is ReviewSubject.Grammar -> {
                     LearningStatusChip(card.status)
@@ -749,7 +762,7 @@ private fun ReviewRunningCard(
                     ReviewAnswerActions(null, subject.example?.sourceText, LanguageCode.fromTag(subject.point.language)
                         ?: LanguageCode.JAPANESE, openTarget, onSpeak, onOpenSource, saving)
             }
-            ReviewGradeButtons(saving, onGrade)
+            forecast?.let { ReviewGradeButtons(saving, it, onGrade) }
         }
     }
 }
@@ -757,7 +770,7 @@ private fun ReviewRunningCard(
 @Composable
 private fun ReviewDeck(
     depth: Int, revealed: Boolean, saving: Boolean, leaving: ReviewGrade?, progress: () -> Float,
-    saveFailures: Int, onGrade: (ReviewGrade) -> Unit, content: @Composable () -> Unit
+    saveFailures: Int, forecast: ReviewForecast?, onGrade: (ReviewGrade) -> Unit, content: @Composable () -> Unit
 ) {
     val paper = jerreaderPalette.store
     val shape = RoundedCornerShape(paper.radii.reviewCard.dp)
@@ -849,6 +862,12 @@ private fun ReviewDeck(
             }.verticalScroll(scroll, enabled = !saving).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
         }
+        if (tracking && kotlin.math.abs(drag) > 80f && forecast != null && !saving) {
+            val choice = if (drag > 0) ReviewGrade.KNOWN else ReviewGrade.UNKNOWN
+            Text(choice.title + " · " + forecast.label(choice.rating()), style = MaterialTheme.typography.labelLarge,
+                color = paper.paperText, modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+                    .background(paper.homePaper, RoundedCornerShape(24.dp)).padding(horizontal = 14.dp, vertical = 8.dp))
+        }
     }
 }
 
@@ -881,12 +900,13 @@ private fun ReviewAnswerActions(
 }
 
 @Composable
-private fun ReviewGradeButtons(saving: Boolean, onGrade: (ReviewGrade) -> Unit) {
+internal fun ReviewGradeButtons(saving: Boolean, forecast: ReviewForecast, onGrade: (ReviewGrade) -> Unit) {
     val palette = jerreaderPalette
     ReviewGradeLayout {
         ReviewGrade.entries.forEach { grade ->
             JerreaderTintedButton(
                 text = grade.title,
+                subtitle = forecast.label(grade.rating()),
                 onClick = { onGrade(grade) },
                 modifier = Modifier.testTag(
                     when (grade) {
@@ -901,7 +921,7 @@ private fun ReviewGradeButtons(saving: Boolean, onGrade: (ReviewGrade) -> Unit) 
                     ReviewGrade.FUZZY -> palette.gold
                     ReviewGrade.KNOWN -> palette.jade
                 },
-                height = 48.dp,
+                height = 58.dp,
                 fullWidth = true
             )
         }
@@ -937,7 +957,7 @@ private fun ReviewGradeLayout(modifier: Modifier = Modifier, content: @Composabl
     Layout(content = content, modifier = modifier) { measurables, constraints ->
         val gap = 8.dp.roundToPx()
         val gaps = gap * (measurables.size - 1).coerceAtLeast(0)
-        val ideal = measurables.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } + gaps
+        val ideal = (measurables.maxOfOrNull { it.maxIntrinsicWidth(Constraints.Infinity) } ?: 0) * measurables.size + gaps
         val width = if (constraints.hasBoundedWidth) constraints.maxWidth else ideal
         if (measurables.isNotEmpty() && ideal <= width) {
             val each = (width - gaps) / measurables.size

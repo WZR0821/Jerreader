@@ -407,6 +407,49 @@ final class LearningTasksTests: XCTestCase {
 
     // MARK: FSRS
 
+    func testForecastPersistsTheDisplayedDelayForEveryGrade() throws {
+        let context = try makeContext()
+        let service = FSRSReviewService(context: context)
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let minute = JerreaderFSRSScheduler.minutes(from: t0)
+        let forecast = ReviewForecast(nil, atMinutes: minute)
+        let stamp = t0.addingTimeInterval(86_401.234)
+        for (index, grade) in [ReviewGrade.unknown, .fuzzy, .known].enumerated() {
+            let rating = FSRSRows.grade(grade)
+            let label = forecast.label(rating)
+            let key = String(index)
+            XCTAssertNil(FSRSRows.row(kind: FSRSRows.word, key: key, in: context))
+            let answer = service.grade(itemKind: FSRSRows.word, itemKey: key, legacy: WordReviewState(),
+                                       grade: grade, at: stamp, bookID: nil, forecast: forecast)
+            try context.save()
+            let row = try XCTUnwrap(FSRSRows.row(kind: FSRSRows.word, key: key, in: context))
+            XCTAssertEqual(answer.dueAt, row.dueAt)
+            let interval = row.dueAt.timeIntervalSince(stamp) / 60
+            XCTAssertEqual(forecast.answer(rating, atMinutes: minute).dueAtMinutes - minute, interval, accuracy: 0.00001)
+            XCTAssertEqual(label, ReviewForecast.intervalLabel(minutes: Int(interval.rounded())))
+        }
+    }
+
+    func testOldestWeekUsesOnlyEligibleActivityAndHasNoArtificialTwoYearLimit() throws {
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        let today = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 26)))
+        let old = UUID(), new = UUID(), future = UUID()
+        func attempt(_ ago: Int, _ key: UUID) -> ReadingGrowthSnapshot.Attempt {
+            .init(at: calendar.date(byAdding: .weekOfYear, value: -ago, to: today)!, correct: true, bookID: key)
+        }
+        func oldest(_ key: UUID?) throws -> Int {
+            let request = ReadingGrowthSnapshot.Request(activities: [], reviews: [],
+                start: calendar.dateInterval(of: .weekOfYear, for: today)!.start, bookID: key,
+                calendar: calendar, enabled: true, attempts: [attempt(119, old), attempt(3, new), attempt(-2, future)], today: today)
+            return try ReadingGrowthSnapshot(request: request).oldestWeek
+        }
+        XCTAssertEqual(try oldest(nil), 119)
+        XCTAssertEqual(try oldest(new), 3)
+        XCTAssertEqual(try oldest(future), 0)
+        XCTAssertEqual(try oldest(UUID()), 0)
+    }
+
     func testReviewWritesTheFSRSStateAndTheOldRecordWithTheSameDueTime() throws {
         let context = try makeContext()
         let service = FSRSReviewService(context: context)

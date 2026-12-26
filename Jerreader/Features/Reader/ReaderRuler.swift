@@ -194,3 +194,24 @@ enum ReaderRuler {
         abs(a - b) * Double(lastCell) >= 1 - 1e-9
     }
 }
+
+
+/// The page-edge marker follows the shelf ribbon’s 120 Hz damped spring.
+/// A new page always starts with change zero, including a bookmarked one.
+enum PageBookmark {
+    static func frame(marked: Bool, change: Int, ms: Int, from: Double = 10) -> (length: Double, tip: Double) {
+        func ease(_ elapsed: Int, _ duration: Int) -> Double {
+            let x = min(1, max(0, Double(elapsed) / Double(duration)))
+            return x * x * (3 - 2 * x)
+        }
+        if change == 0 { return (marked ? 10 : 0, 0) }
+        if change < 0 { return (from * (1 - ease(ms, 240)), 0) }
+        if ms >= 520 { return (44 - 34 * ease(ms - 1720, 240), 0) }
+        var tip = 0.0, velocity = 103.0
+        for _ in 0..<max(0, ms * 120 / 1000) {
+            velocity -= (tip * 260 + velocity * 16) / 120
+            tip += velocity / 120
+        }
+        return (44 * ease(ms, 420), tip * (1 - ease(ms - 420, 100)))
+    }
+}

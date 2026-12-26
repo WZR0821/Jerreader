@@ -928,3 +928,136 @@ extension View {
         #endif
     }
 }
+
+
+/// Only the first replacement of the loading bars gets a clock. The streamed text
+/// and its final answer share an identity. At rest this returns the native text
+/// directly, with no mask, timer, gesture or overlay in its selection path.
+struct ReaderInkReveal: ViewModifier {
+    let active: Bool
+    @State private var start = Date()
+    @State private var finished = false
+    @Environment(\.colorScheme) private var scheme
+    private var sample: Bool {
+#if DEBUG
+        ProcessInfo.processInfo.arguments.contains("--jerreader-ink-midpoint")
+#else
+        false
+#endif
+    }
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if active && !finished {
+            let hold = sample
+            let shade = Color.primary.opacity(scheme == .dark ? 0.10 : 0.07)
+            TimelineView(.animation(paused: hold)) { tick in
+                let p = hold ? CGFloat(0.5) : CGFloat(min(1, max(0, tick.date.timeIntervalSince(start) / 0.24)))
+                content
+                    .mask(alignment: .topLeading) {
+                        Canvas { context, size in
+                            let edge = min(51, size.height)
+                            context.fill(Path(CGRect(x: 0, y: 0, width: size.width * p, height: edge)), with: .color(.white))
+                            if size.height > edge {
+                                context.fill(Path(CGRect(x: 0, y: edge, width: size.width, height: (size.height - edge) * p)), with: .color(.white))
+                            }
+                        }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        Canvas { context, size in
+                            let x = size.width * p
+                            for n in 0...1 {
+                                let width = (n == 0 ? size.width : size.width * 0.62) - x
+                                guard width > 0 else { continue }
+                                let bar = CGRect(x: x, y: n == 0 ? 6 : 31.5, width: width, height: 12)
+                                context.fill(Path(roundedRect: bar, cornerRadius: 6), with: .color(shade))
+                            }
+                        }
+                        .frame(height: 44).allowsHitTesting(false).accessibilityHidden(true)
+                    }
+            }
+            .task {
+                guard !hold else { return }
+                start = Date()
+                try? await Task.sleep(for: .milliseconds(240))
+                guard !Task.isCancelled else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { finished = true }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+
+/// Drawn outside the navigator. A new page starts at its saved state and never
+/// replays the previous page's event. No display link runs while resting.
+struct ReaderBookmarkFlag: View {
+    let marked: Bool
+    let event: Int
+    let chrome: Bool
+    private var appearance = StoreAppearance()
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var last: Int?
+    @State private var motion = 0
+    @State private var start = Date()
+    @State private var holding = false
+    @State private var from = 10.0
+
+    private var ink: Color {
+        let p = appearance.palette
+        switch p.theme {
+        case .concrete: return (appearance.dark ? UInt32(0xff8e9599) : UInt32(0xff5b6167)).storeColor
+        case .native: return p.accent.storeColor
+        default: return p.ribbon.storeColor
+        }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let limit = chrome ? 44.0 : min(44, max(10, Double(proxy.safeAreaInsets.top)))
+            TimelineView(.animation(paused: holding || reduced || motion == 0)) { tick in
+                let t = max(0, Int(tick.date.timeIntervalSince(start) * 1000))
+                let frame = PageBookmark.frame(marked: marked, change: reduced ? 0 : motion, ms: t, from: from)
+                let height = min(limit, frame.length)
+                if height > 0 {
+                    let x = frame.tip
+                    Path { path in
+                        path.move(to: CGPoint(x: 4, y: 0))
+                        path.addLine(to: CGPoint(x: 14, y: 0))
+                        path.addLine(to: CGPoint(x: 14 + x, y: height))
+                        path.addLine(to: CGPoint(x: 9 + x, y: max(0, height - 3)))
+                        path.addLine(to: CGPoint(x: 4 + x, y: height))
+                        path.closeSubpath()
+                    }.fill(ink).frame(width: 18, height: 44)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            .padding(.trailing, 47).ignoresSafeArea(.container, edges: .top)
+        }
+        .task(id: reduced ? 0 : event) {
+            defer { if !Task.isCancelled { motion = 0; holding = false } }
+            guard last != nil, last != event, !reduced else {
+                last = event
+                return
+            }
+            last = event
+            let now = Date()
+            from = motion > 0
+                ? PageBookmark.frame(marked: true, change: 1, ms: Int(now.timeIntervalSince(start) * 1000)).length : 10
+            motion = event
+            holding = false
+            start = now
+            do {
+                if event > 0 {
+                    try await Task.sleep(for: .milliseconds(520))
+                    holding = true
+                    try await Task.sleep(for: .milliseconds(1200))
+                    holding = false
+                }
+                try await Task.sleep(for: .milliseconds(240))
+            } catch { return }
+        }
+    }
+}

@@ -8,6 +8,20 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 class LearningSnapshotsTest {
+    @Test fun oldestWeekUsesOnlyEligibleActivityAndHasNoArtificialTwoYearLimit() {
+        val today = LocalDate.of(2026, 12, 26)
+        val zone = ZoneId.of("Asia/Tokyo")
+        fun attempt(ago: Long, key: String) = ReadingGrowthSnapshot.Attempt(
+            today.minusWeeks(ago).atStartOfDay(zone).toInstant().toEpochMilli(), true, key)
+        fun oldest(key: String?) = ReadingGrowthSnapshot.create(emptyList(), emptyList(),
+            today.minusDays(5), key, zone, listOf(attempt(119, "old"), attempt(3, "new"),
+                attempt(-2, "future")), today).oldestWeek
+        assertEquals(119, oldest(null))
+        assertEquals(3, oldest("new"))
+        assertEquals(0, oldest("future"))
+        assertEquals(0, oldest("missing"))
+    }
+
     @Test fun reviewDecodesEachRecordOnceAndKeepsStableOrder() {
         var decodes = 0
         val input = (0 until 1500).map { "word-$it" to (it % 17).toString() }

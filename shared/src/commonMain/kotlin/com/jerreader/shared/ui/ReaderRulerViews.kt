@@ -26,6 +26,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.withFrameNanos
+import com.jerreader.shared.library.PageBookmark
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -381,6 +383,63 @@ fun ReaderRulerOverlay(
                     maxLines = 1
                 )
             }
+        }
+    }
+}
+
+
+/** Pure drawing above Readium or the comic page. No pointer or accessibility target. */
+@Composable
+fun ReaderBookmarkFlag(page: String, marked: Boolean, event: Int, chrome: Boolean, inset: androidx.compose.ui.unit.Dp) {
+    val reduced = LocalJerreaderReduceMotion.current
+    val colors = jerreaderPalette
+    val p = colors.store
+    val ink = when (p.theme) {
+        StoreTheme.CONCRETE -> androidx.compose.ui.graphics.Color(if (colors.isDark) 0xff8e9599 else 0xff5b6167)
+        StoreTheme.NATIVE -> p.accent
+        else -> p.ribbon
+    }
+    key(page) {
+        val seen = remember { intArrayOf(event) }
+        var sample by remember { mutableStateOf<PageBookmark.Frame?>(null) }
+        LaunchedEffect(event, reduced) {
+            if (seen[0] == event || reduced) {
+                seen[0] = event
+                sample = null
+                return@LaunchedEffect
+            }
+            seen[0] = event
+            val initial = sample?.length ?: 10.0
+            suspend fun travel(offset: Int, duration: Int) {
+                val start = withFrameNanos { it }
+                var elapsed = 0
+                do {
+                    sample = PageBookmark.frame(marked, event, offset + elapsed, initial)
+                    if (elapsed == duration) break
+                    elapsed = withFrameNanos { ((it - start) / 1_000_000L).toInt().coerceIn(0, duration) }
+                } while (true)
+            }
+            if (event > 0) {
+                travel(0, 520)
+                kotlinx.coroutines.delay(1200)
+                travel(1720, 240)
+            } else travel(0, 240)
+            sample = null
+        }
+        val frame = sample ?: PageBookmark.frame(marked, 0, 0)
+        if (frame.length > 0) Canvas(Modifier.fillMaxSize()) {
+            val x = size.width - 56.dp.toPx()
+            val height = frame.length.toFloat().dp.toPx().coerceAtMost(if (chrome) 44.dp.toPx() else maxOf(10.dp.toPx(), inset.toPx()))
+            val tip = x + frame.tip.toFloat().dp.toPx()
+            val half = 5.dp.toPx()
+            drawPath(androidx.compose.ui.graphics.Path().apply {
+                moveTo(x - half, 0f)
+                lineTo(x + half, 0f)
+                lineTo(tip + half, height)
+                lineTo(tip, (height - 3.dp.toPx()).coerceAtLeast(0f))
+                lineTo(tip - half, height)
+                close()
+            }, ink)
         }
     }
 }

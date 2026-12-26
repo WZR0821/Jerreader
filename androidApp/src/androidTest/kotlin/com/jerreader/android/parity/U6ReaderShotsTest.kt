@@ -63,7 +63,7 @@ import org.readium.r2.shared.ExperimentalReadiumApi
 private const val FIRST = "春の朝"
 private const val SECOND = "図書館の扉"
 
-private enum class U6ReaderAnswer { NORMAL, LONG, LOADING, FAIL, CREDITED }
+private enum class U6ReaderAnswer { NORMAL, LONG, LOADING, FAIL, CREDITED, INK }
 
 /** The offline answers iOS's debug services give (shared/parity/u6-reader-books.json). */
 private class U6ReaderService(private val fixture: JSONObject, private val answer: U6ReaderAnswer) :
@@ -94,8 +94,14 @@ private class U6ReaderService(private val fixture: JSONObject, private val answe
         )
     }
 
-    override suspend fun translateStreaming(request: TranslationRequest, onPartial: (String) -> Unit): TranslationResult =
-        translate(request)
+    override suspend fun translateStreaming(request: TranslationRequest, onPartial: (String) -> Unit): TranslationResult {
+        if (answer == U6ReaderAnswer.INK) {
+            kotlinx.coroutines.delay(800)
+            onPartial(translationText().take(13))
+            kotlinx.coroutines.delay(320)
+        }
+        return translate(request)
+    }
 
     override suspend fun explain(request: ContextExplanationRequest): ContextExplanationResult {
         gate()
@@ -188,12 +194,13 @@ class U6ReaderShotsTest : U6ShotsCase() {
 
     private fun open(
         book: Book, quick: Boolean = true, answer: U6ReaderAnswer = U6ReaderAnswer.NORMAL, keyless: Boolean = false, slowPages: Boolean = false,
-        encounter: Boolean = false, models: Boolean = false, verifyImmutable: Boolean = false
+        encounter: Boolean = false, models: Boolean = false, theme: String? = null, verifyImmutable: Boolean = theme != null
     ) {
         leave()
         var bookId = ""
         val source = write(book, encounter)
         launch {
+            if (theme != null) appSettings.updateTheme(com.jerreader.android.settings.AppThemeChoice.valueOf(theme.uppercase()))
             if (models) translationSettings.updateProviderMode(com.jerreader.shared.translation.TranslationProviderMode.DIRECT_API)
             if (encounter) translationSettings.updateSourceChoice(
                 com.jerreader.shared.translation.TranslationSourceChoice.JAPANESE
@@ -673,6 +680,86 @@ class U6ReaderShotsTest : U6ShotsCase() {
     }
 
     // ----- the translation window ------------------------------------------------------------------
+
+    @Test
+    fun inkNative() {
+        pageInk("native")
+        otherBookmarkFormats()
+    }
+
+    @Test
+    fun inkOcean() = pageInk("ocean")
+
+    @Test
+    fun inkAmber() = pageInk("amber")
+
+    @Test
+    fun inkWisteria() = pageInk("wisteria")
+
+    @Test
+    fun inkGraphite() = pageInk("graphite")
+
+    private fun bookmarkFrame(variant: String) {
+        if (!press("添加当前书签") || see("移除当前书签") == null) return
+        SystemClock.sleep(2_100)
+        shot("D00", "page-bookmark", variant, darkToo = true)
+        if (press("移除当前书签")) see("添加当前书签")
+        SystemClock.sleep(350)
+    }
+
+    private fun pageInk(theme: String) = eachAppearance {
+        open(Book.TEXT, answer = U6ReaderAnswer.INK, theme = theme)
+        bookmarkFrame("novel-$theme")
+        reader?.onActivity { it.inkSampleForTesting = 0.5f }
+        if (openCard(settle = 2_300)) {
+            if (poll(10) { it.begins("译文：这是 Mock") || it.begins("这是 Mock") } == null) {
+                miss("D24", "no translated paragraph")
+            } else shot("D24", "ink", "half-$theme", darkToo = true)
+        }
+    }
+
+    private fun otherBookmarkFormats() = eachAppearance(false) {
+        open(Book.PDF_TEXT, theme = "native")
+        bookmarkFrame("pdf-native")
+        open(Book.COMIC, theme = "native")
+        bookmarkFrame("comic-native")
+    }
+
+    @Test
+    fun selectInkTwentyTimes() = eachAppearance(false) {
+        open(Book.TEXT, answer = U6ReaderAnswer.INK, theme = "native")
+        if (!openCard(settle = 2_300)) return@eachAppearance
+        fun paragraph(v: View): android.widget.TextView? {
+            if (v is android.widget.TextView && v.text.toString().contains("Mock 翻译结果") && v.isShown) return v
+            if (v is ViewGroup) for (i in 0 until v.childCount) paragraph(v.getChildAt(i))?.let { return it }
+            return null
+        }
+        fun <T> read(block: (android.widget.TextView) -> T): T {
+            var result: T? = null
+            checkNotNull(reader).onActivity { result = block(checkNotNull(paragraph(it.window.decorView))) }
+            return checkNotNull(result)
+        }
+        fun point(at: Int) = read { v ->
+            val pos = IntArray(2).also { v.getLocationOnScreen(it) }
+            val layout = v.layout
+            val line = layout.getLineForOffset(at)
+            PointF(pos[0] + v.totalPaddingLeft + (layout.getPrimaryHorizontal(at) + layout.getPrimaryHorizontal(at + 1)) / 2,
+                pos[1] + v.totalPaddingTop + (layout.getLineBottom(line) + layout.getLineTop(line)) / 2f)
+        }
+        fun selection() = read { v -> kotlin.math.abs(v.selectionEnd - v.selectionStart) }
+        val results = mutableListOf<String>()
+        repeat(20) { i ->
+            longPressAt(point(4))
+            SystemClock.sleep(300)
+            val selected = selection()
+            results += "press " + (i + 1) + " selected " + selected
+            recordCheck("ink-selection", results.joinToString("\n"))
+            check(selected in 1 until read { it.text.length }) { "Not a partial selection: $selected" }
+            tapAt(point(14))
+            SystemClock.sleep(300)
+            check(selection() == 0) { "The previous selection persisted" }
+        }
+    }
 
     @Test
     fun creditedTranslation() = eachAppearance {

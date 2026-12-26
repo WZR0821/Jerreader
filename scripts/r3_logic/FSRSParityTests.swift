@@ -80,9 +80,32 @@ final class FSRSParityTests: XCTestCase {
 
     func testAppModeSequences() throws {
         let d = try Fixtures.load("fsrs.json")
+        let examples = d["preview"] as! [String: Any]
+        let preview = ReviewForecast(nil, atMinutes: 123)
+        for (key, label) in examples["new"] as! [String: String] {
+            let choice = JerreaderFSRSGrade(rawValue: key)!
+            XCTAssertEqual(preview.label(choice), label)
+            XCTAssertEqual(preview.answer(choice, atMinutes: 124),
+                           JerreaderFSRSScheduler.app.review(.new(atMinutes: 124), grade: choice, atMinutes: 124))
+        }
+        for value in examples["units"] as! [[String: Any]] {
+            XCTAssertEqual(ReviewForecast.intervalLabel(minutes: int(value["minutes"])!), value["label"] as! String)
+        }
         let app = d["app"] as! [String: Any]
         let cases = app["cases"] as! [[String: Any]]
         for c in cases {
+            var card = JerreaderFSRSCard.new(atMinutes: dbl(c["startMinutes"])!)
+            for row in c["reviews"] as! [[String: Any]] {
+                let t = dbl(row["atMinutes"])!
+                let prepared = ReviewForecast(card, atMinutes: t)
+                for choice in [JerreaderFSRSGrade.unknown, .fuzzy, .known] {
+                    let expected = JerreaderFSRSScheduler.app.review(card, grade: choice, atMinutes: t)
+                    XCTAssertEqual(prepared.answer(choice, atMinutes: t), expected)
+                    let saved = prepared.answer(choice, atMinutes: t + 1441)
+                    XCTAssertEqual(saved.dueAtMinutes - (t + 1441), expected.dueAtMinutes - t, accuracy: 1e-6)
+                }
+                card = JerreaderFSRSScheduler.app.review(card, rating: grade(row["grade"]), atMinutes: t)
+            }
             runCase(c["name"] as! String, sched: .app, start: .new(atMinutes: dbl(c["startMinutes"])!),
                     reviews: c["reviews"] as! [[String: Any]], expected: c["expected"] as! [[String: Any]])
         }

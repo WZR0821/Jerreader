@@ -29,7 +29,7 @@ android {
         applicationId = "com.jerreader.android"
         minSdk = 24
         targetSdk = 36
-        versionCode = 96
+        versionCode = 97
         versionName = "3.0.0"
         // Prints JERREADER_TEST_STAMP (see JerreaderTestRunner) so the safe entry can tell a stale test package.
         testInstrumentationRunner = "com.jerreader.android.test.JerreaderTestRunner"

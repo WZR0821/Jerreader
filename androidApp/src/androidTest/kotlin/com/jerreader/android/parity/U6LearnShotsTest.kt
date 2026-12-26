@@ -346,6 +346,58 @@ class U6LearnShotsTest : U6ShotsCase() {
 
     /** Just the short board and the anchored action on the next exercise. */
     @Test
+    fun weeksNative() = ratingAndWeeks("native")
+
+    @Test
+    fun weeksOcean() = ratingAndWeeks("ocean")
+
+    @Test
+    fun weeksAmber() = ratingAndWeeks("amber")
+
+    @Test
+    fun weeksWisteria() = ratingAndWeeks("wisteria")
+
+    @Test
+    fun weeksGraphite() = ratingAndWeeks("graphite")
+
+    private fun ratingAndWeeks(theme: String) = eachAppearance {
+        val choice = com.jerreader.android.settings.AppThemeChoice.valueOf(theme.uppercase())
+        if (!dark) {
+            val days = seed.json.getJSONArray("readingDays")
+            days.put(org.json.JSONObject(days.getJSONObject(0).toString()).put("daysAgo", 16))
+        }
+        open("练习") { appSettings.updateTheme(choice) }
+        if (!tap("词语复习") || !tap("开始复习") || !waitFor("显示释义")) return@eachAppearance
+        if (containing("分钟后") != null) miss("Q10", "schedule visible before reveal")
+        if (!tap("显示释义")) return@eachAppearance
+        if (!waitUntil(12) { containing("10 分钟后") != null }) miss("Q10", "no FSRS delay after reveal")
+        shot("Q10", "review-word", "revealed-$theme", darkToo = true)
+        open("练习") { appSettings.updateTheme(choice) }
+        if (!tap("阅读成长报告")) return@eachAppearance
+        fun week() = nodes.findNode { it.isVisibleToUser && it.contentDescription?.contains(" – ") == true }
+        if (!waitUntil(15) { week() != null }) {
+            miss("L16", "date strip not visible")
+            return@eachAppearance
+        }
+        pause(1100)
+        shot("L16", "reading-growth", "week-$theme", darkToo = true)
+        if (theme == "native" && !dark) {
+            val original = checkNotNull(week()).contentDescription.toString()
+            fun navigate(label: String) {
+                val current = checkNotNull(week())
+                val command = current.actionList.firstOrNull { it.label?.toString() == label }
+                if (command == null || !current.performAction(command.id)) miss("L16", "action unavailable: $label")
+                pause(800)
+            }
+            navigate("上一周")
+            if (week()?.contentDescription?.toString() == original) miss("L16", "previous week did not move")
+            shot("L16", "reading-growth", "previous-native")
+            navigate("下一周")
+            if (week()?.contentDescription?.toString() != original) miss("L16", "did not return to this week")
+        }
+    }
+
+    @Test
     fun practicePanel() = eachAppearance {
         open("练习")
         if (!tap("练最近译句") || !waitFor("看答案")) return@eachAppearance

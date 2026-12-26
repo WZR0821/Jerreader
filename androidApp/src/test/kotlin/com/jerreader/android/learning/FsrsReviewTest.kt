@@ -6,6 +6,7 @@ import com.jerreader.shared.learning.ReviewAnswer
 import com.jerreader.shared.learning.ReviewGrade
 import com.jerreader.shared.learning.WordReviewState
 import com.jerreader.shared.review.Fsrs
+import com.jerreader.shared.review.ReviewForecast
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,6 +27,21 @@ class FsrsReviewTest {
         key, key, key, null, "ja", null, "d", null, null, null, null, null, null, null, "p", 1, 0, 0, true, true,
         review?.let(WordReviewCodec::encode)
     ).also { learning.words[key] = it }
+
+    @Test fun forecastPersistsTheDisplayedDelayForEveryGrade() = runBlocking<Unit> {
+        val forecast = ReviewForecast(null, t0)
+        val stamp = t0 + day + 1234
+        ReviewGrade.entries.forEach { grade ->
+            val expected = forecast.label(grade.rating())
+            val key = grade.name
+            assertNull(ai.fsrs["word|$key"])
+            val answer = service.grade("word", key, WordReviewState(), grade, stamp, null, forecast)
+            val due = ai.fsrs.getValue("word|$key").dueAtEpochMillis
+            assertEquals(answer.dueAt, due)
+            assertEquals(forecast.answer(grade.rating(), t0).dueMs - t0, due - stamp)
+            assertEquals(expected, ReviewForecast.intervalLabel((due - stamp) / Fsrs.MINUTE_MS))
+        }
+    }
 
     @Test fun aNewWordsFirstAnswersFollowTheLearningSteps() = runBlocking<Unit> {
         val first = service.grade("word", "w", WordReviewState(), ReviewGrade.UNKNOWN, t0, null)

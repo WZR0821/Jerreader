@@ -27,6 +27,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Surface
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -317,6 +323,7 @@ fun TranslationCard(
      * with no limit, from the body's scroll state (see [TranslationCardScrollProbe]).
      */
     scrollProbe: TranslationCardScrollProbe? = null,
+    inkSample: Float? = null
 ) {
     val success = state as? TranslationCardState.Success
     // A translation still being written cannot be starred, copied or asked
@@ -433,6 +440,7 @@ fun TranslationCard(
             )
             TranslationCardBody(
                 state = state,
+                inkSample = inkSample,
                 loadingDetail = loadingDetail,
                 loadingTitle = loadingTitle,
                 translationContent = translationContent,
@@ -782,9 +790,16 @@ private fun TranslationCardBody(
     modifier: Modifier = Modifier,
     showsPhase: Boolean = true,
     sourceSection: (@Composable () -> Unit)? = null,
-    scrollProbe: TranslationCardScrollProbe? = null
+    scrollProbe: TranslationCardScrollProbe? = null,
+    inkSample: Float? = null
 ) {
     val phase = phaseIdentity(state)
+    var pending by remember { mutableStateOf<String?>(null) }
+    val hasInk = state is TranslationCardState.Success && state.result.translatedText.isNotBlank()
+    SideEffect {
+        pending = if (state is TranslationCardState.Loading && showsPhase) state.sourceText
+            else if (hasInk || state is TranslationCardState.Failure) null else pending
+    }
     val openingPhase = remember { phase }
     val reduceMotion = LocalJerreaderReduceMotion.current
     // A new phase starts at the top again, as when the whole body was keyed;
@@ -806,9 +821,20 @@ private fun TranslationCardBody(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (showsPhase) key(phase) {
-            val entrance = remember { Animatable(if (phase == openingPhase) 1f else 0f) }
-            LaunchedEffect(Unit) {
-                entrance.animateTo(1f, if (reduceMotion) JerreaderMotion.reduced() else JerreaderMotion.stateChange())
+            // A streaming success keeps its phase. Capture the preceding loading
+            // request only once and never restart on later chunks.
+            val reveal = remember(hasInk) { hasInk && pending == state.sourceText && !reduceMotion }
+            val ink = remember(hasInk) { Animatable(if (reveal) inkSample ?: 0f else 1f) }
+            val entrance = remember { Animatable(if (phase == openingPhase || reveal || reduceMotion) 1f else 0f) }
+            LaunchedEffect(hasInk, reduceMotion) {
+                if (reduceMotion) {
+                    ink.snapTo(1f)
+                    entrance.snapTo(1f)
+                } else if (reveal && inkSample == null) {
+                    ink.animateTo(1f, androidx.compose.animation.core.tween(240, easing = androidx.compose.animation.core.LinearEasing))
+                } else if (entrance.value < 1f) {
+                    entrance.animateTo(1f, JerreaderMotion.stateChange())
+                }
             }
             Column(
                 modifier = Modifier
@@ -822,7 +848,8 @@ private fun TranslationCardBody(
                             transformOrigin = TransformOrigin(0.5f, 0f)
                         }
                     }
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .then(if (ink.value < 1f && !reduceMotion) translationInk(ink.value) else Modifier),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 when (state) {
@@ -1368,3 +1395,37 @@ internal fun Modifier.windowFootFade(scrollState: androidx.compose.foundation.Sc
                 )
             }
         }
+
+
+/** Clip only while the first letters replace the bars. The existing selectable
+ * paragraph stays mounted; no drawing or input layer survives the transition. */
+@Composable
+private fun translationInk(fraction: Float): Modifier {
+    val shade = MaterialTheme.colorScheme.onSurface.copy(alpha = if (jerreaderPalette.isDark) 0.10f else 0.07f)
+    return Modifier.drawWithContent {
+        val edge = minOf(51.dp.toPx(), size.height)
+        val x = size.width * fraction
+        val visible = Path().apply {
+            moveTo(0f, 0f)
+            lineTo(x, 0f)
+            lineTo(x, edge)
+            lineTo(size.width, edge)
+            lineTo(size.width, size.height)
+            lineTo(0f, size.height)
+            close()
+        }
+        clipPath(visible) { this@drawWithContent.drawContent() }
+        val radius = CornerRadius(6.dp.toPx())
+        for (index in 0..1) {
+            val width = size.width * (if (index == 0) 1f else 0.62f) - x
+            if (width > 0) drawRoundRect(shade, Offset(x, (6f + index * 25.5f).dp.toPx()),
+                Size(width, 12.dp.toPx()), radius)
+        }
+    }.layout { child, limits ->
+        val text = child.measure(limits)
+        // Loading has a 44 dp body and 6 dp more bottom padding than a result.
+        val initial = 50.dp.toPx()
+        val height = (initial + (text.height - initial) * fraction).toInt().coerceIn(limits.minHeight, limits.maxHeight)
+        layout(text.width, height) { text.placeRelative(0, 0) }
+    }
+}

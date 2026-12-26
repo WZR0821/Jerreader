@@ -88,7 +88,7 @@ struct ReadingGrowthSnapshot: Sendable {
     struct Request: Equatable, Sendable {
         let activities: [Data?]
         let reviews: [Data?]
-        let start: Date
+        var start: Date
         let bookID: UUID?
         let calendar: Calendar
         let enabled: Bool
@@ -108,6 +108,7 @@ struct ReadingGrowthSnapshot: Sendable {
     let correctCount: Int
     let objectiveCount: Int
     let learningStreak: Int
+    let oldestWeek: Int
     let maxSeconds: Double
     var readingDays: Int { rows.filter { $0.value.seconds > 0 }.count }
 
@@ -116,9 +117,18 @@ struct ReadingGrowthSnapshot: Sendable {
             ReadingActivity.key(request.calendar.date(byAdding: .day, value: offset, to: request.start)!, calendar: request.calendar)
         }
         var days = Dictionary(uniqueKeysWithValues: dates.map { ($0, ReadingDay()) })
+        var earliest = request.today
         for data in request.activities {
             try checkpoint()
             let activity = ReadingActivity.decode(data)
+            if let day = activity.days.filter({ $0.value.seconds > 0 || $0.value.queries > 0 }).keys.min() {
+                let parts = day.split(separator: "-").compactMap { Int($0) }
+                if parts.count == 3,
+                   let date = request.calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])),
+                   ReadingActivity.key(date, calendar: request.calendar) == day {
+                    earliest = min(earliest, date)
+                }
+            }
             for key in dates {
                 if let day = activity.days[key] {
                     days[key]!.seconds += day.seconds
@@ -154,6 +164,10 @@ struct ReadingGrowthSnapshot: Sendable {
             day = previous
         }
         learningStreak = streak
+        earliest = min(earliest, active.min() ?? earliest)
+        let first = request.calendar.dateInterval(of: .weekOfYear, for: earliest)!.start
+        let current = request.calendar.dateInterval(of: .weekOfYear, for: request.today)!.start
+        oldestWeek = max(0, (request.calendar.dateComponents([.day], from: first, to: current).day ?? 0) / 7)
         rows = dates.map { Row(id: $0, value: days[$0]!) }
         seconds = rows.reduce(0) { $0 + $1.value.seconds }
         queries = rows.reduce(0) { $0 + $1.value.queries }

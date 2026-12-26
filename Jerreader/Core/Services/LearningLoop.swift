@@ -5,6 +5,10 @@ enum LearningLoop {
     static let local = "本机练习，不花钱"
     static let ai = "AI 出题，会用你的密钥"
 
+    static func week(_ ago: Int, delta: Int, oldest: Int) -> Int {
+        min(max(0, oldest), max(0, ago + delta))
+    }
+
     static func showWeakest(_ distinctMistakes: Int) -> Bool { distinctMistakes >= 4 }
     static func batchSize(_ count: Int) -> Int { min(count, 50) }
 

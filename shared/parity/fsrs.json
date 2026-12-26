@@ -447,6 +447,17 @@
       }
     ]
   },
+  "preview": {
+    "new": {"unknown": "10 分钟后", "fuzzy": "15 分钟后", "known": "2 天后"},
+    "units": [
+      {"minutes": 60, "label": "1 小时后"},
+      {"minutes": 1440, "label": "1 天后"},
+      {"minutes": 12960, "label": "9 天后"},
+      {"minutes": 43200, "label": "1 个月后"},
+      {"minutes": 44640, "label": "31 天后"},
+      {"minutes": 86400, "label": "2 个月后"}
+    ]
+  },
   "app": {
     "gradeMapping": {
       "unknown": 1,

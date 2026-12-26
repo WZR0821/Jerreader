@@ -231,6 +231,80 @@ final class U6ReaderShotsUITests: U6ShotsCase {
         }
     }
 
+    func testPadBookmarkAndInk() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for (name, orientation) in [("portrait", UIDeviceOrientation.portrait), ("landscape", .landscapeLeft), ("390pt", .portrait)] {
+            XCUIDevice.shared.orientation = orientation
+            let extra = ["--jerreader-ink-midpoint"] + (name == "390pt" ? ["--jerreader-store-narrow"] : [])
+            open(.text, cardAI: true, pins: ["appearance.theme-color": "native"], extra: extra)
+            bookmarkFrame("ipad-" + name)
+            if openCard(settle: 2.2) {
+                let body = app.textViews.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch
+                if wait(body, "离线译文") { shot("D24", "ink", "ipad-" + name) }
+            }
+        }
+    }
+
+    func testInkNative() { pageInk("native") }
+    func testInkOcean() { pageInk("ocean") }
+    func testInkAmber() { pageInk("amber") }
+    func testInkWisteria() { pageInk("wisteria") }
+    func testInkGraphite() { pageInk("graphite") }
+
+    private func bookmarkFrame(_ variant: String) {
+        guard press(button("添加当前书签"), "添加当前书签"),
+              wait(button("移除当前书签"), "已保存书签") else { return }
+        pause(2.1)
+        shot("D00", "page-bookmark", variant, darkToo: true)
+        guard press(button("移除当前书签"), "移除当前书签") else { return }
+        wait(button("添加当前书签"), "书签已移除")
+        pause(0.3)
+    }
+
+    private func pageInk(_ theme: String) {
+        eachAppearance {
+            open(.text, cardAI: true, pins: ["appearance.theme-color": theme], extra: ["--jerreader-ink-midpoint"])
+            bookmarkFrame("novel-" + theme)
+            if openCard(settle: 2.2) {
+                let body = app.textViews.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch
+                if wait(body, "离线译文") { shot("D24", "ink", "half-" + theme, darkToo: true) }
+            }
+        }
+    }
+
+    func testOtherBookmarkFormats() {
+        guard let path = writePDF(scanned: false) else { return }
+        open(.pdf(path), pins: ["appearance.theme-color": "native"])
+        bookmarkFrame("pdf-native")
+        open(.comic, pins: ["appearance.theme-color": "native"])
+        bookmarkFrame("comic-native")
+    }
+
+    func testSelectInkTwentyTimes() {
+        open(.text, cardAI: true, pins: ["appearance.theme-color": "native"],
+             extra: ["--jerreader-check-ink-selection"])
+        guard openCard(settle: 2.0) else { return }
+        let text = app.textViews.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch
+        guard wait(text, "原生可选译文") else { return }
+        let copy = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label IN %@", ["拷贝", "Copy", "复制"])).firstMatch
+        for index in 1...20 {
+            let point = text.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.25))
+            point.press(forDuration: 1.2)
+            guard copy.waitForExistence(timeout: 4), (text.value as? String)?.hasPrefix("partial-") == true else {
+                XCTFail("第 \(index) 次没有选中部分译文或没有拷贝入口")
+                return
+            }
+            print("U6 ink selection \(index)/20 \(text.value as? String ?? "")")
+            text.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
+            guard copy.waitForNonExistence(timeout: 4), (text.value as? String) == "no-partial-selection" else {
+                XCTFail("第 \(index) 次未取消选区")
+                return
+            }
+        }
+    }
+
     func testFirstComicNavigation() {
         eachAppearance {
             open(.comic)

@@ -6,6 +6,7 @@ import com.jerreader.android.data.LearningDao
 import com.jerreader.shared.learning.ReviewGrade
 import com.jerreader.shared.learning.WordReviewState
 import com.jerreader.shared.review.Fsrs
+import com.jerreader.shared.review.ReviewForecast
 import com.jerreader.shared.review.FsrsCard
 import com.jerreader.shared.review.FsrsScheduler
 import com.jerreader.shared.review.FsrsState
@@ -53,18 +54,21 @@ class FsrsReviewService(
     private val scheduler: FsrsScheduler = FsrsScheduler(),
     private val clock: () -> Long = System::currentTimeMillis
 ) {
+    suspend fun startingCard(itemKind: String, key: String, legacy: WordReviewState): FsrsCard? {
+        val stored = if (legacy.answers.isEmpty() && legacy.lastScheduledAt == null) null
+            else dao.fsrsState(FsrsRows.key(itemKind, key))
+        return stored?.let(FsrsRows::card) ?: FsrsRows.legacyCard(legacy)
+    }
+
     /** Grades one answer; returns the review record to store (the ladder step and answers as before, due time from FSRS). */
-    suspend fun grade(itemKind: String, itemKey: String, legacy: WordReviewState, grade: ReviewGrade, now: Long, bookId: String?): WordReviewState {
+    suspend fun grade(itemKind: String, itemKey: String, legacy: WordReviewState, grade: ReviewGrade, now: Long, bookId: String?, forecast: ReviewForecast? = null): WordReviewState {
         val ladder = legacy.grade(grade, now, bookId)
         // A record that was reset (no answers) starts again; otherwise the stored FSRS state, else the old record converted, else a new card.
         val stored = if (legacy.answers.isEmpty() && legacy.lastScheduledAt == null) null else dao.fsrsState(FsrsRows.key(itemKind, itemKey))
         val converted = if (stored == null) FsrsRows.legacyCard(legacy) else null
-        val card = stored?.let(FsrsRows::card) ?: converted ?: Fsrs.newCard(now)
-        val next = scheduler.review(
-            card,
-            when (grade) { ReviewGrade.UNKNOWN -> FsrsGrade.Unknown; ReviewGrade.FUZZY -> FsrsGrade.Fuzzy; ReviewGrade.KNOWN -> FsrsGrade.Known },
-            now
-        )
+        val start = stored?.let(FsrsRows::card) ?: converted
+        val rating = grade.rating()
+        val next = forecast?.answer(rating, now) ?: scheduler.review(start ?: Fsrs.newCard(now), rating, now)
         val reps = (stored?.reps ?: legacy.answers.size) + 1
         val lapses = (stored?.lapses ?: FsrsRows.unknownCount(legacy)) + if (grade == ReviewGrade.UNKNOWN) 1 else 0
         val migrated = stored?.migratedFromLegacy ?: (converted != null)
@@ -96,4 +100,10 @@ class LegacyReviewMigration(
         learning.allTranslationFavorites().forEach { consider(FsrsRows.SENTENCE, it.favoriteKey, it.reviewJson) }
         return dao.insertFsrsStatesIgnoringExisting(rows).count { it >= 0L }
     }
+}
+
+internal fun ReviewGrade.rating() = when (this) {
+    ReviewGrade.UNKNOWN -> FsrsGrade.Unknown
+    ReviewGrade.FUZZY -> FsrsGrade.Fuzzy
+    ReviewGrade.KNOWN -> FsrsGrade.Known
 }

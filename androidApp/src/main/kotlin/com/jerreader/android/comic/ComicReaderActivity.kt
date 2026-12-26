@@ -653,6 +653,11 @@ private fun ComicReaderScreen(
             )
         }
 
+        com.jerreader.shared.ui.ReaderBookmarkFlag(
+            session.currentPage.toString(), session.isCurrentPageBookmarked, session.bookmarkEvent,
+            chromeShown, with(density) { statusBarTopPx.toDp() }
+        )
+
         // Floating translation overlay (1:1 with ReaderActivity.ReaderFloatingLayer)
         ComicFloatingTranslationLayer(
             activity = activity,

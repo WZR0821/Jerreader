@@ -159,3 +159,26 @@ object ReaderRuler {
 
     private fun isACellApart(a: Double, b: Double): Boolean = abs(a - b) * LAST_CELL >= 1 - 1e-9
 }
+
+
+/** The page edge uses the desk ribbon's 120 Hz damped spring. */
+object PageBookmark {
+    data class Frame(val length: Double, val tip: Double)
+
+    fun frame(marked: Boolean, change: Int, ms: Int, from: Double = 10.0): Frame {
+        fun ease(elapsed: Int, duration: Int): Double {
+            val x = (elapsed.toDouble() / duration).coerceIn(0.0, 1.0)
+            return x * x * (3 - 2 * x)
+        }
+        if (change == 0) return Frame(if (marked) 10.0 else 0.0, 0.0)
+        if (change < 0) return Frame(from * (1 - ease(ms, 240)), 0.0)
+        if (ms >= 520) return Frame(44 - 34 * ease(ms - 1720, 240), 0.0)
+        var tip = 0.0
+        var velocity = 103.0
+        repeat((ms * 120 / 1000).coerceAtLeast(0)) {
+            velocity -= (tip * 260 + velocity * 16) / 120
+            tip += velocity / 120
+        }
+        return Frame(44 * ease(ms, 420), tip * (1 - ease(ms - 420, 100)))
+    }
+}

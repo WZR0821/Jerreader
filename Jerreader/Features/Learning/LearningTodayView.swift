@@ -781,6 +781,7 @@ struct PracticeSession: View {
     @State private var hint = 0
     @State private var revealed = false
     @State private var graded = false
+    @State private var forecast: ReviewForecast?
     @State private var outcomes: [String] = []
     @State private var showingResult = false
     @State private var saved = false
@@ -860,7 +861,7 @@ struct PracticeSession: View {
                     .accessibilityIdentifier("practice-entry")
                 Button {
                     right = entry.trimmingCharacters(in: .whitespacesAndNewlines) == term
-                    revealed = true; version = UUID(); preparing = false
+                    revealAnswer(); version = UUID(); preparing = false
                 } label: { Text("确认答案").frame(maxWidth: .infinity) }
                 .buttonStyle(LearningActionStyle(kind: .filled))
                 .disabled(entry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -882,7 +883,7 @@ struct PracticeSession: View {
                         .disabled(picks.isEmpty)
                     Button {
                         right = picks.map { pieces[$0] }.joined() == input.sourceText
-                        revealed = true
+                        revealAnswer()
                     } label: { Text("确认答案").frame(maxWidth: .infinity) }
                     .buttonStyle(LearningActionStyle(kind: .filled))
                     .disabled(picks.count != pieces.count)
@@ -897,7 +898,7 @@ struct PracticeSession: View {
         HStack(spacing: 8) {
             Button { hint += 1; version = UUID(); preparing = false } label: { Text("提示").frame(maxWidth: .infinity) }
                 .disabled(hint == 2)
-            Button { revealed = true; version = UUID(); preparing = false } label: {
+            Button { revealAnswer(); version = UUID(); preparing = false } label: {
                 Text(term.isEmpty && pieces.isEmpty ? "看译文" : "看答案").frame(maxWidth: .infinity)
             }
             // The main button only where there is no 确认答案 above.
@@ -923,11 +924,16 @@ struct PracticeSession: View {
         Text(input.translatedText).font(.headline)
         if !graded {
             Text(launch.reviewing ? "复习评级" : "本次自评，不调整复习间隔").font(.caption)
-            HStack(spacing: 8) {
-                Button { rate(.unknown) } label: { Text("不认识").frame(maxWidth: .infinity) }
-                Button { rate(.fuzzy) } label: { Text("模糊").frame(maxWidth: .infinity) }
-                Button { rate(.known) } label: { Text("认识").frame(maxWidth: .infinity) }
-            }.accessibilityIdentifier("practice-rating")
+            if launch.reviewing, let forecast {
+                ForecastButtons(forecast: forecast, pick: rate)
+                    .accessibilityIdentifier("practice-rating")
+            } else {
+                HStack(spacing: 8) {
+                    ForEach(ReviewGrade.allCases, id: \.rawValue) { grade in
+                        Button { rate(grade) } label: { Text(grade.title).frame(maxWidth: .infinity) }
+                    }
+                }.accessibilityIdentifier("practice-rating")
+            }
         }
         LearningActions {
             if !launch.reviewing && input.providerIdentifier != "demo" {
@@ -994,6 +1000,14 @@ struct PracticeSession: View {
             sourceText: input.sourceText, sourceLanguage: source, targetLanguage: target, pageIndex: input.pageIndex)
     }
 
+    private func revealAnswer() {
+        if launch.reviewing {
+            let start = FSRSRows.scheduledCard(kind: "direct", key: input.practiceKey, in: context)
+            forecast = ReviewForecast(start, atMinutes: JerreaderFSRSScheduler.minutes(from: Date()))
+        }
+        revealed = true
+    }
+
     private func rate(_ grade: ReviewGrade) {
         guard !graded else { return }
         let outcome = right.map { $0 ? (hint == 0 ? "与原句一致" : "提示后还原") : "与原句不同" } ?? "只看答案后自评"
@@ -1002,7 +1016,7 @@ struct PracticeSession: View {
         }
         let stamp = Date()
         do {
-            if launch.reviewing, try !LearningStore.advanceDirectIfDue(input.practiceKey, grade: grade, at: stamp, in: context) {
+            if launch.reviewing, try !LearningStore.advanceDirectIfDue(input.practiceKey, grade: grade, at: stamp, forecast: forecast, in: context) {
                 graded = true
                 notice = "本句已评过或已移出复习，已跳过。"
                 return
