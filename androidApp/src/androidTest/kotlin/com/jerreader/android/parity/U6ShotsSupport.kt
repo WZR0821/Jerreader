@@ -134,6 +134,7 @@ abstract class U6ShotsCase {
             "N02" -> state.startsWith("swipe-")
             "N05", "N08", "N10", "N12", "Q01", "Q07", "Q09", "Q10", "Q11", "Q12", "T01", "T02" -> true
             "D00", "D02", "D05", "D06", "D16", "D18", "D19", "D20", "D21", "D24", "D28", "D33", "D41" -> true
+            "L12", "L13", "D26", "D27" -> selectedFrames.isNotEmpty()
             "D08" -> state == "return"
             "D12", "D13", "D15" -> true
             "D25" -> state == "detail" || (state == "card" && selectedFrames.isNotEmpty())

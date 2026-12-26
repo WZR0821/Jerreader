@@ -46,6 +46,8 @@ class DevicePlans(unittest.TestCase):
         self.assertEqual([visual[0]] + methods, android.u6_round({**env, key: names}))
         frames = names + ",D00-page-vertical__default,H07-all-search__keyboard,N08-save-grammar__edit"
         frames += ",D33-lookup__default,D13-nav-notes__swipe-edit"
+        frames += ",L12-practice__default,Q12-review-picker__checked,D19-card-caption__default"
+        frames += ",D26-card-resize__small,D27-page-translate-confirm__large,D28-comic-card__other-dark"
         active = {**env, key: frames, "JERREADER_U6_RETAKE_COMPLETED": ",".join(methods)}
         self.assertEqual(android.u6_round(active), visual)
         guard.verify_device_names(guard.ROOT, visual)

@@ -322,7 +322,7 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
             }
             Surface(Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface) {
                 // One board on the scene holds the question, the input and the feedback.
-                Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)
+                Column(Modifier.imePadding().wrapContentHeight(Alignment.Top).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)
                     .fillMaxWidth().storePanel().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     val secondary = MaterialTheme.colorScheme.plainSecondary
                     val title3 = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Normal)

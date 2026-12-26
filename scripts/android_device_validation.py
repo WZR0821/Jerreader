@@ -273,6 +273,12 @@ U6_VISUAL_CHECKS = {
     "parity.U6ReaderShotsTest#japaneseSerif": ("D00-page-novel__", "D00-page-vertical__"),
     "parity.U6ReaderShotsTest#lookupDefinition": ("D33-lookup__",),
     "parity.U6ReaderShotsTest#navigationSwipeButtons": ("D12-nav-bookmarks__swipe", "D13-nav-notes__swipe-"),
+    "parity.U6LearnShotsTest#practicePanel": ("L12-practice__", "L13-replace-question-confirm__"),
+    "parity.U6LearnShotsTest#pickedOrder": ("Q12-review-picker__",),
+    "parity.U6ReaderShotsTest#creditedTranslation": ("D19-card-caption__",),
+    "parity.U6ReaderShotsTest#cardBounds": ("D26-card-resize__small",),
+    "parity.U6ReaderShotsTest#pageSheetStops": ("D27-page-translate-confirm__large",),
+    "parity.U6ReaderShotsTest#comicLookupEvidence": ("D28-comic-card__other",),
 }
 
 

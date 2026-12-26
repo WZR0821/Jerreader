@@ -231,6 +231,20 @@ final class U6ReaderShotsUITests: U6ShotsCase {
         }
     }
 
+    func testCreditedTranslation() {
+        eachAppearance {
+            open(.text, cardAI: true)
+            guard openCard(), more(), otherActions() else { return }
+            let credit = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", "来源：Mock")).firstMatch
+            guard wait(credit, "来源：Mock"), credit.frame.intersects(app.frame) else {
+                XCTFail("来源行没有显示在菜单内")
+                return
+            }
+            shot("D19", "card-caption")
+        }
+    }
+
     func testTranslationWindow() {
         eachAppearance {
             if !needsShot("D16", "card") && needsShot("D04", "card-toast") {

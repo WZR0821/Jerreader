@@ -840,7 +840,7 @@ private fun ComicPageTranslationDialog(
 ) {
     // 2.10.0: a short bottom sheet as iOS's (ComicPageTranslationConfirmationSheet), not an alert:
     // headline, the message, the hint, then three full-width buttons.
-    com.jerreader.shared.ui.JerreaderActionSheetDialog(onDismiss = onCancel) {
+    com.jerreader.shared.ui.JerreaderActionSheetDialog(onDismiss = onCancel, expandable = true) {
         // iOS: 12 between the words, then the buttons 8 apart, 8 further down.
         Column(verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.sm)) {
             Text(

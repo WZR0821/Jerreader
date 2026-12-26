@@ -63,7 +63,7 @@ import org.readium.r2.shared.ExperimentalReadiumApi
 private const val FIRST = "春の朝"
 private const val SECOND = "図書館の扉"
 
-private enum class U6ReaderAnswer { NORMAL, LONG, LOADING, FAIL }
+private enum class U6ReaderAnswer { NORMAL, LONG, LOADING, FAIL, CREDITED }
 
 /** The offline answers iOS's debug services give (shared/parity/u6-reader-books.json). */
 private class U6ReaderService(private val fixture: JSONObject, private val answer: U6ReaderAnswer) :
@@ -88,7 +88,9 @@ private class U6ReaderService(private val fixture: JSONObject, private val answe
         gate()
         return TranslationResult(
             translatedText = translationText(), sourceLanguage = request.sourceLanguage ?: LanguageCode.JAPANESE,
-            targetLanguage = request.targetLanguage, providerIdentifier = identifier
+            targetLanguage = request.targetLanguage, providerIdentifier = identifier,
+            answerSource = if (answer == U6ReaderAnswer.CREDITED)
+                com.jerreader.shared.translation.AIAnswerSource("Mock", isAIModel = true) else null
         )
     }
 
@@ -653,6 +655,14 @@ class U6ReaderShotsTest : U6ShotsCase() {
     // ----- the translation window ------------------------------------------------------------------
 
     @Test
+    fun creditedTranslation() = eachAppearance {
+        open(Book.TEXT, answer = U6ReaderAnswer.CREDITED)
+        if (openCard() && more() && otherActions() && see("来源：Mock") != null) {
+            shot("D19", "card-caption")
+        }
+    }
+
+    @Test
     fun translationWindow() = eachAppearance {
         open(Book.TEXT)
         if (openCard()) {
@@ -723,6 +733,37 @@ class U6ReaderShotsTest : U6ShotsCase() {
                 shot("D24", "card-loading", "explained")
             }
         }
+    }
+
+    private fun recordCheck(name: String, detail: String) {
+        val folder = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }
+        File(folder, "u6-$name.txt").writeText(detail + "\n")
+    }
+
+    /** Use the current active corner. It may switch sides when the card crosses the centre. */
+    @Test
+    fun cardBounds() = eachAppearance(false) {
+        open(Book.TEXT, answer = U6ReaderAnswer.LONG)
+        if (!openCard()) return@eachAppearance
+        fun handle() = poll(5) { it.contentDescription?.toString()?.contains("调整窗口大小") == true }?.let(::bounds)
+        fun width() = poll(3) { it.begins("这是 Mock") }?.let { bounds(it).width() }
+        fun sizeBy(x: Int, y: Int): Boolean {
+            val rect = handle() ?: return false
+            val direction = if (rect.centerX() > screen.widthPixels / 2) 1f else -1f
+            val start = PointF(rect.exactCenterX(), rect.exactCenterY())
+            drag(start, PointF((start.x + x * density * direction).coerceIn(4f, screen.widthPixels - 4f), start.y + y * density))
+            return true
+        }
+        check(sizeBy(60, 110))
+        val before = checkNotNull(handle())
+        val wide = width()
+        check(sizeBy(-130, -200))
+        val after = checkNotNull(handle())
+        val narrow = width()
+        recordCheck("resize", "before=$before after=$after text-width=$wide->$narrow density=$density")
+        shot("D26", "card-resize", "small")
+        if (before.centerY() - after.centerY() < density * 40 ||
+            (wide != null && narrow != null && wide - narrow < density * 40)) miss("D26", "corner did not shrink both axes")
     }
 
     @Test
@@ -1170,6 +1211,23 @@ class U6ReaderShotsTest : U6ShotsCase() {
     }
 
     @Test
+    fun comicLookupEvidence() = eachAppearance {
+        open(Book.COMIC, keyless = true)
+        if (!tapBalloon()) return@eachAppearance
+        val term = checkNotNull(answerService.requestedText).trim()
+        val match = runBlocking(Dispatchers.IO) {
+            try {
+                graph.localLexicalLookupService.lookup(term, null, LanguageCode.JAPANESE, emptyList())
+            } catch (_: com.jerreader.shared.lexical.LexicalLookupFailure.ResultNotFound) { null }
+        }
+        if (!more() || !otherActions() || see("重新翻译") == null) return@eachAppearance
+        val adds = there("加入生词本", 2)
+        recordCheck("comic-lookup-$dark", "request=[$term] entry=${match?.surfaceForm} lemma=${match?.lemma} action=$adds")
+        if (adds != (match != null)) miss("D28", "offline lookup and menu disagree")
+        shot("D28", "comic-card", "other", darkToo = true)
+    }
+
+    @Test
     fun comicWindow() = eachAppearance {
         open(Book.COMIC, keyless = true)
         if (tapBalloon()) {
@@ -1206,6 +1264,20 @@ class U6ReaderShotsTest : U6ShotsCase() {
             shot("D53", "comic-settings")
             if (section("所有漫画默认")) shot("D53", "comic-settings", "defaults")
         }
+    }
+
+    @Test
+    fun pageSheetStops() = eachAppearance(false) {
+        open(Book.COMIC, slowPages = true)
+        val title = "整页翻译这一页？"
+        if (!press("整页翻译", 30) || see("只翻这一页") == null) return@eachAppearance
+        val before = bounds(checkNotNull(see(title))).top
+        enlargeSheet(title)
+        val after = bounds(checkNotNull(see(title))).top
+        recordCheck("page-sheet", "title-y=$before->$after screen=${screen.heightPixels}")
+        shot("D27", "page-translate-confirm", "large")
+        if (before - after < screen.heightPixels / 4) miss("D27", "sheet did not expand")
+        press("取消")
     }
 
     @Test

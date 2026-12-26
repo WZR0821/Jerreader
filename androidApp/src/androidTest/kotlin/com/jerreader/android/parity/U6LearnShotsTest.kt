@@ -344,6 +344,22 @@ class U6LearnShotsTest : U6ShotsCase() {
         }
     }
 
+    /** Just the short board and the anchored action on the next exercise. */
+    @Test
+    fun practicePanel() = eachAppearance {
+        open("练习")
+        if (!tap("练最近译句") || !waitFor("看答案")) return@eachAppearance
+        shot("L12", "practice")
+        if (!dark && tap("提示")) shot("L12", "practice", "hint")
+        if (!tap("看答案") || !waitFor("认识")) return@eachAppearance
+        shot("L12", "practice", "revealed", darkToo = true)
+        if (!tap("认识") || !tap("下一题") || !waitFor("AI 换一道")) return@eachAppearance
+        if (enter("読む")) {
+            shot("L12", "practice", "keyboard")
+            if (tap("AI 换一道") && waitFor("确认换题")) shot("L13", "replace-question-confirm")
+        } else miss("L12", "second exercise did not accept input")
+    }
+
     @Test
     fun practiceSession() = eachAppearance {
         open("练习")
@@ -661,6 +677,22 @@ class U6LearnShotsTest : U6ShotsCase() {
         if (!tap("句子与台词复习")) return@eachAppearance
         waitFor("开始复习")
         reviewGroup { if (find("漫画裁图") != null) "comic" else "sentence" }
+    }
+
+    @Test
+    fun pickedOrder() = eachAppearance {
+        open()
+        if (!tap("自己选") || !waitFor("可跨筛选勾选。不勾时复习当前筛选的全部卡片。")) return@eachAppearance
+        if (!waitUntil(10) { containing("面影") != null && containing("食べる") != null }) {
+            miss("Q12", "due rows missing")
+            return@eachAppearance
+        }
+        val rows = listOf("面影", "食べる", "静か", "学校", "The light stayed").mapNotNull { part ->
+            containing(part)?.let { bounds(it).centerY() }
+        }
+        if (rows.size != 5 || !rows.zipWithNext().all { (a, b) -> a < b }) miss("Q12", "Chinese ordering: $rows")
+        shot("Q12", "review-picker")
+        if (!dark && tapStarting("食べる") && waitFor("开始复习 · 1 张")) shot("Q12", "review-picker", "checked")
     }
 
     @Test

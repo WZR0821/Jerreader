@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -337,12 +338,13 @@ fun JerreaderSheetDialog(
  * `presentationDetents([.height(…)])` and a drag indicator, as 整页翻译这一页？):
  * a 40dp-round card floating 10dp in from the sides and the bottom, a 36 x 5
  * grabber, then [content] padded 20 / 24 / 20 / 8 so it holds its own title,
- * lines and buttons. There is no header bar and no detents. The dialog supplies
+ * lines and buttons. A caller can offer a large detent as well. The dialog supplies
  * the dim and the back key; a tap above the card or a pull down dismisses.
  */
 @Composable
 fun JerreaderActionSheetDialog(
     onDismiss: () -> Unit,
+    expandable: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = jerreaderPalette
@@ -355,8 +357,13 @@ fun JerreaderActionSheetDialog(
         val haptics = LocalHapticFeedback.current
         val pull = remember { Animatable(0f) }
         val cardHeight = remember { intArrayOf(0) }
+        // Negative pull grows the surface from the bottom. Measure the content
+        // separately so a late OCR hint never changes the compact stop twice.
+        val travel = remember { intArrayOf(0) }
         val drag = rememberDraggableState { delta ->
-            scope.launch(start = CoroutineStart.UNDISPATCHED) { pull.snapTo((pull.value + delta).coerceAtLeast(0f)) }
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                pull.snapTo((pull.value + delta).coerceAtLeast(-travel[0].toFloat()))
+            }
         }
         Box(
             Modifier
@@ -368,7 +375,7 @@ fun JerreaderActionSheetDialog(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .padding(FLOAT_INSET_DP.dp)
-                    .offset { IntOffset(0, pull.value.roundToInt()) }
+                    .offset { IntOffset(0, pull.value.roundToInt().coerceAtLeast(0)) }
                     .onSizeChanged { cardHeight[0] = it.height }
                     .clip(RoundedCornerShape(FLOAT_RADIUS_DP.dp))
                     .background(colors.canvas)
@@ -378,17 +385,29 @@ fun JerreaderActionSheetDialog(
                         state = drag,
                         orientation = Orientation.Vertical,
                         onDragStopped = { velocity ->
-                            if (velocity > 1400f || pull.value > cardHeight[0] * 0.3f) {
+                            val rise = travel[0].toFloat()
+                            if (rise > 0 && (velocity < -1400f || (velocity <= 1400f && -pull.value > rise / 2))) {
+                                pull.animateTo(-rise, JerreaderMotion.stateChange())
+                            } else if (pull.value > cardHeight[0] * 0.3f || (pull.value >= 0 && velocity > 1400f)) {
                                 haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 // Past the bottom edge, with the card's inset.
                                 pull.animateTo(cardHeight[0] * 1.2f, JerreaderMotion.chrome())
                                 onDismiss()
                                 // Still here: the caller kept it open, so it comes back up.
                                 delay(300)
+                                pull.animateTo(0f, JerreaderMotion.stateChange())
+                            } else {
+                                pull.animateTo(0f, JerreaderMotion.stateChange())
                             }
-                            pull.animateTo(0f, JerreaderMotion.stateChange())
                         }
                     )
+                    .layout { measurable, constraints ->
+                        val body = measurable.measure(constraints)
+                        travel[0] = if (expandable && constraints.hasBoundedHeight)
+                            (constraints.maxHeight - body.height - 28.dp.roundToPx()).coerceAtLeast(0) else 0
+                        val extra = (-pull.value.roundToInt()).coerceIn(0, travel[0])
+                        layout(body.width, body.height + extra) { body.placeRelative(0, 0) }
+                    }
                     .windowInsetsPadding(WindowInsets.navigationBars)
             ) {
                 Box(
