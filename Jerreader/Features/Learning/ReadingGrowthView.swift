@@ -224,7 +224,7 @@ private struct WeekCarousel<Header: View>: View {
                 if pages[week] == nil {
                     Text("正在汇总阅读记录…").foregroundStyle(JerreaderTheme.secondaryText)
                 } else {
-                    figures
+                    WeekFigures(position: position, week: week, width: width, pages: pages)
                 }
             }
         }
@@ -258,18 +258,32 @@ private struct WeekCarousel<Header: View>: View {
         .accessibilityAdjustableAction { direction in move(direction == .increment ? -1 : 1) }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
+}
 
-    private var figures: some View {
+/// Keep the adjacent data ready, but mount a report only while it intersects
+/// the viewport. A clipped LazyVGrid otherwise exposes off-screen statistics
+/// to accessibility even when its containing stack is hidden.
+private nonisolated struct WeekFigures: View, Animatable {
+    var position: CGFloat
+    let week: Int
+    let width: CGFloat
+    let pages: [Int: ReadingGrowthSnapshot]
+
+    var animatableData: CGFloat {
+        get { position }
+        set { position = newValue }
+    }
+
+    var body: some View {
         ZStack(alignment: .top) {
-            ForEach(indexes, id: \.self) { ago in
-                if let report = pages[ago] {
+            ForEach(pages.keys.sorted(), id: \.self) { ago in
+                let x = (position - CGFloat(ago)) * (width + 12)
+                if abs(x) < max(1, width), let report = pages[ago] {
                     ReadingGrowthReport(report: report)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        // Clipping hides an adjacent page visually. Exclude its
-                        // children as well, including the lazy grid's stat tiles.
-                        .accessibilityElement(children: ago == week ? .contain : .ignore)
                         .accessibilityHidden(ago != week)
-                        .offset(x: (position - CGFloat(ago)) * (width + 12))
+                        .offset(x: x)
+                        .transition(.identity)
                 }
             }
         }.frame(maxWidth: .infinity).clipped()
