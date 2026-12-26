@@ -444,12 +444,21 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     func testNarrowFramePresets() {
         XCUIDevice.shared.appearance = .light
-        guard let photos = makePhotos(broken: false),
-              openReview(photos, ["--jerreader-frame-narrow"]),
-              tap(app.buttons["photoScan.frame.1"].firstMatch, "调整边框"),
-              wait(element("library-photo-frame"), "调整边框页"),
-              tap(element("photoFrame.presets"), "调框"),
-              wait(button("整张"), "整张"), wait(button("自动"), "自动") else { return }
+        guard let photos = makePhotos(broken: false, count: 1),
+              openReview(photos, ["--jerreader-frame-narrow"]) else { return }
+        let crop = app.buttons["photoScan.frame.1"].firstMatch
+        guard reveal(crop, "调整边框"), crop.isEnabled else { XCTFail("调框不可用"); return }
+        crop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // The full-resolution photo is decoded off the main thread, as in PhotoScanUITests.
+        func command(_ id: String, _ label: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier == %@ OR label == %@", id, label)
+            ).firstMatch
+        }
+        guard wait(element("library-photo-frame"), "调整边框页", timeout: 30),
+              tap(command("photoFrame.presets", "调框"), "调框"),
+              wait(command("photoFrame.full", "整张"), "整张"),
+              wait(command("photoFrame.auto", "自动"), "自动") else { return }
         shot("S10", "frame-editor", "menu")
     }
 
@@ -654,7 +663,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     /// The pictures Android draws too: a printed page lying a little askew on a dark desk, photo-001.jpg to 003,
     /// and with `broken` a fourth that cannot be read.
-    private func makePhotos(broken: Bool) -> URL? {
+    private func makePhotos(broken: Bool, count: Int = 3) -> URL? {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("u6-photos-\(UUID().uuidString)")
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -662,7 +671,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
         let size = CGSize(width: 1_600, height: 1_200)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            for index in 0..<3 {
+            for index in 0..<count {
                 let data = UIGraphicsImageRenderer(size: size, format: format)
                     .jpegData(withCompressionQuality: 0.92) { context in
                         let cg = context.cgContext

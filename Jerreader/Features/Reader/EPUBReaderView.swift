@@ -2621,12 +2621,29 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                     }
                     .buttonStyle(ReaderWindowMenuButtonStyle())
                     .accessibilityIdentifier("translation-menu-other")
+#if DEBUG
+                    .accessibilityValue(comicLookupEvidence)
+#endif
                 }
             }
             .buttonStyle(ReaderWindowMenuButtonStyle { paperPanel.wrappedValue = false })
             .toggleStyle(ReaderWindowMenuToggleStyle { paperPanel.wrappedValue = false })
         }
     }
+
+#if DEBUG
+    // Only the offline fixture discloses how many scripted readings were
+    // combined and whether this card counted a dictionary lookup.
+    private var comicLookupEvidence: String {
+        guard ComicPageTranslationUITest.isActive,
+              ProcessInfo.processInfo.arguments.contains("--jerreader-menu-lookup-evidence"),
+              let request = model.translationState.request else { return "" }
+        let parts = request.sourceText.components(separatedBy: ComicPageTranslationUITest.reading)
+        let eligible = ReaderVocabularyCandidate.term(from: request.sourceText, language: request.sourceLanguage) != nil
+        let recorded = model.cardCountedLookup != nil
+        return "occurrences=\(parts.count - 1) characters=\(request.sourceText.count) eligible=\(eligible) recorded=\(recorded)"
+    }
+#endif
 
     @ViewBuilder
     private var primaryActions: some View {

@@ -231,6 +231,24 @@ final class U6ReaderShotsUITests: U6ShotsCase {
         }
     }
 
+    func testComicMenuLookupCondition() {
+        open(.comic, keyless: true, extra: ["--jerreader-menu-lookup-evidence"])
+        guard tapBalloon() else { return }
+        pause(2)
+        guard more() else { return }
+        let other = element("translation-menu-other")
+        guard wait(other, "其他操作"), let report = other.value as? String else {
+            XCTFail("缺少当前漫画气泡的查词结果")
+            return
+        }
+        guard comicMenuRow(other, "其他操作"), wait(button("重新翻译"), "重新翻译") else { return }
+        let adds = button("加入生词本").exists || button("已加入生词本").exists
+        print("D28 lookup \(report) action=\(adds)")
+        XCTAssertTrue(report.hasPrefix("occurrences="))
+        XCTAssertFalse(report.hasPrefix("occurrences=0 "))
+        XCTAssertEqual(adds, report.contains("eligible=true recorded=true"))
+    }
+
     func testCreditedTranslation() {
         eachAppearance {
             open(.text, cardAI: true)
