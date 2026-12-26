@@ -77,7 +77,10 @@ internal fun ComicVisionPanel(session: ComicReaderSession, card: ComicCardState,
         requester.bringIntoView()
     }
     val shape = RoundedCornerShape(JerreaderRadius.control)
-    val fill = if (palette.isDark) {
+    // Isolate the failure message from the page showing through the card.
+    val fill = if (vision is ComicVisionPhase.Failed) {
+        palette.paper
+    } else if (palette.isDark) {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     } else {
         palette.mutedSurface.copy(alpha = palette.mutedSurface.alpha * 0.55f)
@@ -125,7 +128,10 @@ internal fun ComicVisionPanel(session: ComicReaderSession, card: ComicCardState,
                 }
             }
             is ComicVisionPhase.Failed -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(vision.message, fontSize = 13.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    vision.message, fontSize = 13.sp, lineHeight = 17.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                )
                 TranslationCardTextButton(
                     title = "重试",
                     icon = JerreaderIcon.ARROW_CLOCKWISE,

@@ -76,7 +76,7 @@ struct ReaderComicVisionAnswer: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(message)
                     .font(.footnote)
-                    .foregroundStyle(JerreaderTheme.secondaryText)
+                    .foregroundStyle(JerreaderTheme.text.opacity(0.8))
                     .fixedSize(horizontal: false, vertical: true)
                 Button {
                     model.askAIToReadComicBlock()
@@ -91,7 +91,8 @@ struct ReaderComicVisionAnswer: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(panelFill, in: panelShape)
+            // Keep the message readable over a white comic page in dark mode.
+            .background(JerreaderTheme.paper, in: panelShape)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("comic-card-ai-vision-failure")
         }
