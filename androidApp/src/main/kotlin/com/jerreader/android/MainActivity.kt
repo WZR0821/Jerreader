@@ -687,15 +687,14 @@ class MainActivity : ComponentActivity() {
                     // panning the entire activity when the dock takes focus.
                     if (android.os.Build.VERSION.SDK_INT >= 30) {
                         androidx.compose.runtime.DisposableEffect(window) {
-                            val mask = android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
-                            val previous = window.attributes.softInputMode and mask
-                            fun adjust(value: Int) {
-                                window.attributes = window.attributes.also {
-                                    it.softInputMode = (it.softInputMode and mask.inv()) or value
-                                }
+                            val previous = window.attributes.softInputMode
+                            window.attributes = window.attributes.also {
+                                it.softInputMode = android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
                             }
-                            adjust(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
-                            onDispose { adjust(previous) }
+                            onDispose {
+                                // Restore even the unspecified mode (zero).
+                                window.attributes = window.attributes.also { it.softInputMode = previous }
+                            }
                         }
                     }
                     com.jerreader.shared.ui.HomeBookSearch(state.books, dismiss = { searching = false },
