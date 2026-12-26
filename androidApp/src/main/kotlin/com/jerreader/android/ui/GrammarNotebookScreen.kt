@@ -83,9 +83,13 @@ fun GrammarNotebookScreen(graph: AppGraph) {
     val bare = search.isEmpty() && filtered.isEmpty() && visible.isEmpty()
     val guidance = "在解析结果中保存已有解释，可在这里编辑标题、语言、解释和标签。"
     LearningPage {
-        if (!bare) item(key = "hint") { LearningHint(guidance) }
+        // Keep the first visible key when the asynchronous note list arrives.
+        // Inserting an item above "search" would leave the guidance offscreen.
         item(key = "search") {
-            LearningTextField("搜索标题、原句、解释或标签", search, icon = JerreaderIcon.SEARCH) { search = it }
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (!bare) LearningHint(guidance)
+                LearningTextField("搜索标题、原句、解释或标签", search, icon = JerreaderIcon.SEARCH) { search = it }
+            }
         }
         if (visible.isNotEmpty()) item(key = "library") { GrammarPointLibrarySection(graph, visible) }
         error?.let { message ->

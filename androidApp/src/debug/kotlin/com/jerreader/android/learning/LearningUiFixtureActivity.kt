@@ -269,7 +269,11 @@ class LearningUiFixtureActivity : ComponentActivity() {
                                 ),
                                 dictionary = { graph.offlineDictionary.japaneseChinese },
                                 lookup = com.jerreader.shared.lexical.MockLexicalLookupService(),
-                                explanationService = object : com.jerreader.shared.translation.ContextExplanationService {
+                                bundledJapanese = if (intent.getBooleanExtra("bundledEntry", false)) {
+                                    { word, context -> graph.offlineDictionary.bundledJapanese(word, context) }
+                                } else null,
+                                explanationService = if (intent.getBooleanExtra("bundledEntry", false)) null
+                                else object : com.jerreader.shared.translation.ContextExplanationService {
                                     override suspend fun explain(request: com.jerreader.shared.translation.ContextExplanationRequest) =
                                         com.jerreader.shared.translation.ContextExplanationResult("这是离线测试的语境建议：原句描述已经发生的动作。", "ui-mock")
                                 },

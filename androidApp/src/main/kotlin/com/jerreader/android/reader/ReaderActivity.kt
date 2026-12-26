@@ -2961,8 +2961,11 @@ class ReaderActivity : AppCompatActivity() {
                 depth = row.depth
             }
         }
-        showSheetDialog { dialog ->
+        // An adjust-resize dialog can consume the IME insets before Compose sees them.
+        val searchFocused = mutableStateOf(false)
+        showSheetDialog(preferLarge = { searchFocused.value }) { dialog ->
             ReaderNavigationPanel(
+                onSearchFocus = { searchFocused.value = it },
                 currentChapterId = current,
                 initialSection = start,
                 collapsed = foldedChapters,
@@ -6008,6 +6011,7 @@ class ReaderActivity : AppCompatActivity() {
         liveTitle: (@androidx.compose.runtime.Composable () -> String)? = null,
         /** False while the sheet must stay; read in composition. */
         canDismiss: () -> Boolean = { true },
+        preferLarge: () -> Boolean = { false },
         content: @androidx.compose.runtime.Composable (Dialog) -> Unit
     ): Dialog {
         val dialog = ComponentDialog(this)
@@ -6016,7 +6020,7 @@ class ReaderActivity : AppCompatActivity() {
                 // iOS presents the navigation at .medium first, with .large one drag up (R6 乙).
                 val density = LocalDensity.current
                 val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
-                val needsHeight = compact || density.fontScale >= 1.45f || WindowInsets.ime.getBottom(density) > 0
+                val needsHeight = preferLarge() || compact || density.fontScale >= 1.45f || WindowInsets.ime.getBottom(density) > 0
                 val mayDismiss = canDismiss()
                 androidx.compose.runtime.SideEffect { dialog.setCancelable(mayDismiss) }
                 com.jerreader.shared.ui.JerreaderSheet(

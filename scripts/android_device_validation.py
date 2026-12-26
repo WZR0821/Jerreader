@@ -279,6 +279,9 @@ U6_VISUAL_CHECKS = {
     "parity.U6ReaderShotsTest#cardBounds": ("D26-card-resize__small",),
     "parity.U6ReaderShotsTest#pageSheetStops": ("D27-page-translate-confirm__large",),
     "parity.U6ReaderShotsTest#comicLookupEvidence": ("D28-comic-card__other",),
+    "parity.U6LearnShotsTest#grammarGuidance": ("N00-notebook__grammar",),
+    "parity.U6LearnShotsTest#contextualBundledEntry": ("T01-contextual-lookup__",),
+    "parity.U6ReaderShotsTest#navigationSearchKeyboard": ("D11-nav-search__",),
 }
 
 

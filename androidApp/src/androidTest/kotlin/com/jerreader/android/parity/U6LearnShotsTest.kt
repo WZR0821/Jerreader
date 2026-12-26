@@ -794,18 +794,34 @@ class U6LearnShotsTest : U6ShotsCase() {
 
     /** The same word and sentence as the iOS reader, using the bundled dictionary. */
     @Test
-    fun contextualLookup() = eachAppearance {
+    fun grammarGuidance() = eachAppearance {
+        open("词句本")
+        if (tap("语法") && waitFor("编辑") &&
+            waitFor("在解析结果中保存已有解释，可在这里编辑标题、语言、解释和标签。")) {
+            shot("N00", "notebook", "grammar", darkToo = true)
+        }
+    }
+
+    @Test
+    fun contextualBundledEntry() = lookupEntry(bundled = true)
+
+    @Test
+    fun contextualLookup() = lookupEntry(bundled = false)
+
+    private fun lookupEntry(bundled: Boolean) = eachAppearance {
         if (!requested("T01", "contextual-lookup", "default") &&
             (dark || !requested("T01", "contextual-lookup", "scroll-2"))) return@eachAppearance
         val intent = Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
             .putExtra("contextual", true).putExtra("dark", dark)
+            .putExtra("bundledEntry", bundled)
             .putExtra("word", "匂い").putExtra("wordContext", "図書館の扉を開けると、紙の匂いがふわりと広がった。")
         ActivityScenario.launch<LearningUiFixtureActivity>(intent).use {
             if (waitUntil(75) { containing("匂い") != null && containing("正在查询") == null &&
+                    (!bundled || containing("JMdict") != null) &&
                     (containing("加入生词本") != null || containing("取消收藏") != null) }) {
                 pause(600)
                 shot("T01", "contextual-lookup")
-                pages("T01", "contextual-lookup", 3)
+                pages("T01", "contextual-lookup", if (bundled) 2 else 3)
             } else miss("T01", "lookup sheet not shown")
         }
     }

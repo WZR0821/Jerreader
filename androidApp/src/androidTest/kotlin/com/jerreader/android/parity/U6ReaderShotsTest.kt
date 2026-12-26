@@ -1061,26 +1061,43 @@ class U6ReaderShotsTest : U6ShotsCase() {
     }
 
     @Test
-    fun navigationSearch() = eachAppearance {
+    fun navigationSearch() = captureSearch(checkKeyboard = false)
+
+    @Test
+    fun navigationSearchKeyboard() = captureSearch(checkKeyboard = true)
+
+    private fun captureSearch(checkKeyboard: Boolean) = eachAppearance {
         open(Book.TEXT)
         if (openNavigation() && press("搜索")) {
-            shot("D11", "nav-search")
+            if (!checkKeyboard) shot("D11", "nav-search")
             if (type(fixture.getJSONObject("words").getString("known"))) {
+                if (checkKeyboard) {
+                    val title = see("阅读导航") ?: return@eachAppearance
+                    if (bounds(title).top > screen.heightPixels / 4) {
+                        miss("D11", "navigation remains at half height on focus")
+                    }
+                    see("搜索书中内容")
+                }
                 shot("D11", "nav-search", "keyboard")
                 submitSearch()
                 SystemClock.sleep(3_000)
+                if (checkKeyboard && poll(10) { it.text?.contains("处匹配") == true } == null) {
+                    miss("D11", "no search results above the keyboard")
+                }
                 shot("D11", "nav-search", "results", darkToo = true)
             }
             if (!dark) {
                 if (type("zzzz")) {
                     submitSearch()
                     SystemClock.sleep(3_000)
+                    if (checkKeyboard) see("没有找到匹配结果")
                     shot("D11", "nav-search", "none")
                 }
                 open(Book.LONG)
                 if (openNavigation() && press("搜索") && type("lantern")) {
                     submitSearch()
                     SystemClock.sleep(4_000)
+                    if (checkKeyboard) see("继续加载")
                     shot("D11", "nav-search", "more")
                 }
             }

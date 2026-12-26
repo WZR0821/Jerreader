@@ -42,6 +42,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -112,7 +113,8 @@ fun ReaderNavigationPanel(
     onToggleChapter: (String) -> Unit = {},
     phase: BookSearchPhase = BookSearchPhase.IDLE,
     selectedHit: String? = null,
-    onLoadMore: () -> Unit = {}
+    onLoadMore: () -> Unit = {},
+    onSearchFocus: (Boolean) -> Unit = {}
 ) {
     val colors = jerreaderPalette
     var section by remember { mutableStateOf(NavigationSection.entries[initialSection.coerceIn(0, 3)]) }
@@ -120,7 +122,10 @@ fun ReaderNavigationPanel(
         JerreaderPillPicker(
             options = NavigationSection.entries.map { JerreaderPillOption(it, it.title, it.icon, "navSection-${it.name}") },
             selected = section,
-            onSelect = { section = it },
+            onSelect = {
+                if (it != NavigationSection.Search) onSearchFocus(false)
+                section = it
+            },
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
         )
         HorizontalDivider(color = colors.line, thickness = 0.5.dp)
@@ -130,7 +135,7 @@ fun ReaderNavigationPanel(
             NavigationSection.Contents -> ContentsSection(chapters, currentChapterId, currentChapterTitle, collapsed, onToggleChapter, onSelectChapter)
             NavigationSection.Search -> SearchSection(
                 searchQuery, searchResults, isSearching, searchMessage,
-                onSearchQueryChange, onSearch, onSelectSearchResult, phase, selectedHit, onLoadMore
+                onSearchQueryChange, onSearch, onSelectSearchResult, phase, selectedHit, onLoadMore, onSearchFocus
             )
             NavigationSection.Bookmarks -> BookmarksSection(bookmarks, onSelectBookmark, onDeleteBookmark)
             NavigationSection.Annotations -> AnnotationsSection(
@@ -273,10 +278,9 @@ private fun SearchSection(
     onSelect: (String) -> Unit,
     phase: BookSearchPhase,
     selectedHit: String?,
-    onLoadMore: () -> Unit
+    onLoadMore: () -> Unit,
+    onSearchFocus: (Boolean) -> Unit
 ) {
-    val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    fun submit() { focus.clearFocus(); onSearch() }
     val colors = jerreaderPalette
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -300,8 +304,8 @@ private fun SearchSection(
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(colors.accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank() && !isSearching) submit() }),
-                    modifier = Modifier.fillMaxWidth()
+                    keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank() && !isSearching) onSearch() }),
+                    modifier = Modifier.fillMaxWidth().onFocusChanged { onSearchFocus(it.isFocused) }
                 )
             }
             if (query.isNotEmpty()) {
@@ -317,7 +321,7 @@ private fun SearchSection(
                 color = if (query.isNotBlank() && !isSearching) colors.accent else colors.secondaryText,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable(enabled = query.isNotBlank() && !isSearching) { submit() }
+                modifier = Modifier.clickable(enabled = query.isNotBlank() && !isSearching) { onSearch() }
             )
         }
         val state = rememberLazyListState(initialFirstVisibleItemIndex = results.indexOfFirst { it.id == selectedHit }.coerceAtLeast(0))
