@@ -119,6 +119,10 @@ struct PhotoScanReviewView: View {
                     model.applyFrame(pageID: input.pageID, displayQuad: quad)
                 }
             )
+#if DEBUG
+            // Match the 248 pt Android test pane. ViewThatFits still chooses the real controls.
+            .frame(width: ProcessInfo.processInfo.arguments.contains("--jerreader-frame-narrow") ? 248 : nil)
+#endif
         }
         .sheet(item: $comicImport) { request in
             ScreenshotComicImportView(

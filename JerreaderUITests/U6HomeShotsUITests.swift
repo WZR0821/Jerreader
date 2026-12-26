@@ -442,6 +442,17 @@ final class U6HomeShotsUITests: U6ShotsCase {
         }
     }
 
+    func testNarrowFramePresets() {
+        XCUIDevice.shared.appearance = .light
+        guard let photos = makePhotos(broken: false),
+              openReview(photos, ["--jerreader-frame-narrow"]),
+              tap(app.buttons["photoScan.frame.1"].firstMatch, "调整边框"),
+              wait(element("library-photo-frame"), "调整边框页"),
+              tap(element("photoFrame.presets"), "调框"),
+              wait(button("整张"), "整张"), wait(button("自动"), "自动") else { return }
+        shot("S10", "frame-editor", "menu")
+    }
+
     func testPhotoFrame() {
         guard let photos = makePhotos(broken: false) else { return }
         if needsShot("S10", "frame-editor", "menu") && !needsShot("S10", "frame-editor") {
