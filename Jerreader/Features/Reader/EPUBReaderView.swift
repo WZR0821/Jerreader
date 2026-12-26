@@ -37,7 +37,6 @@ struct EPUBReaderScreen: View {
     /// Source of the zoom from the title button into 阅读导航 (iOS 26).
     @Namespace private var navigationTransitionNamespace
     private static let navigationTransitionID = "reader-title-navigation"
-    @State private var navigationSection: ReaderNavigationSection = .contents
     @State private var isShowingSettings = false
     @State private var opensTranslationSettings = false
     @State private var scrubbedProgress: Double?
@@ -307,8 +306,7 @@ struct EPUBReaderScreen: View {
             await model.performApplePageTranslation(using: AppleTranslationService(session: session))
         }
         .sheet(isPresented: $isShowingNavigation) {
-            ReaderNavigationSheet(model: model, initialSection: navigationSection,
-                                  foldedChapters: $foldedChapters, lastSearchHit: $lastSearchHit) {
+            ReaderNavigationSheet(model: model, foldedChapters: $foldedChapters, lastSearchHit: $lastSearchHit) {
                 isShowingNavigation = false
             }
             .readerNavigationZoomTransition(id: Self.navigationTransitionID, in: navigationTransitionNamespace)
@@ -656,7 +654,6 @@ struct EPUBReaderScreen: View {
     /// 阅读导航 opens on 目录, or on 书签 for a comic.
     private func openReaderNavigation() {
         model.dismissTranslation()  // 2.10.0: opening 目录 closes the window.
-        navigationSection = model.isComicBook ? .bookmarks : .contents
         isShowingNavigation = true
     }
 
@@ -3732,12 +3729,23 @@ extension ReaderContextExplanationSheet {
 private struct ReaderNavigationSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: EPUBReaderViewModel
-    var initialSection: ReaderNavigationSection = .contents
     @Binding var foldedChapters: Set<UUID>
     @Binding var lastSearchHit: UUID?
     let onNavigate: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var section: ReaderNavigationSection = .contents
+    @State private var section: ReaderNavigationSection
+
+    // A sheet can retain the presenting closure from before the title tap.
+    // Derive its initial tab from the book when the sheet is constructed.
+    init(model: EPUBReaderViewModel, foldedChapters: Binding<Set<UUID>>,
+         lastSearchHit: Binding<UUID?>, onNavigate: @escaping () -> Void) {
+        self.model = model
+        _foldedChapters = foldedChapters
+        _lastSearchHit = lastSearchHit
+        self.onNavigate = onNavigate
+        _section = State(initialValue: model.isComicBook ? .bookmarks : .contents)
+    }
+
     @State private var query = ""
     /// Edited on top of this sheet. The reader screen has its own editor
     /// sheet, but it cannot open while this one is up.
@@ -3785,7 +3793,6 @@ private struct ReaderNavigationSheet: View {
             value: section
         )
         .onAppear {
-            section = initialSection
             query = model.lastSearchQuery
             model.resumeInterruptedSearch()
         }

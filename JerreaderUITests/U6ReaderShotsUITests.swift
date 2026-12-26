@@ -231,6 +231,19 @@ final class U6ReaderShotsUITests: U6ShotsCase {
         }
     }
 
+    func testFirstComicNavigation() {
+        eachAppearance {
+            open(.comic)
+            guard openNavigation() else { return }
+            let empty = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", "还没有书签")
+            ).firstMatch
+            guard wait(empty, "首开漫画书签页") else { return }
+            XCTAssertFalse(text("没有可跳转的目录").exists)
+            shot("D14", "comic-nav")
+        }
+    }
+
     func testComicMenuLookupCondition() {
         open(.comic, keyless: true, extra: ["--jerreader-menu-lookup-evidence"])
         guard tapBalloon() else { return }
