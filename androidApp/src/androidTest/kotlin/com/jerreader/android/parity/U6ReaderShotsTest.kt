@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -1006,6 +1007,23 @@ class U6ReaderShotsTest : U6ShotsCase() {
     }
 
     @Test
+    fun sourceRevisionInitialCaret() = eachAppearance(false) {
+        open(Book.TEXT)
+        if (!openCard()) return@eachAppearance
+        checkSentence("D22")
+        if (!press("原文") || !pressStarting("原文修订")) return@eachAppearance
+        val sentence = checkNotNull(answerService.requestedText).trim()
+        fun hasDraft(text: String) = poll(8) {
+            it.isEditable && it.isFocused && it.text?.toString() == text
+        } != null
+        check(hasDraft(sentence)) { "D22: original sentence not focused" }
+        // Real key event. No tap or setText, both can move the initial caret.
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_7)
+        check(hasDraft(sentence + "7")) { "D22: input did not append to the sentence" }
+        recordCheck("D22-caret", "initial caret: ${sentence}7")
+    }
+
+    @Test
     fun longSentenceAndResize() = eachAppearance { resizeLongCard(includeSmall = false) }
 
     @Test
@@ -1025,23 +1043,25 @@ class U6ReaderShotsTest : U6ShotsCase() {
     }
 
     @Test
-    fun comicSessionAndRetry() = eachAppearance {
-        if (!dark) {
-            open(Book.COMIC, slowPages = true)
-            // The toolbar can be visible while the first page is still decoding.
-            val deadline = SystemClock.uptimeMillis() + 45_000L
-            var shown = false
-            while (!shown && SystemClock.uptimeMillis() < deadline) {
-                comic?.onActivity { shown = it.sessionForTesting?.pageShown == true }
-                if (!shown) SystemClock.sleep(200)
-            }
-            if (!shown) {
-                miss("D27", "comic first page did not become visible")
-            } else if (press("整页翻译", 30) && see("本次阅读一直开着", 45) != null) {
-                shot("D27", "page-translate-confirm")
-                press("取消")
-            }
+    fun comicSessionConfirmation() = eachAppearance(false) {
+        open(Book.COMIC, slowPages = true)
+        // The toolbar can be visible while the first page is still decoding.
+        val deadline = SystemClock.uptimeMillis() + 45_000L
+        var shown = false
+        while (!shown && SystemClock.uptimeMillis() < deadline) {
+            comic?.onActivity { shown = it.sessionForTesting?.pageShown == true }
+            if (!shown) SystemClock.sleep(200)
         }
+        if (!shown) {
+            miss("D27", "comic first page did not become visible")
+        } else if (press("整页翻译", 30) && see("本次阅读一直开着", 45) != null) {
+            shot("D27", "page-translate-confirm")
+            press("取消")
+        }
+    }
+
+    @Test
+    fun comicVisionRetry() = eachAppearance {
         open(Book.COMIC, keyless = true)
         if (tapBalloon() && more() && otherActions() && pressStarting("让 AI 看图")) {
             val retry = poll(15) { it.reads("重试") && bounds(it).height() >= 12 * density }

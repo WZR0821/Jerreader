@@ -10,12 +10,13 @@ import XCTest
 @MainActor
 final class U6ReaderShotsUITests: U6ShotsCase {
     private struct Fixture: Decodable {
+        struct TextBook: Decodable { let body: String }
         struct Words: Decodable { let known: String, unknown: String }
         struct PDF: Decodable {
             let width: Double, height: Double, fontSize: Double, left: Double, top: Double, lineHeight: Double
             let lines: [String]
         }
-        let words: Words, note: String, pdf: PDF
+        let textBook: TextBook, words: Words, note: String, pdf: PDF
     }
 
     private enum Book {
@@ -439,6 +440,24 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                 shot("D22", "card-revise")
             }
         }
+    }
+
+    func testSourceRevisionInitialCaret() throws {
+        open(.text)
+        guard openCard(), press(element("translation-card-source-toggle"), "原文"),
+              press(element("translation-card-source-revise"), "修订") else { return }
+        let paragraph = try XCTUnwrap(fixture().textBook.body.split(separator: "\n").dropFirst().first)
+        let sentence = String(paragraph.prefix { $0 != "。" }) + "。"
+        let editor = element("translation-card-source-editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        XCTAssertEqual(editor.value as? String, sentence)
+        // Tapping the field here would move the caret we are testing.
+        editor.typeText("7")
+        let appended = NSPredicate(format: "value == %@", sentence + "7")
+        let match = XCTNSPredicateExpectation(predicate: appended, object: editor)
+        XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 5), .completed)
+        XCTAssertEqual(editor.value as? String, sentence + "7")
+        print("D22 initial caret: \(editor.value as? String ?? "")")
     }
 
     func testSourceLargeFont() {
