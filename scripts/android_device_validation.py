@@ -481,6 +481,9 @@ def probe_animation_scale(command, test_class):
                           "parity.U6LearnShotsTest#weeksNative", "parity.U6LearnShotsTest#weeksOcean",
                           "parity.U6LearnShotsTest#weeksWisteria", "parity.U6LearnShotsTest#weeksAmber",
                           "parity.U6LearnShotsTest#weeksGraphite",
+                          "parity.U6LearnShotsTest#weeksNativeDark", "parity.U6LearnShotsTest#weeksOceanDark",
+                          "parity.U6LearnShotsTest#weeksWisteriaDark", "parity.U6LearnShotsTest#weeksAmberDark",
+                          "parity.U6LearnShotsTest#weeksGraphiteDark",
                           "parity.U6ReaderShotsTest#inkNative", "parity.U6ReaderShotsTest#inkOcean",
                           "parity.U6ReaderShotsTest#inkWisteria", "parity.U6ReaderShotsTest#inkAmber",
                           "parity.U6ReaderShotsTest#inkGraphite"):

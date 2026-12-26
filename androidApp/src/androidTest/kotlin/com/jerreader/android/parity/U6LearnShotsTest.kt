@@ -346,28 +346,50 @@ class U6LearnShotsTest : U6ShotsCase() {
 
     /** Just the short board and the anchored action on the next exercise. */
     @Test
-    fun weeksNative() = ratingAndWeeks("native")
+    fun weeksNative() = ratingAndWeeks("native", night = false)
 
     @Test
-    fun weeksOcean() = ratingAndWeeks("ocean")
+    fun weeksNativeDark() = ratingAndWeeks("native", night = true)
 
     @Test
-    fun weeksAmber() = ratingAndWeeks("amber")
+    fun weeksOcean() = ratingAndWeeks("ocean", night = false)
 
     @Test
-    fun weeksWisteria() = ratingAndWeeks("wisteria")
+    fun weeksOceanDark() = ratingAndWeeks("ocean", night = true)
 
     @Test
-    fun weeksGraphite() = ratingAndWeeks("graphite")
+    fun weeksAmber() = ratingAndWeeks("amber", night = false)
 
-    private fun ratingAndWeeks(theme: String) = eachAppearance {
+    @Test
+    fun weeksAmberDark() = ratingAndWeeks("amber", night = true)
+
+    @Test
+    fun weeksWisteria() = ratingAndWeeks("wisteria", night = false)
+
+    @Test
+    fun weeksWisteriaDark() = ratingAndWeeks("wisteria", night = true)
+
+    @Test
+    fun weeksGraphite() = ratingAndWeeks("graphite", night = false)
+
+    @Test
+    fun weeksGraphiteDark() = ratingAndWeeks("graphite", night = true)
+
+    private fun ratingAndWeeks(theme: String, night: Boolean) = eachAppearance(night) {
         val choice = com.jerreader.android.settings.AppThemeChoice.valueOf(theme.uppercase())
-        if (!dark) {
-            val days = seed.json.getJSONArray("readingDays")
-            days.put(org.json.JSONObject(days.getJSONObject(0).toString()).put("daysAgo", 16))
-        }
+        val days = seed.json.getJSONArray("readingDays")
+        days.put(org.json.JSONObject(days.getJSONObject(0).toString()).put("daysAgo", 16))
         open("练习") { appSettings.updateTheme(choice) }
-        if (!tap("词语复习") || !tap("开始复习") || !waitFor("显示释义")) return@eachAppearance
+        if (!tap("词语复习")) return@eachAppearance
+        // The count is fetched asynchronously. A disabled Compose button can
+        // already have a click action in the accessibility tree.
+        if (!waitUntil(20) {
+                containing("本组 ") != null && find("开始复习")?.let(::clickable)?.isEnabled == true
+            }) {
+            miss("Q10", "review plan not ready")
+            return@eachAppearance
+        }
+        if (!tap("开始复习") || !waitFor("显示释义")) return@eachAppearance
         if (containing("分钟后") != null) miss("Q10", "schedule visible before reveal")
         if (!tap("显示释义")) return@eachAppearance
         if (!waitUntil(12) { containing("10 分钟后") != null }) miss("Q10", "no FSRS delay after reveal")
