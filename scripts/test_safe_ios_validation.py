@@ -616,6 +616,54 @@ class SupervisorTests(unittest.TestCase):
             log.write_text("JERREADER_TEST_STAMP=fixture-92 APP=fixture-92\n")
             supervisor.check_test_stamps(fatal=True)
 
+    def test_build_for_testing_is_generic_and_never_runs_a_guest(self):
+        self.isolate_simulated_build()
+        opts = guard.options(["build-for-testing"], {"JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY": "1"})
+        self.assertIsNone(opts["udid"])
+        self.assertEqual(guard.named_device_tests(opts, {}), [])
+        supervisor = guard.Supervisor(opts, Path("/fixture/Xcode/Contents/Developer"), {})
+        with patch.object(supervisor, "run") as run, patch.object(supervisor, "cooldown") as cooldown, \
+             patch.object(supervisor, "simctl") as simctl, patch.object(supervisor, "ios_stamp", return_value="stamp"):
+            supervisor.execute()
+        run.assert_called_once()
+        phase, args = run.call_args.args
+        self.assertEqual(phase, "build-for-testing")
+        self.assertEqual(args[-3:], ["-destination", "generic/platform=iOS Simulator", "build-for-testing"])
+        self.assertFalse(any(a.startswith("-only-testing") for a in args))
+        self.assertIn("CODE_SIGNING_ALLOWED=NO", args)
+        supervisor.check_built_stamps.assert_called_once()
+        cooldown.assert_not_called()
+        simctl.assert_not_called()
+        self.assertIsNone(supervisor.owned_simulator)
+
+    def test_build_for_testing_rejects_device_controls(self):
+        for key, value in (("JERREADER_ALLOW_SIMULATOR", "1"),
+                           ("JERREADER_SIMULATOR_DESTINATION", "platform=iOS Simulator,id=" + UDID),
+                           ("JERREADER_TEST_FILTER", "JerreaderTests/ParagraphTextLayoutTests"),
+                           ("JERREADER_ALLOW_EXTERNAL_COMPILE", "1"),
+                           ("JERREADER_PAIRED_DEVICES", "1"),
+                           ("JERREADER_ALLOW_SCREENREADER_SIMULATOR", "1")):
+            with self.subTest(key=key), self.assertRaises(guard.SafetyError):
+                guard.options(["build-for-testing"], {key: value})
+
+    def test_build_for_testing_requires_both_matching_bundles(self):
+        supervisor = guard.Supervisor(guard.options(["build-for-testing"], {}), Path("/fixture/Xcode"), {})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(guard, "ROOT", Path(tmp)):
+            supervisor.build_stamp = "stamp"
+            products = supervisor.data / guard.IOS_PRODUCTS / "Debug-iphonesimulator"
+            for bundle in ("Jerreader.app", "JerreaderTests.xctest", "JerreaderUITests.xctest"):
+                plist = products / bundle / "Info.plist"
+                plist.parent.mkdir(parents=True)
+                plist.write_bytes(plistlib.dumps({"JerreaderBuildStamp": "stamp"}))
+            supervisor.check_built_stamps(0)
+            self.assertEqual(len(supervisor.artifacts), 3)
+            for target in ("JerreaderTests", "JerreaderUITests"):
+                plist = products / (target + ".xctest") / "Info.plist"
+                plist.write_bytes(plistlib.dumps({"JerreaderBuildStamp": "stale"}))
+                with self.assertRaisesRegex(guard.SafetyError, "STALE_TEST_BINARY"):
+                    supervisor.check_built_stamps(0)
+                plist.write_bytes(plistlib.dumps({"JerreaderBuildStamp": "stamp"}))
+
     def test_build_settle_boot_settle_test_order(self):
         self.isolate_simulated_build()
         supervisor = self.make_supervisor()

@@ -9,6 +9,7 @@
 | 场景 | 入口 | 范围 |
 |---|---|---|
 | 预览 Swift 影响 | `scripts/safe_xcodebuild.sh host-test --changed --plan` | 只打印选组、依据、变化、推迟项和后续提醒 |
+| 只编 iOS 测试包 | `scripts/safe_xcodebuild.sh build-for-testing` | 以本机架构编译 iPhone 和 iPad 共用的应用、XCTest 和 UI 测试包，核验三份构建标记后结束。不传设备、模拟器授权或测试筛选，不开机、不执行设备测试 |
 | 按影响跑 Swift | `scripts/safe_xcodebuild.sh host-test --changed` | 受影响的主机套件，无法确定时扩大到全部 |
 | 指定 Swift 套件 | `scripts/safe_xcodebuild.sh host-test --suites reader-window,parity-fixtures` | 兼容原 JERREADER_HOST_SUITES，两种写法选一种 |
 | 全套 Swift 主机测试 | `scripts/safe_xcodebuild.sh host-test` | 重新运行所有断言，成功后更新主机基线 |

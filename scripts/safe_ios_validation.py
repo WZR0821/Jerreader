@@ -22,7 +22,9 @@ import validation_inputs as inputs
 import validation_plan as plans
 
 ROOT = Path(__file__).resolve().parent.parent
-MODES = {"doctor", "host-test", "build", "analyze", "test", "ui-test", "android", "android-test"}
+SIMULATOR_BUILDS = {"build-for-testing", "test", "ui-test"}
+IOS_BUILDS = {"build", "analyze"} | SIMULATOR_BUILDS
+MODES = {"doctor", "host-test", "android", "android-test"} | IOS_BUILDS
 PAIRED_APPLE = {"build", "analyze", "test", "ui-test", "host-test"}
 PAIRED_AVD = "JerreaderQA_API35_20261007"
 PAIRED_IOS = {"Jerreader iPhone 15 Pro Max", "Jerreader iPad Pro 11 M1"}
@@ -836,7 +838,7 @@ def device_requirements(opts, env):
 
 def options(argv, env):
     if argv and argv[0] not in MODES:
-        raise SafetyError("use exactly one mode: doctor | host-test | build | analyze | test | ui-test | android")
+        raise SafetyError("use exactly one mode: doctor | host-test | build | analyze | build-for-testing | test | ui-test | android")
     try:
         extra = plans.parse(argv, env)
     except ValueError as error:
@@ -935,7 +937,12 @@ def options(argv, env):
     if release_smoke not in ("0", "1") or ("JERREADER_ANDROID_RELEASE_SMOKE" in env and mode != "android-test"):
         raise SafetyError("Release smoke check must be 0/1 and only applies to Android device tests")
     udid = None
-    if mode in ("test", "ui-test"):
+    if mode == "build-for-testing":
+        if destination or env.get("JERREADER_ALLOW_SIMULATOR") or env.get("JERREADER_TEST_FILTER"):
+            raise SafetyError("build-for-testing is generic and build-only; no device, approval or test filters")
+        destination = "generic/platform=iOS Simulator"
+        filters = []  # Build both testables from the shared scheme.
+    elif mode in ("test", "ui-test"):
         if not extra["preview"] and env.get("JERREADER_ALLOW_SIMULATOR") != "1":
             raise SafetyError("simulator use requires explicit user approval and JERREADER_ALLOW_SIMULATOR=1")
         match = re.fullmatch(r"platform=iOS Simulator,id=(" + UDID_PATTERN.pattern + ")", destination)
@@ -1467,15 +1474,24 @@ class Supervisor:
                 "-maximum-concurrent-test-simulator-destinations", "1",
                 "-enableCodeCoverage", "NO", *self.opts["filters"]]
 
+    def test_build_command(self):
+        args = self.common() + self.test_arguments()
+        if self.opts["mode"] == "build-for-testing":
+            # A generic destination has no active device to select the local simulator architecture.
+            args.append("ARCHS=" + os.uname().machine)
+        return args + ["-destination", self.opts["destination"], "build-for-testing"]
+
     def check_built_stamps(self, started):
         """After build-for-testing: the app and the test bundle of this mode carry this run's stamp."""
         products = self.data / IOS_PRODUCTS / (self.opts["config"] + "-iphonesimulator")
         wanted = {"the app": products / "Jerreader.app/Info.plist"}
-        name = "JerreaderUITests" if self.opts["mode"] == "ui-test" else "JerreaderTests"
-        bundles = [path for path in products.rglob(name + ".xctest") if path.is_dir()]
-        if len(bundles) != 1:
-            raise SafetyError("STALE_TEST_BINARY: expected exactly one %s.xctest under %s" % (name, products))
-        wanted[name + ".xctest"] = bundles[0] / "Info.plist"
+        targets = {"test": ("JerreaderTests",), "ui-test": ("JerreaderUITests",),
+                   "build-for-testing": ("JerreaderTests", "JerreaderUITests")}
+        for name in targets[self.opts["mode"]]:
+            bundles = [path for path in products.rglob(name + ".xctest") if path.is_dir()]
+            if len(bundles) != 1:
+                raise SafetyError("STALE_TEST_BINARY: expected exactly one %s.xctest under %s" % (name, products))
+            wanted[name + ".xctest"] = bundles[0] / "Info.plist"
         for label, path in wanted.items():
             found = bundle_stamp(path)
             if found != self.build_stamp:
@@ -1594,7 +1610,7 @@ class Supervisor:
         if self.ios_inputs is not None and (inputs.snapshot(ROOT, IOS_STAMP_SOURCES) != self.ios_inputs or
                 self.project_root != ROOT and inputs.snapshot(self.project_root, IOS_STAMP_SOURCES) != self.ios_inputs):
             raise SafetyError("iOS workspace or build copy changed during validation")
-        lane = "simulator" if self.opts["mode"] in ("test", "ui-test") else "device"
+        lane = "simulator" if self.opts["mode"] in SIMULATOR_BUILDS else "device"
         return source_build_stamp(IOS_STAMP_SOURCES, lane=lane, config=self.opts["config"],
                                   tools=inputs.toolchain(ROOT, self.env, "ios"))
 
@@ -1603,7 +1619,7 @@ class Supervisor:
         if mode in ("android-test", "test", "ui-test"):
             verify_device_names(ROOT, named_device_tests(self.opts, self.env))
             device_requirements(self.opts, self.env)
-        if mode in ("build", "analyze", "test", "ui-test"):
+        if mode in IOS_BUILDS:
             self.prepare_ios_project()
             self.build_stamp = self.ios_stamp()
             say("JERREADER_BUILD_STAMP=" + self.build_stamp)
@@ -1644,15 +1660,16 @@ class Supervisor:
                 if bundle_stamp(app / "Info.plist") != self.build_stamp:
                     raise SafetyError("STALE_TEST_BINARY: generic app stamp does not match its inputs")
                 self.artifacts = {"Jerreader.app": inputs.digest(inputs.snapshot(app, ["."]))}
-        else:
-            # Compile once, with no simulator running or only the idle one kept
-            # from the previous test run; run that build exactly once.
-            args = self.common() + self.test_arguments()
+        elif mode in SIMULATOR_BUILDS:
+            # Compile once. Only test and ui-test may proceed to a device phase.
             compile_started = time.time()
-            self.run("build-for-testing", args + ["-destination", self.opts["destination"], "build-for-testing"])
+            self.run("build-for-testing", self.test_build_command())
             if self.ios_stamp() != self.build_stamp:
                 raise SafetyError("STALE_TEST_BINARY: iOS inputs changed during build-for-testing")
             self.check_built_stamps(compile_started)
+            if mode == "build-for-testing":
+                say("generic simulator build complete: app and both test bundles verified; no device started")
+                return
             if self.kept_simulator and simulator_state(self.owned_simulator, self.env) != "Booted":
                 say("the kept simulator is no longer booted; starting it the usual way")
                 self.kept_simulator = False
@@ -1685,7 +1702,7 @@ class Supervisor:
                 run_args = [str(self.developer / "usr/bin/xcodebuild"), "-xctestrun", str(xctestrun),
                             *self.test_arguments()]
             else:
-                run_args = args
+                run_args = self.common() + self.test_arguments()
             # The longest one test may run: 180 s, unless the command says so (at most 900).
             longest = os.environ.get("JERREADER_TEST_MAX_SECONDS", "180")
             if not longest.isdecimal() or not 60 <= int(longest) <= 900:
@@ -1963,7 +1980,7 @@ class Supervisor:
 
 def main(argv):
     if argv in (["--help"], ["-h"], ["help"]):
-        say("doctor | host-test [--suites a,b | --changed] | build | analyze | test | ui-test")
+        say("doctor | host-test [--suites a,b | --changed] | build | analyze | build-for-testing | test | ui-test")
         say("safe_android_build.sh compile | fast [app|shared [--tests package.Class] | --changed] | device | full | release | test")
         say("--plan previews a selection without starting a build. See docs/FAST_VALIDATION.md")
         return 0
@@ -2025,11 +2042,14 @@ def main(argv):
                     supervisor.build_stamp = source_build_stamp(ANDROID_STAMP_SOURCES, lane="android",
                             config=opts["android_variant"], tools=supervisor.selection["toolchain"])
                 say("planned: " + shlex.join(supervisor.android_command()))
-            elif opts["mode"] in ("build", "analyze", "test", "ui-test"):
+            elif opts["mode"] in IOS_BUILDS:
                 if supervisor.data != ROOT / ".build":
                     supervisor.project_root = supervisor.data / "SafeIOSInputs"
                 testing = opts["mode"] in ("test", "ui-test")
-                say("base: " + shlex.join(supervisor.common() + (supervisor.test_arguments() if testing else [])))
+                if opts["mode"] == "build-for-testing":
+                    say("planned (build only): " + shlex.join(supervisor.test_build_command()))
+                else:
+                    say("base: " + shlex.join(supervisor.common() + (supervisor.test_arguments() if testing else [])))
                 if testing:
                     say("other targets and unselected methods are deferred; actual use requires explicit simulator approval")
             elif opts["mode"] == "android-test":
@@ -2049,7 +2069,7 @@ def main(argv):
                 say("mode=" + opts["mode"] + "; jobs=" + opts["jobs"] + "; no build or simulator was started")
                 if opts["dry"]:
                     supervisor.prepare_plan()
-                if opts["dry"] and opts["mode"] in ("build", "analyze", "test", "ui-test"):
+                if opts["dry"] and opts["mode"] in IOS_BUILDS:
                     say("base command: " + shlex.join(supervisor.common()))
                 return 0
         if opts["mode"] == "android-test":
