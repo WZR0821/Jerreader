@@ -367,6 +367,7 @@ private struct AppThemeColorSettingsView: View {
                 } label: {
                     LabeledContent("阅读纸张") {
                         Text((ReaderThemeChoice(rawValue: readerThemeRawValue) ?? .light).title)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                     }
                 }
                 .accessibilityIdentifier("themeReaderPaperLink")
@@ -598,22 +599,26 @@ private struct GlobalReaderDefaultsView: View {
                 LabeledContent("行间距") {
                     Text(lineHeight.formatted(.number.precision(.fractionLength(1))))
                         .monospacedDigit()
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 Slider(value: $lineHeight, in: 1 ... 2.2, step: 0.1)
                 LabeledContent("段间距") {
                     Text(paragraphSpacing.formatted(.number.precision(.fractionLength(1))))
                         .monospacedDigit()
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 Slider(value: $paragraphSpacing, in: 0 ... 2, step: 0.1)
                 LabeledContent("左右边距") {
                     Text(pageMargins.formatted(.number.precision(.fractionLength(1))))
                         .monospacedDigit()
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 Slider(value: $pageMargins, in: 0.5 ... 2, step: 0.1)
                     .accessibilityLabel("左右边距")
                 LabeledContent("上下边距") {
                     Text(verticalMargins.formatted(.number.precision(.fractionLength(1))))
                         .monospacedDigit()
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 Slider(
                     value: $verticalMargins,
@@ -885,6 +890,7 @@ struct TranslationSettingsDetailView: View {
                 } label: {
                     LabeledContent("学习与 AI") {
                         Text(LearningSettingsOptions.proactivityTitle(LearningSettings(defaults: .standard).proactivity))
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                     }
                 }
                 .accessibilityIdentifier("learningAISettingsLink")
@@ -1109,6 +1115,7 @@ struct TranslationPreferencesSection: View {
                 } label: {
                     LabeledContent("AI 大模型") {
                         Text(activeModelSummary).fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                     }
                 }
                 .accessibilityIdentifier("aiModelsLink")

@@ -28,8 +28,8 @@ import com.jerreader.shared.domain.LanguageCode
  * leaves it off. Reading a state in [inkDotAlpha] redraws the dot alone.
  */
 /**
- * The card paragraph's type (2.10.0): the size and the line it sets on, in sp. The reader places a
- * window by whole lines of this height (`ReaderWindowPlacement.lineHeight`), so the number it
+ * The card paragraph's base size and the dictionary's line height in sp. The translation and its
+ * window use the same measured line height (`ReaderWindowPlacement.lineHeight`), so the number it
  * reads is this one and not an estimate.
  */
 object CardBodyText {
@@ -55,7 +55,9 @@ internal expect fun CardParagraphText(
     onTapOffset: ((Int) -> Unit)? = null,
     /** 对照 in the selection menu (after 拷贝、全选、翻译): the selected [start, end). Null adds no item. */
     onCompareSelection: ((Int, Int) -> Unit)? = null,
-    lineHeightSp: Float = CardBodyText.LINE_HEIGHT_SP
+    lineHeightSp: Float = CardBodyText.LINE_HEIGHT_SP,
+    /** Translation uses the scaled body font plus a fixed five-point gap. */
+    isTranslation: Boolean = false
 )
 
 /**

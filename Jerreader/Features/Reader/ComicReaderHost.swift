@@ -1,6 +1,7 @@
 import CoreGraphics
 import ImageIO
 import OSLog
+import SwiftUI
 import UIKit
 @preconcurrency import ReadiumShared
 
@@ -1157,7 +1158,7 @@ final class ComicPageViewController: UIViewController {
         let label = UILabel()
         label.text = "第 \(index + 1) 页图片无法读取"
         label.font = .preferredFont(forTextStyle: .subheadline)
-        label.textColor = .secondaryLabel
+        label.textColor = UIColor(JerreaderTheme.secondaryText)
         label.textAlignment = .center
         var buttonConfig = UIButton.Configuration.tinted()
         buttonConfig.title = "重新加载"

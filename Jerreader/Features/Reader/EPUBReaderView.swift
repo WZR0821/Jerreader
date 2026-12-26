@@ -431,7 +431,7 @@ struct EPUBReaderScreen: View {
                     .font(.headline)
                 Text("正在由 Readium 解析 \(model.book.format.displayName) 内容")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
             .multilineTextAlignment(.center)
             .jerreaderPaperCard(padding: 26, radius: JerreaderRadius.hero, hasShadow: true)
@@ -640,7 +640,7 @@ struct EPUBReaderScreen: View {
                 }
                 Text(model.chapterTitle)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .lineLimit(1)
             }
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -807,7 +807,7 @@ struct EPUBReaderScreen: View {
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
                             Text(scrubbedProgress == nil ? currentChapterLabel : scrubTargetLabel)
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(scrubbedProgress == nil ? .secondary : JerreaderTheme.accent)
+                                .foregroundStyle(scrubbedProgress == nil ? JerreaderTheme.secondaryText : JerreaderTheme.accent)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .animation(nil, value: scrubbedProgress)
@@ -816,12 +816,12 @@ struct EPUBReaderScreen: View {
                             if let estimate = model.chapterTimeEstimate, scrubbedProgress == nil {
                                 Text(" · ")
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(JerreaderTheme.secondaryText)
                                     .lineLimit(1)
                                     .accessibilityHidden(true)
                                 Text(estimate)
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(JerreaderTheme.secondaryText)
                                     .lineLimit(1)
                                     .accessibilitySortPriority(2)
                                     .accessibilityIdentifier("chapter-time-estimate")
@@ -831,7 +831,7 @@ struct EPUBReaderScreen: View {
 
                         Text(progressLabel)
                             .font(.caption.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                             .lineLimit(1)
                             .contentTransition(.numericText())
                             .frame(minWidth: 34, alignment: .trailing)
@@ -976,7 +976,7 @@ struct EPUBReaderScreen: View {
                 .font(.title2.weight(.bold))
             Text(message)
                 .font(.body)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.text)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
@@ -1677,7 +1677,7 @@ private struct ReaderTranslationLayer: View {
                              ReaderWindowResizing.textWidth(userSize, start: resizeStart))
                 .modifier(ReaderWindowResizing(
                     layoutState: layoutState,
-                    safe: base.safe,
+                    bounds: base.movementBounds,
                     userSize: $userSize,
                     userOrigin: $manualOrigin,
                     start: $resizeStart
@@ -2572,7 +2572,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
                     Label(part.text, systemImage: part.systemImage)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .padding(.horizontal, 16)
                         .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                         .accessibilityLabel(part.spoken)
@@ -2834,7 +2834,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             if model.comicCardIsPartial {
                 Text("只读到部分")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .padding(.horizontal, 16)
                     .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
 
@@ -3164,7 +3164,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                         // translation; nothing was sent.
                         Text("已是中文")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                             .accessibilityHidden(true)
                             .accessibilityIdentifier("translation-card-already-chinese")
                     }
@@ -3177,7 +3177,8 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                         isStreaming: isStreaming,
                         accessibilityText: isAlreadyChinese ? "已是中文，原文：\(text)" : "译文：\(text)",
                         highlightRanges: highlights,
-                        scrollsHighlightIntoView: true
+                        scrollsHighlightIntoView: true,
+                        wrapChineseTranslation: !isAlreadyChinese
                     )
                 }
             }
@@ -3207,7 +3208,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 }
                 Text(previousEncounterText(previous))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -3542,7 +3543,7 @@ private struct ReaderContextExplanationSheet: View {
                     .font(.headline)
                 Text(request.lens == nil ? "前后文只用于判断省略、指代与词义" : "只依据选中文字和有限前后文，不剧透")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
 
             focusedText(request.focusedText)
@@ -3580,14 +3581,14 @@ private struct ReaderContextExplanationSheet: View {
                                 .font(.headline)
                             Text(request.lens?.mode.detail ?? "拆解句子成分、修饰关系与重点语法")
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(JerreaderTheme.secondaryText)
                         }
                     }
 
                     if let basis = model.readingLensBasis(for: request) {
                         Text(basis)
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
@@ -3626,7 +3627,7 @@ private struct ReaderContextExplanationSheet: View {
             Text(request?.lens == nil ? "暂时无法完成语法分析" : "AI 解读暂不可用")
                 .font(.title3.bold())
             Text(error.message)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if request != nil, error.canRetry {
@@ -3653,7 +3654,7 @@ private struct ReaderContextExplanationSheet: View {
 
             Text(text)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .lineLimit(5)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -3921,7 +3922,7 @@ private struct ReaderNavigationSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let start = item.startProgression {
                         Text("\(Int((start * 100).rounded()))%")
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            .font(.caption.monospacedDigit()).foregroundStyle(JerreaderTheme.secondaryText)
                     }
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }
@@ -3970,7 +3971,7 @@ private struct ReaderNavigationSheet: View {
                 HStack {
                     Text(searchCountText)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.text)
                     Spacer()
                     if model.isSearching {
                         ProgressView().controlSize(.small)
@@ -3994,13 +3995,13 @@ private struct ReaderNavigationSheet: View {
                                     HStack {
                                         Text(result.chapterTitle)
                                             .font(.caption.weight(.semibold))
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(JerreaderTheme.secondaryText)
                                             .lineLimit(1)
                                         Spacer()
                                         if let progress = result.progress {
                                             Text("\(Int((progress * 100).rounded()))%")
                                                 .font(.caption2.monospacedDigit())
-                                                .foregroundStyle(.tertiary)
+                                                .foregroundStyle(JerreaderTheme.secondaryText)
                                         }
                                     }
 
@@ -4041,7 +4042,7 @@ private struct ReaderNavigationSheet: View {
                     ProgressView()
                     Text("正在搜索整本书…")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.text)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.searchPhase == .empty {
@@ -4104,17 +4105,17 @@ private struct ReaderNavigationSheet: View {
                                 Spacer()
                                 Text("\(Int((bookmark.progress * 100).rounded()))%")
                                     .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(JerreaderTheme.secondaryText)
                             }
                             if let excerpt = bookmark.excerpt {
                                 Text(excerpt)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(JerreaderTheme.secondaryText)
                                     .lineLimit(2)
                             }
                             Text(bookmark.createdAt, format: .dateTime.month().day().hour().minute())
                                 .font(.caption2)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(JerreaderTheme.secondaryText)
                         }
                         .padding(.vertical, 4)
                         .contentShape(Rectangle())
@@ -4159,12 +4160,12 @@ private struct ReaderNavigationSheet: View {
                                 HStack {
                                     Text(annotation.chapterTitle)
                                         .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(JerreaderTheme.secondaryText)
                                         .lineLimit(1)
                                     Spacer()
                                     Text("\(Int((annotation.progress * 100).rounded()))%")
                                         .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(JerreaderTheme.secondaryText)
                                 }
 
                                 Text(annotation.selectedText)
@@ -4175,7 +4176,7 @@ private struct ReaderNavigationSheet: View {
                                 if !annotation.noteText.isEmpty {
                                     Label(annotation.noteText, systemImage: "note.text")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(JerreaderTheme.secondaryText)
                                         .lineLimit(2)
                                 }
                             }
@@ -4285,7 +4286,7 @@ private struct ComicPageTranslationConfirmationSheet: View {
 
             Text(confirmation?.message ?? "")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("comic-page-translate-message")
 
@@ -4298,7 +4299,7 @@ private struct ComicPageTranslationConfirmationSheet: View {
                     }
                     Text(hint)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)

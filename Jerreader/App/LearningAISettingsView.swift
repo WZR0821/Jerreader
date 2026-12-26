@@ -258,7 +258,7 @@ struct LearningAISettingsView: View {
 
     private var sentencesSection: some View {
         Section {
-            LabeledContent("已保存", value: "\(sentenceCount) 条").accessibilityIdentifier("learning-sentence-count")
+            LabeledContent("已保存") { Text("\(sentenceCount) 条").foregroundStyle(JerreaderTheme.secondaryText) }.accessibilityIdentifier("learning-sentence-count")
             Button("清空全部", role: .destructive) { confirmClearAll = true }
                 .disabled(sentenceCount == 0)
                 .accessibilityIdentifier("learning-clear-sentences")
@@ -315,7 +315,7 @@ struct TranslationCacheSettingsSection: View {
                 ForEach(TranslationCacheLimitStore.options, id: \.self) { Text(LearningSettingsOptions.cacheTitle($0)) }
             }
             .accessibilityIdentifier("cache-limit")
-            LabeledContent("已缓存", value: "\(count) 条").accessibilityIdentifier("cache-count")
+            LabeledContent("已缓存") { Text("\(count) 条").foregroundStyle(JerreaderTheme.secondaryText) }.accessibilityIdentifier("cache-count")
             Button("清理翻译缓存", role: .destructive) { confirmClear = true }
                 .disabled(count == 0)
                 .accessibilityIdentifier("cache-clear")

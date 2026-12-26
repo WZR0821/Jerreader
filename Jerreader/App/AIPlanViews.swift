@@ -425,9 +425,9 @@ struct ChatGPTPlanDetailView: View {
             }
             Section {
                 if let account {
-                    LabeledContent("账号", value: account.email ?? "已登录")
+                    LabeledContent("账号") { Text(account.email ?? "已登录").foregroundStyle(JerreaderTheme.secondaryText) }
                         .accessibilityIdentifier("planAccountEmail")
-                    LabeledContent("套餐", value: account.planTitle ?? "未知")
+                    LabeledContent("套餐") { Text(account.planTitle ?? "未知").foregroundStyle(JerreaderTheme.secondaryText) }
                     ExternalLinkRow(title: "管理用量", url: ChatGPTPlan.manageUsageURL)
                     Button("重新登录") { signIn(hint: account.email) }
                         .disabled(busy).accessibilityIdentifier("planSignInAgain")

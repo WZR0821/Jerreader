@@ -93,7 +93,9 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -369,6 +371,7 @@ fun TranslationCardText(
             language = language,
             accessibilityText = "译文：$text",
             modifier = Modifier,
+            isTranslation = true,
             // Read where the dot is drawn, so a pulse redraws the dot and nothing else.
             inkDotAlpha = if (showsDot) ({ (pulse.value * presence).coerceIn(0f, 1f) }) else null,
             highlights = highlights
@@ -771,8 +774,10 @@ internal fun TranslationCardSourceSection(
             JerreaderDivider(color = palette.line)
             Spacer(Modifier.height(10.dp))
         }
-        TranslationCardSourceTitle(source = source, editor = editor)
-        Spacer(Modifier.height(8.dp))
+        if (!editing) {
+            TranslationCardSourceTitle(source)
+            Spacer(Modifier.height(8.dp))
+        }
         AnimatedContent(
             targetState = editing,
             transitionSpec = {
@@ -808,7 +813,7 @@ internal fun TranslationCardSourceSection(
 
 /** 原文 and its labels while it is not being revised. */
 @Composable
-private fun TranslationCardSourceTitle(source: TranslationCardSource, editor: TranslationSourceEditorState?) {
+private fun TranslationCardSourceTitle(source: TranslationCardSource) {
     val palette = jerreaderPalette
     val tagWash = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     Row(
@@ -823,26 +828,24 @@ private fun TranslationCardSourceTitle(source: TranslationCardSource, editor: Tr
             color = palette.secondaryText,
             maxLines = 1
         )
-        if (editor == null) {
-            if (source.isSoundEffect) {
-                Spacer(Modifier.width(6.dp))
-                TranslationCardTag("拟声词", tagWash)
-            }
-            if (source.isPartial) {
-                Spacer(Modifier.width(6.dp))
-                TranslationCardTag(
-                    "只读到部分",
-                    palette.gold.copy(alpha = palette.gold.alpha * if (palette.isDark) 0.20f else 0.16f),
-                    spoken = "只读到部分"
-                )
-            }
-            if (source.isRevised) {
-                Spacer(Modifier.width(6.dp))
-                TranslationCardTag(
-                    "已修订",
-                    palette.jade.copy(alpha = palette.jade.alpha * if (palette.isDark) 0.18f else 0.14f)
-                )
-            }
+        if (source.isSoundEffect) {
+            Spacer(Modifier.width(6.dp))
+            TranslationCardTag("拟声词", tagWash)
+        }
+        if (source.isPartial) {
+            Spacer(Modifier.width(6.dp))
+            TranslationCardTag(
+                "只读到部分",
+                palette.gold.copy(alpha = palette.gold.alpha * if (palette.isDark) 0.20f else 0.16f),
+                spoken = "只读到部分"
+            )
+        }
+        if (source.isRevised) {
+            Spacer(Modifier.width(6.dp))
+            TranslationCardTag(
+                "已修订",
+                palette.jade.copy(alpha = palette.jade.alpha * if (palette.isDark) 0.18f else 0.14f)
+            )
         }
     }
 }
@@ -1101,13 +1104,20 @@ private fun TranslationSourceField(editor: TranslationSourceEditorState, minLine
     // already raised, so the field sinks to the paper.
     val fieldColor = if (palette.isDark) palette.paper else palette.raisedPaper
     val commit by rememberUpdatedState(editor)
+    // Place the caret once on entry. Selection-only changes and IME composition stay local.
+    var field by remember { mutableStateOf(TextFieldValue(editor.draft, TextRange(editor.draft.length))) }
     BasicTextField(
-        value = editor.draft,
-        onValueChange = { typed -> editor.onChange(typed.replace("\r\n", " ").replace('\n', ' ')) },
+        value = field.copy(text = editor.draft),
+        onValueChange = { typed ->
+            val draft = typed.text.replace("\r\n", " ").replace('\n', ' ')
+            field = typed.copy(text = draft)
+            if (draft != editor.draft) editor.onChange(draft)
+        },
         modifier = Modifier
             .fillMaxWidth()
             .focusRequester(focus)
             .onFocusChanged { focused = it.isFocused }
+            .semantics { contentDescription = "原文" }
             .testTag("translation-card-source-editor"),
         textStyle = style,
         // iOS `.submitLabel(.go)`.

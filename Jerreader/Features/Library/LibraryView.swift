@@ -1928,13 +1928,13 @@ private struct BookManagementView: View {
                         }
                     }
                     TextField("系列（可选）", text: $series)
-                    LabeledContent("格式", value: book.format.displayName)
+                    LabeledContent("格式") { Text(book.format.displayName).foregroundStyle(JerreaderTheme.secondaryText) }
                     if isPDFFile {
                         Toggle("按漫画阅读", isOn: $readsAsComic)
                             .accessibilityHint("一页一张图地翻页，点对白就在本机识字翻译")
                     }
-                    LabeledContent("阅读进度", value: book.progressText)
-                    LabeledContent("累计阅读", value: book.totalReadingSeconds.readerDurationText)
+                    LabeledContent("阅读进度") { Text(book.progressText).foregroundStyle(JerreaderTheme.secondaryText) }
+                    LabeledContent("累计阅读") { Text(book.totalReadingSeconds.readerDurationText).foregroundStyle(JerreaderTheme.secondaryText) }
                 } header: { Text("书籍").sectionTitle() }
 
                 Section {

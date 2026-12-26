@@ -19,6 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.jerreader.shared.domain.LanguageCode
@@ -26,6 +28,18 @@ import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/** Match the reader's font.lineHeight + 5. Only the font scales. The TextView and
+ * both whole-line window calculations use the same pixel-rounded baseline distance. */
+@Composable
+fun Density.translationLineHeightPx(): Int {
+    val sizePx = CardBodyText.SIZE_SP.sp.toPx()
+    val gapPx = 5.dp.toPx()
+    return remember(sizePx, gapPx) {
+        val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = sizePx }
+        (body.getFontMetricsInt(null) + gapPx).roundToInt()
+    }
+}
 
 /**
  * 2.8.0: the card's paragraph as a `TextView` (see the expect). Everything
@@ -43,14 +57,17 @@ internal actual fun CardParagraphText(
     highlights: List<IntRange>,
     onTapOffset: ((Int) -> Unit)?,
     onCompareSelection: ((Int, Int) -> Unit)?,
-    lineHeightSp: Float
+    lineHeightSp: Float,
+    isTranslation: Boolean
 ) {
     val callbacks = remember { CardTextCallbacks() }
     callbacks.onTapOffset = onTapOffset
     callbacks.onCompareSelection = onCompareSelection
     val density = LocalDensity.current
     val textSize = with(density) { CardBodyText.SIZE_SP.sp.toPx() }
-    val lineHeight = with(density) { lineHeightSp.sp.toPx() }
+    val lineHeight = with(density) {
+        if (isTranslation) translationLineHeightPx().toFloat() else lineHeightSp.sp.toPx()
+    }
     val color = MaterialTheme.colorScheme.onSurface.toArgb()
     val accent = jerreaderPalette.accent.toArgb()
     val edge = LocalCardInkEdge.current.toArgb()
@@ -60,7 +77,7 @@ internal actual fun CardParagraphText(
     val dotDiameter = with(density) { 6.sp.toPx() }
     val dot = remember(accent, dotWidth, dotDiameter) { InkDotSpan(accent, dotWidth, dotDiameter) }
     val cjk = remember(text) { isMostlyCjkText(text) }
-    val settings = ParagraphSettings(textSize, lineHeight, color, languageTag(language), cjk)
+    val settings = ParagraphSettings(textSize, lineHeight, color, languageTag(language), cjk, isTranslation)
     AndroidView(
         modifier = modifier.fillMaxWidth(),
         factory = { context ->
@@ -105,7 +122,8 @@ private data class ParagraphSettings(
     val lineHeight: Float,
     val color: Int,
     val languageTag: String?,
-    val cjk: Boolean
+    val cjk: Boolean,
+    val isTranslation: Boolean
 )
 
 private class AppliedParagraph(
@@ -176,15 +194,18 @@ private fun languageTag(language: LanguageCode?): String? = when (language) {
 private fun TextView.applySettings(settings: ParagraphSettings) {
     setTextColor(settings.color)
     setTextSize(TypedValue.COMPLEX_UNIT_PX, settings.textSize)
+    textLocales = LocaleList(
+        settings.languageTag?.let(Locale::forLanguageTag) ?: Locale.getDefault()
+    )
     if (Build.VERSION.SDK_INT >= 28) {
+        // setLineHeight adds space using the base font. Extra fallback metrics for CJK
+        // would then add another gap on top of that space. Ruby has its own renderer.
+        if (settings.isTranslation) setFallbackLineSpacing(!settings.cjk)
         setLineHeight(settings.lineHeight.roundToInt())
     } else {
         // What setLineHeight does from API 28: the extra over the font's own line.
         setLineSpacing(max(0f, settings.lineHeight - paint.getFontMetricsInt(null)), 1f)
     }
-    textLocales = LocaleList(
-        settings.languageTag?.let(Locale::forLanguageTag) ?: Locale.getDefault()
-    )
     hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
     if (settings.cjk) {
         // Greedy: no line gives characters to the next to even the paragraph out.

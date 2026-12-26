@@ -159,7 +159,7 @@ struct ReaderPaperControls: View {
                 Spacer(minLength: 12)
                 Text(text)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .monospacedDigit()
                     .accessibilityIdentifier(quick ? "window-opacity-popover-value" : "reader-window-opacity-value")
             }
@@ -186,7 +186,7 @@ struct ReaderPaperControls: View {
             if solid {
                 Text("系统设置了降低透明度")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
             if !quick {
                 Button("恢复默认") { preference.wrappedValue = ReaderPaperPreference() }

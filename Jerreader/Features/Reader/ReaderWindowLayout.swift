@@ -306,7 +306,7 @@ struct ReaderWindowLayout: Layout {
         input.userOrigin = nil
 
         // A size of the reader's own: the placement's frame as it is. No
-        // raised cap, 顶部悬浮, margin clamp or settling, keyboard or not.
+        // raised cap, 顶部悬浮 or settling, keyboard or not.
         if let userSize {
             input.userSize = ReaderWindowPlacement.Size(
                 width: Double(userSize.width), height: Double(userSize.height)
@@ -364,9 +364,11 @@ struct ReaderWindowLayout: Layout {
             let safe = input.safe.isUsable ? input.safe : ReaderWindowPlacement.Rect(
                 x: 0, y: 0, width: input.screenWidth, height: input.screenHeight
             )
-            let margin = input.vertical ? 12.0 : 16.0
-            let leftBound = max(safe.minX, margin)
-            let rightBound = max(leftBound, min(safe.maxX, input.screenWidth - margin))
+            let bounds = ReaderWindowPlacement.movementBounds(
+                safe: safe, screenWidth: input.screenWidth, vertical: input.vertical
+            )
+            let leftBound = bounds.minX
+            let rightBound = bounds.maxX
             moved.frame.x = min(max(input.userOrigin!.x, leftBound), max(leftBound, rightBound - moved.frame.width))
             moved.frame.y = min(max(input.userOrigin!.y, safe.minY), max(safe.minY, safe.maxY - moved.frame.height))
             output.frame = dragOffset != .zero ? moved.frame : ReaderWindowPlacement.settledFrame(
@@ -436,7 +438,7 @@ struct ReaderResizeTextWidth: ViewModifier {
 /// 24 up from the foot, with an arc on the one farther from its screen edge.
 struct ReaderWindowResizing: ViewModifier {
     let layoutState: ReaderWindowLayoutState
-    let safe: ReaderWindowPlacement.Rect
+    let bounds: ReaderWindowPlacement.Rect
     @Binding var userSize: CGSize?
     @Binding var userOrigin: CGPoint?
     /// The window's frame when the drag in progress began; nil: none.
@@ -499,7 +501,7 @@ struct ReaderWindowResizing: ViewModifier {
     private func resize(_ from: CGRect, corner: ReaderWindowPlacement.Corner, dx: CGFloat, dy: CGFloat) {
         let result = ReaderWindowPlacement.resized(
             ReaderWindowPlacement.Rect(x: from.minX, y: from.minY, width: from.width, height: from.height),
-            corner: corner, dx: Double(dx), dy: Double(dy), safe: safe
+            corner: corner, dx: Double(dx), dy: Double(dy), bounds: bounds
         )
         userSize = CGSize(width: result.width, height: result.height)
         userOrigin = CGPoint(x: result.x, y: result.y)

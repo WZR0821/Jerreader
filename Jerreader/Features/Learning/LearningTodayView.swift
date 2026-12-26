@@ -830,7 +830,7 @@ struct PracticeSession: View {
                 StoreSettingsList {
                     Section {
                         ForEach(["与原句一致", "提示后还原", "与原句不同", "只看答案后自评"], id: \.self) { label in
-                            LabeledContent(label, value: "\(outcomes.filter { $0 == label }.count)")
+                            LabeledContent(label) { Text("\(outcomes.filter { $0 == label }.count)").foregroundStyle(JerreaderTheme.secondaryText) }
                         }
                     }
                 }

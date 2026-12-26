@@ -46,8 +46,11 @@ class ReaderWindowParityTest {
             val name = case.getString("name")
             val corner = assertNotNull(ReaderWindowPlacement.Corner.fromRaw(case.getString("corner")), "$name: corner")
             val delta = doubles(case.getJSONArray("delta"))
+            val bounds = ReaderWindowPlacement.movementBounds(
+                rect(case.getJSONArray("safe")), case.getDouble("screenWidth"), case.getBoolean("vertical")
+            )
             val output = ReaderWindowPlacement.resized(
-                rect(case.getJSONArray("start")), corner, delta[0], delta[1], rect(case.getJSONArray("safe"))
+                rect(case.getJSONArray("start")), corner, delta[0], delta[1], bounds
             )
             val frame = doubles(case.getJSONObject("expected").getJSONArray("frame"))
             val actual = listOf(output.x, output.y, output.width, output.height)

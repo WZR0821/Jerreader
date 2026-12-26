@@ -1171,7 +1171,7 @@ struct ScreenshotComicImportView: View {
     private func badgeColor(_ flag: ScreenshotComicImportModel.Flag) -> Color {
         switch flag {
         case .similar: return JerreaderTheme.gold
-        case .black, .blank, .identical: return .secondary
+        case .black, .blank, .identical: return JerreaderTheme.secondaryText
         case .none: return .clear
         }
     }

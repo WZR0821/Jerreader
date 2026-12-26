@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -14,6 +15,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -22,21 +24,29 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.jerreader.android.ui.LearningTextField
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.ui.JerreaderEyebrow
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
+import com.jerreader.shared.ui.JerreaderLearningType
 import com.jerreader.shared.ui.JerreaderRadius
 import com.jerreader.shared.ui.TranslationCardTextButton
 import com.jerreader.shared.ui.jerreaderPalette
@@ -115,7 +125,7 @@ internal fun ComicVisionPanel(session: ComicReaderSession, card: ComicCardState,
                 }
             }
             is ComicVisionPhase.Failed -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(vision.message, fontSize = 13.sp, lineHeight = 17.sp, color = palette.secondaryText)
+                Text(vision.message, fontSize = 13.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurface)
                 TranslationCardTextButton(
                     title = "重试",
                     icon = JerreaderIcon.ARROW_CLOCKWISE,
@@ -236,7 +246,28 @@ internal fun ComicSourceRevisionDialog(
                     }
                 )
                 // iOS: the alert's own one-line field.
-                LearningTextField("原文", text, Modifier.focusRequester(focus), onValueChange = onTextChange)
+                val palette = jerreaderPalette
+                var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+                BasicTextField(
+                    value = field.copy(text = text),
+                    onValueChange = { typed ->
+                        field = typed
+                        if (typed.text != text) onTextChange(typed.text)
+                    },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus)
+                        .semantics { contentDescription = "原文" },
+                    textStyle = JerreaderLearningType.body.copy(color = MaterialTheme.colorScheme.onSurface),
+                    singleLine = true,
+                    cursorBrush = SolidColor(palette.accent),
+                    decorationBox = { input ->
+                        Box(
+                            Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                                .background(palette.mutedSurface, RoundedCornerShape(JerreaderRadius.control))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) { input() }
+                    }
+                )
                 LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
             }
         },

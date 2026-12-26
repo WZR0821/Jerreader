@@ -36,6 +36,25 @@ final class ParagraphTextLayoutTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(lines[0].maxX, Self.width - 1, "the first line \(lines[0]) is short")
     }
 
+    func testWideningChineseTranslationReflowsWithoutChangingSelection() throws {
+        let text = "译文，不出自任何书籍，只用来让浮窗里的文字多过一屏。"
+        let view = laidOut(text, language: .simplifiedChinese, wrapChineseTranslation: true)
+        let target = (text as NSString).range(of: "浮")
+        view.selectedRange = target
+        let range = try XCTUnwrap(view.selectedTextRange)
+        func top(_ width: CGFloat) -> CGFloat {
+            view.frame.size.width = width
+            view.layoutIfNeeded()
+            return view.firstRect(for: range).minY
+        }
+        let narrow = top(236)
+        let wide = top(317)
+        XCTAssertGreaterThan(narrow, wide, "浮 should move up when the card widens")
+        XCTAssertEqual(view.selectedRange, target)
+        XCTAssertEqual(view.attributedText.string, text)
+        XCTAssertTrue(view.isSelectable && !view.isEditable)
+    }
+
     func testLatinTextKeepsARaggedEdge() {
         let text = "The quick brown fox jumps over the lazy dog while the narrow card "
             + "holds a sentence long enough to wrap over several lines of text."
@@ -133,7 +152,8 @@ final class ParagraphTextLayoutTests: XCTestCase {
         language: LanguageCode?,
         maximumPointSize: CGFloat? = nil,
         dynamicTypeSize: DynamicTypeSize = .large,
-        isStreaming: Bool = false
+        isStreaming: Bool = false,
+        wrapChineseTranslation: Bool = false
     ) -> JerreaderParagraphTextView {
         let font = JerreaderParagraphLayout.font(for: dynamicTypeSize, maximumPointSize: maximumPointSize)
         let view = JerreaderParagraphTextView()
@@ -143,7 +163,8 @@ final class ParagraphTextLayoutTests: XCTestCase {
             furigana: furigana,
             language: language,
             lineSpacing: 5,
-            reservesStreamingDot: isStreaming
+            reservesStreamingDot: isStreaming,
+            wrapChineseTranslation: wrapChineseTranslation
         )
         view.dotFont = font
         view.showsStreamingDot = isStreaming

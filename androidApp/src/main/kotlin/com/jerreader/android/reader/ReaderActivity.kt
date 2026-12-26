@@ -169,6 +169,7 @@ import com.jerreader.android.comic.ComicSourceRevisionDialog
 import com.jerreader.shared.ui.TranslationCardState
 import com.jerreader.shared.ui.TranslationLanguagePair
 import com.jerreader.shared.ui.CardBodyText
+import com.jerreader.shared.ui.translationLineHeightPx
 import com.jerreader.shared.ui.ReaderWordWindowCard
 import com.jerreader.shared.ui.ReaderWordWindowContent
 import com.jerreader.shared.ui.ReaderWordWindowLedger
@@ -3760,7 +3761,12 @@ class ReaderActivity : AppCompatActivity() {
             // The window's text is the card paragraph (CardBodyText): the placement cuts the body by whole
             // lines of that height, as the TextView lays them out (rounded to a pixel, font scale included).
             val bodyLineHeightDp = with(density) {
-                CardBodyText.LINE_HEIGHT_SP.sp.toPx().roundToInt() / density.density.toDouble()
+                val linePx = if (lookup != null && translation == null) {
+                    CardBodyText.LINE_HEIGHT_SP.sp.toPx().roundToInt()
+                } else {
+                    translationLineHeightPx()
+                }
+                linePx / density.density.toDouble()
             }
             val raisedLimit = if (cardUnfolded || translation != null) with(density) { preferredCardHeight.toPx() } / density.density else null
             val paperState = rememberReaderPaper(if (pdfNavigator != null) "pdf" else "novel", false, translationPreferences.windowOpacity)

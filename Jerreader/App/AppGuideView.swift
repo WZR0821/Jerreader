@@ -272,11 +272,11 @@ struct AppGuideView: View {
 
     private var formatLimitsSection: some View {
         Section {
-            LabeledContent("EPUB") { Text("完整阅读与翻译") }
-            LabeledContent("PDF") { Text("点句翻译＋本机 OCR") }
-            LabeledContent("DOCX") { Text("转换正文后阅读") }
-            LabeledContent("TXT") { Text("自动识别常用编码") }
-            LabeledContent("漫画") { Text("本机识字＋翻译") }
+            LabeledContent("EPUB") { Text("完整阅读与翻译").foregroundStyle(JerreaderTheme.secondaryText) }
+            LabeledContent("PDF") { Text("点句翻译＋本机 OCR").foregroundStyle(JerreaderTheme.secondaryText) }
+            LabeledContent("DOCX") { Text("转换正文后阅读").foregroundStyle(JerreaderTheme.secondaryText) }
+            LabeledContent("TXT") { Text("自动识别常用编码").foregroundStyle(JerreaderTheme.secondaryText) }
+            LabeledContent("漫画") { Text("本机识字＋翻译").foregroundStyle(JerreaderTheme.secondaryText) }
 
             Text("DOCX 会提取正文、段落和基础元数据后转换为本地可重排电子书；复杂分页、批注、修订、宏和嵌入对象不会原样保留。旧式 .doc 请先在 Word 中另存为 .docx。扫描 PDF 的 OCR 在本机按需执行；倾斜、低清、手写体或复杂多栏版面可能需要重新点击或长按框选。")
                 .font(.caption)

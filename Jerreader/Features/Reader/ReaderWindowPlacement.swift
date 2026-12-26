@@ -117,6 +117,10 @@ enum ReaderWindowPlacement {
         /// moved off the selection.
         var userSize: Size?
 
+        var movementBounds: Rect {
+            ReaderWindowPlacement.movementBounds(safe: safe, screenWidth: screenWidth, vertical: vertical)
+        }
+
         init(
             screenWidth: Double,
             screenHeight: Double,
@@ -212,9 +216,9 @@ enum ReaderWindowPlacement {
             max(maximumHeight(kind: input.kind, screenHeight: screenHeight) + max(input.footerHeight, 0), minHeight),
             safeHeight
         )
-        let margin = input.vertical ? verticalHorizontalMargin : horizontalMargin
-        let left = max(safe.minX, margin)
-        let right = max(left, min(safe.maxX, screenWidth - margin))
+        let bounds = movementBounds(safe: safe, screenWidth: screenWidth, vertical: input.vertical)
+        let left = bounds.minX
+        let right = bounds.maxX
         let header = max(input.headerHeight, 0)
         let line = max(input.lineHeight, 1)
         let content = max(input.contentHeight, 0)
@@ -455,7 +459,7 @@ enum ReaderWindowPlacement {
         // edge and anchor stay the automatic ones.
         if let size = input.userSize, size.width.isFinite, size.height.isFinite {
             let origin = input.userOrigin ?? Point(x: result.frame.x, y: result.frame.y)
-            result.frame = userFrame(size: size, origin: origin, safe: safe)
+            result.frame = userFrame(size: size, origin: origin, safe: bounds)
             result.bodyVisibleHeight = max(result.frame.height - header, 0)
             result.needsScroll = content > result.frame.height + epsilon
             return result
@@ -471,6 +475,15 @@ enum ReaderWindowPlacement {
     }
 
     // MARK: Resizing (SPEC 9.8)
+
+    /// Moving and resizing share the same screen insets. A wider safe inset already includes the margin.
+    static func movementBounds(safe: Rect, screenWidth: Double, vertical: Bool) -> Rect {
+        let margin = vertical ? verticalHorizontalMargin : horizontalMargin
+        let left = max(safe.minX, margin)
+        let right = min(safe.maxX, screenWidth - margin)
+        guard right > left else { return safe }
+        return Rect(x: left, y: safe.minY, width: right - left, height: safe.height)
+    }
 
     /// The rectangle of a window whose size the reader chose: not below
     /// 200 x 108, not past `safe` (which wins when it is smaller than that),
@@ -491,7 +504,7 @@ enum ReaderWindowPlacement {
     /// last step). The opposite top corner stays put; only a window that has to
     /// grow to the minimum (a narrow side window at the screen's edge) is pushed
     /// back inside `safe`. The result goes back in as `userOrigin` and `userSize`.
-    static func resized(_ start: Rect, corner: Corner, dx: Double, dy: Double, safe: Rect) -> Rect {
+    static func resized(_ start: Rect, corner: Corner, dx: Double, dy: Double, bounds safe: Rect) -> Rect {
         guard start.isUsable, safe.isUsable else { return start }
         let moveX = dx.isFinite ? dx : 0
         let moveY = dy.isFinite ? dy : 0

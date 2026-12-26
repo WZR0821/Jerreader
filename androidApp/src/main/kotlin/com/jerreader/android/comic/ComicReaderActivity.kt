@@ -128,7 +128,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -200,7 +199,7 @@ import com.jerreader.shared.ui.ReaderActivityPill
 import com.jerreader.shared.ui.ReaderToastHost
 import com.jerreader.shared.ui.ReaderTopChrome
 import com.jerreader.shared.ui.TranslationMenuEntry
-import com.jerreader.shared.ui.CardBodyText
+import com.jerreader.shared.ui.translationLineHeightPx
 import com.jerreader.shared.ui.TranslationCard
 import com.jerreader.shared.ui.TranslationCardScrollProbe
 import com.jerreader.shared.ui.TranslationCardState
@@ -2155,7 +2154,7 @@ private fun ComicFloatingTranslationLayer(
         val layerWidthPx = constraints.maxWidth.toFloat()
         val layerHeightPx = constraints.maxHeight.toFloat()
         val bodyLineHeightDp = with(density) {
-            CardBodyText.LINE_HEIGHT_SP.sp.toPx().roundToInt() / density.density.toDouble()
+            translationLineHeightPx() / density.density.toDouble()
         }
         val raisedLimit = if (aiResultUnfolded) with(density) { preferredCardHeight.toPx() } / density.density else null
         val paperState = rememberReaderPaper("comic", com.jerreader.shared.ui.surfaceHasBlur(), translationPreferences.windowOpacity)

@@ -432,7 +432,7 @@ fun ContextualLookupSheet(
                               Text(
                                   "输入原句中的词语或短语后查询。",
                                   style = JerreaderLearningType.subheadline,
-                                  color = MaterialTheme.colorScheme.plainSecondary
+                                  color = MaterialTheme.colorScheme.onSurface
                               )
                           }
                       }

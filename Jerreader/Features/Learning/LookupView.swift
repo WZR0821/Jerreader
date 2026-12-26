@@ -251,7 +251,7 @@ struct LookupView: View {
                         }
                     } else if localChoices.isEmpty {
                         if opensInReader {
-                            Text("输入原句中的词语或短语后查询。").font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
+                            Text("输入原句中的词语或短语后查询。").font(.subheadline).foregroundStyle(JerreaderTheme.text)
                         } else { introductionCard }
                     }
                 }

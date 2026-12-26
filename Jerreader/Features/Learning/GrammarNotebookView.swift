@@ -169,7 +169,10 @@ struct GrammarNoteEditor: View {
             .navigationTitle("保存语法")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                        .tint(JerreaderTheme.accent)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         do {
@@ -186,7 +189,9 @@ struct GrammarNoteEditor: View {
                             if let existing { existing.apply(draft) } else { context.insert(GrammarNoteRecord(draft)) }
                             try context.save(); dismiss()
                         } catch { context.rollback(); self.error = "语法收藏未能保存，请重试。" }
-                    }.disabled(!draft.isValid)
+                    }
+                    .tint(JerreaderTheme.accent)
+                    .disabled(!draft.isValid)
                 }
             }
         }

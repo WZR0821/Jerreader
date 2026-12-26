@@ -1752,6 +1752,8 @@ struct JerreaderParagraphText: UIViewRepresentable {
     var highlightRanges: [NSRange] = []
     /// A highlight that lies below the scroll view's window is scrolled in.
     var scrollsHighlightIntoView = false
+    /// Let short Chinese translation lines take another character before justification.
+    var wrapChineseTranslation = false
     /// A single tap on the text with nothing selected: the UTF-16 offset of
     /// the character under the finger, nil on empty space. Not set: taps are
     /// not watched.
@@ -1802,6 +1804,7 @@ struct JerreaderParagraphText: UIViewRepresentable {
         let isStreaming: Bool
         let pointSize: CGFloat
         let lineSpacing: CGFloat
+        let wrapChineseTranslation: Bool
     }
 
     func makeCoordinator() -> Coordinator {
@@ -1834,7 +1837,8 @@ struct JerreaderParagraphText: UIViewRepresentable {
             language: language,
             isStreaming: isStreaming,
             pointSize: font.pointSize,
-            lineSpacing: lineSpacing
+            lineSpacing: lineSpacing,
+            wrapChineseTranslation: wrapChineseTranslation
         )
         if context.coordinator.shown != shown {
             context.coordinator.shown = shown
@@ -1845,7 +1849,8 @@ struct JerreaderParagraphText: UIViewRepresentable {
                 furigana: furigana,
                 language: language,
                 lineSpacing: lineSpacing,
-                reservesStreamingDot: isStreaming
+                reservesStreamingDot: isStreaming,
+                wrapChineseTranslation: wrapChineseTranslation
             )
             view.dotFont = font
             view.setNeedsLayout()
@@ -1941,12 +1946,15 @@ enum JerreaderParagraphLayout {
         font: UIFont,
         furigana: Bool,
         justified: Bool,
-        lineSpacing: CGFloat
+        lineSpacing: CGFloat,
+        wrapByCharacter: Bool = false
     ) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         if justified {
             style.alignment = .justified
             style.lineBreakStrategy = []
+            // Leave the string and its UTF-16 selection/highlight offsets intact.
+            if wrapByCharacter { style.lineBreakMode = .byCharWrapping }
         } else {
             style.alignment = .natural
         }
@@ -1970,7 +1978,8 @@ enum JerreaderParagraphLayout {
         furigana: Bool,
         language: LanguageCode?,
         lineSpacing: CGFloat,
-        reservesStreamingDot: Bool
+        reservesStreamingDot: Bool,
+        wrapChineseTranslation: Bool = false
     ) -> NSAttributedString {
         // Reserve the ruby band only when a reading will actually be drawn.
         // Use the same segmentation for sizing and rendering the paragraph.
@@ -1980,7 +1989,8 @@ enum JerreaderParagraphLayout {
             font: font,
             furigana: hasReadings,
             justified: isMostlyCJK(text),
-            lineSpacing: lineSpacing
+            lineSpacing: lineSpacing,
+            wrapByCharacter: wrapChineseTranslation && !furigana && language == .simplifiedChinese
         )
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font,

@@ -380,7 +380,7 @@ struct PhotoScanReviewView: View {
 
             Text(card.hint)
                 .font(.caption2)
-                .foregroundStyle(card.needsAttention ? JerreaderTheme.vermilion : Color.secondary)
+                .foregroundStyle(card.needsAttention ? JerreaderTheme.vermilion : JerreaderTheme.secondaryText)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .topLeading)

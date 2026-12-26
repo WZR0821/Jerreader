@@ -86,9 +86,9 @@ internal fun BoxScope.ReaderWindowCorners(
         height = (window.placedHeightPx / scale).toDouble()
     )
     fun resize(from: ReaderWindowPlacement.Rect, corner: ReaderWindowPlacement.Corner, dx: Double, dy: Double) {
-        val safe = window.safeArea
-        if (safe.isEmpty) return
-        val result = ReaderWindowPlacement.resized(from, corner, dx, dy, safe.toRect(scale))
+        val bounds = window.movementBounds ?: return
+        if (!bounds.isUsable) return
+        val result = ReaderWindowPlacement.resized(from, corner, dx, dy, bounds)
         userSize.size = ReaderWindowPlacement.Size(result.width, result.height)
         moved((result.x * scale).toFloat(), (result.y * scale).toFloat())
     }

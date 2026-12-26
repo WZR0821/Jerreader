@@ -153,12 +153,15 @@ struct ReaderWindowTests {
               let corner = string(item["corner"]).flatMap(ReaderWindowPlacement.Corner.init(rawValue:)),
               let delta = numbers(item["delta"]), delta.count == 2,
               let safe = rect(item["safe"]),
+              let screenWidth = number(item["screenWidth"]),
+              let vertical = bool(item["vertical"]),
               let expected = rect((item["expected"] as? [String: Any])?["frame"])
         else {
             fail("\(name): the case is malformed")
             return
         }
-        let output = ReaderWindowPlacement.resized(start, corner: corner, dx: delta[0], dy: delta[1], safe: safe)
+        let bounds = ReaderWindowPlacement.movementBounds(safe: safe, screenWidth: screenWidth, vertical: vertical)
+        let output = ReaderWindowPlacement.resized(start, corner: corner, dx: delta[0], dy: delta[1], bounds: bounds)
         let actual = [output.x, output.y, output.width, output.height]
         let wanted = [expected.x, expected.y, expected.width, expected.height]
         for (index, label) in ["x", "y", "width", "height"].enumerated() {

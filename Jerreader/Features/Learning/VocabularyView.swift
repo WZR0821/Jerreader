@@ -1039,9 +1039,9 @@ struct QuizNoteDetail: View {
                     if let sentence = payload.sentence { Text(sentence).textSelection(.enabled) }
                     let choices = payload.isOrder ? payload.parts : payload.options
                     let selected = answer.selectedIndices.compactMap { choices.indices.contains($0) ? choices[$0] : nil }.joined()
-                    if !selected.isEmpty { LabeledContent("我的回答", value: selected) }
+                    if !selected.isEmpty { LabeledContent("我的回答") { Text(selected).foregroundStyle(JerreaderTheme.secondaryText) } }
                     if let i = payload.answer, payload.options.indices.contains(i) {
-                        LabeledContent("正确答案", value: payload.options[i])
+                        LabeledContent("正确答案") { Text(payload.options[i]).foregroundStyle(JerreaderTheme.secondaryText) }
                     } else if payload.isOrder {
                         Text(payload.order.compactMap { payload.parts.indices.contains($0) ? payload.parts[$0] : nil }.joined())
                     }

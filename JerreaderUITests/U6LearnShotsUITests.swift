@@ -722,35 +722,117 @@ final class U6LearnShotsUITests: U6ShotsCase {
         if wait(element("review-result"), "review finished") { shot("Q10", "review-finished", "default", darkToo: false) }
     }
 
-    /// Require an actual change of section before scrolling for its links.
-    /// On iPad a cold first tap can leave Today selected. At accessibility
-    /// sizes the inline strip may be replaced by a single menu.
+    /// The accessibility-size picker may collapse into a menu. Neither route retries a missed tap.
     private func enterPadPractice() -> Bool {
         let today = button("今天")
         let practice = button("练习")
         let menu = button(beginning: "切换栏目")
-        let words = element("practice-words")
-        if !today.waitForExistence(timeout: 6) && !menu.waitForExistence(timeout: 15) {
+        guard today.waitForExistence(timeout: 6) || menu.waitForExistence(timeout: 15) else {
             miss("学习", "section picker did not appear")
             return false
         }
         pause()
-        if practice.exists && practice.isHittable {
-            let center = CGVector(dx: 0.5, dy: 0.5)
-            practice.coordinate(withNormalizedOffset: center).press(forDuration: 0.14)
-            if !words.waitForExistence(timeout: 5), today.exists, today.isSelected, practice.isHittable {
-                print("U6 Pad: Today still selected after press. Exercising the picker drag.")
-                today.coordinate(withNormalizedOffset: center).press(
-                    forDuration: 0.12, thenDragTo: practice.coordinate(withNormalizedOffset: center),
-                    withVelocity: .slow, thenHoldForDuration: 0.1
-                )
+        if !practice.exists {
+            let picker = menu.exists ? menu : today
+            guard picker.isHittable else {
+                miss("切换栏目", "menu is not hittable")
+                return false
             }
-        } else {
-            guard tap(menu.exists ? menu : today, "切换栏目"), tap(practice, "练习") else { return false }
+            picker.tap()
         }
-        guard wait(words, "练习页的词语复习入口", timeout: 12) else { return false }
-        print("U6 Pad: practice-words \(words.frame), practice-growth \(element("practice-growth").exists)")
-        return true
+        guard practice.waitForExistence(timeout: 5),
+              practice.wait(for: \.isHittable, toEqual: true, timeout: 5), practice.isEnabled else {
+            miss("练习", "practice is not tappable")
+            return false
+        }
+        practice.tap()
+        return wait(element("practice-words"), "轻点一次后未进入练习", timeout: 12)
+    }
+
+    // Keep the cold launches in batches of five within the 240-second per-method budget.
+    func testColdPracticePadPortrait01To05() throws { try coldPractice(.pad, .portrait, 1...5) }
+    func testColdPracticePadPortrait06To10() throws { try coldPractice(.pad, .portrait, 6...10) }
+    func testColdPracticePadLandscape01To05() throws { try coldPractice(.pad, .landscapeLeft, 1...5) }
+    func testColdPracticePadLandscape06To10() throws { try coldPractice(.pad, .landscapeLeft, 6...10) }
+    func testColdPracticePhone01To05() throws { try coldPractice(.phone, .portrait, 1...5) }
+    func testColdPracticePhone06To10() throws { try coldPractice(.phone, .portrait, 6...10) }
+
+    private func coldPractice(
+        _ idiom: UIUserInterfaceIdiom, _ orientation: UIDeviceOrientation, _ attempts: ClosedRange<Int>
+    ) throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == idiom)
+        let device = idiom == .phone ? "phone" : (orientation.isLandscape ? "pad-landscape" : "pad-portrait")
+        XCUIDevice.shared.orientation = orientation
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for index in attempts {
+            // launch terminates the previous process. Never make a second attempt in that process.
+            launch(Self.learning, pins: ["appearance.theme-color": "native"])
+            let sample = "E8-\(device)-\(index)"
+            let today = button("今天")
+            let practice = button("练习")
+            let words = element("practice-words")
+            guard today.waitForExistence(timeout: 30), practice.waitForExistence(timeout: 5),
+                  practice.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                  today.isSelected, !practice.isSelected, practice.isEnabled,
+                  !words.exists, (app.frame.width > app.frame.height) == orientation.isLandscape else {
+                recordPractice(sample, "taps=0, start state unavailable, app=\(app.frame)", passed: false)
+                continue
+            }
+            let target = practice.frame
+            practice.tap()
+            let entered = words.waitForExistence(timeout: 12)
+            let selected = practice.exists && practice.isSelected
+            let stayed = today.exists && today.isSelected
+            let note = "taps=1, targetCenter=(\(target.midX),\(target.midY)), frame=\(target), "
+                + "todaySelected=\(stayed), practiceSelected=\(selected), practice-words=\(entered), "
+                + "practice-growth=\(element("practice-growth").exists)"
+            recordPractice(sample, note, passed: entered && selected && !stayed)
+        }
+    }
+
+    private func recordPractice(_ sample: String, _ note: String, passed: Bool) {
+        let outcome = "\(sample) \(passed ? "PASS" : "FAIL") \(note)"
+        print(outcome)
+        let log = XCTAttachment(string: outcome)
+        log.name = sample
+        log.lifetime = .keepAlways
+        add(log)
+        if !passed {
+            let frame = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            frame.name = sample + "-failure"
+            frame.lifetime = .keepAlways
+            add(frame)
+            miss(sample, note)
+        }
+    }
+
+    /// Supplement only the scrolled narrow frame, without repeating the Q10 or L16 cover shots.
+    func testPadNarrowForecastThirdGrade() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        XCUIDevice.shared.orientation = .portrait
+        launch(Self.learning + [
+            "--jerreader-store-narrow", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
+        ], pins: ["appearance.theme-color": "native"])
+        guard enterPadPractice(), tap(element("practice-words"), "词语复习"),
+              tap(element("review-begin"), "开始复习"), tap(element("review-reveal"), "显示释义"),
+              wait(button("不认识"), "预告") else { return }
+        let third = button("认识")
+        let first = button("不认识")
+        let firstHeight = first.frame.height
+        _ = scroll(distance: 0.28)
+        pause()
+        let dockTop = [element("home-tabs"), element("home-bead"), button("书架")]
+            .filter { $0.exists && $0.frame.minY > app.frame.midY }
+            .map { $0.frame.minY }.min() ?? app.frame.maxY - 34
+        guard third.waitForExistence(timeout: 5), third.isHittable, third.frame.height >= 44,
+              abs(third.frame.height - firstHeight) < 1,
+              third.frame.minX >= app.frame.midX - 195.5, third.frame.maxX <= app.frame.midX + 195.5,
+              third.frame.minY >= app.frame.minY, third.frame.maxY <= dockTop,
+              (third.value as? String)?.hasSuffix("后") == true else {
+            miss("Q10", "滚动后未完整显示第三枚评级按钮和下次复习时间")
+            return
+        }
+        attachFrame("Q10", "review-word", "ipad-390pt-scrolled")
     }
 
     func testPadForecastAndWeekEdges() throws {

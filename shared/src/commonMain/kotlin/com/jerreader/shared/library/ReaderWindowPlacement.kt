@@ -170,9 +170,9 @@ object ReaderWindowPlacement {
         val safeHeight = max(safe.height, 1.0)
         val minHeight = min(MINIMUM_HEIGHT, safeHeight)
         val cap = min(max(maximumHeight(input.kind, screenHeight) + max(input.footerHeight, 0.0), minHeight), safeHeight)
-        val margin = if (input.vertical) VERTICAL_HORIZONTAL_MARGIN else HORIZONTAL_MARGIN
-        val left = max(safe.minX, margin)
-        val right = max(left, min(safe.maxX, screenWidth - margin))
+        val bounds = movementBounds(safe, screenWidth, input.vertical)
+        val left = bounds.minX
+        val right = bounds.maxX
         val header = max(input.headerHeight, 0.0)
         val line = max(input.lineHeight, 1.0)
         val content = max(input.contentHeight, 0.0)
@@ -382,7 +382,7 @@ object ReaderWindowPlacement {
         val size = input.userSize
         if (size != null && size.width.isFinite() && size.height.isFinite()) {
             val origin = input.userOrigin ?: Point(placed.frame.x, placed.frame.y)
-            val frame = userFrame(size, origin, safe)
+            val frame = userFrame(size, origin, bounds)
             return placed.copy(
                 frame = frame,
                 bodyVisibleHeight = max(frame.height - header, 0.0),
@@ -396,6 +396,14 @@ object ReaderWindowPlacement {
             y = clampY(origin.y, placed.frame.height)
         )
         return placed.copy(frame = settledFrame(moved, safe, left, right, input.selection, input.focus))
+    }
+
+    /** Same bounds for moving and resizing. Larger safe insets already include the screen margin. */
+    fun movementBounds(safe: Rect, screenWidth: Double, vertical: Boolean): Rect {
+        val margin = if (vertical) VERTICAL_HORIZONTAL_MARGIN else HORIZONTAL_MARGIN
+        val left = max(safe.minX, margin)
+        val right = min(safe.maxX, screenWidth - margin)
+        return if (right > left) Rect(left, safe.minY, right - left, safe.height) else safe
     }
 
     /**

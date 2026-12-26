@@ -844,7 +844,7 @@ struct ReaderCardAIAnswerText: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
             answer(text)
         }
         .accessibilityElement(children: .combine)
@@ -868,7 +868,7 @@ private struct ReaderCardAIGeneratingRow: View {
         HStack(spacing: JerreaderSpacing.xs) {
             Text(ReaderCardAICopy.generating)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("card-ai-generating")
             ReaderCardAIFooterButton(
@@ -932,7 +932,7 @@ private struct ReaderCardAIFooter<Buttons: View>: View {
             if let noteUnavailableReason {
                 Text(noteUnavailableReason)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("card-ai-note-unavailable")
             }
@@ -962,7 +962,7 @@ private struct ReaderCardAIFooterButton: View {
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
             }
-            .foregroundStyle(isEnabled ? JerreaderTheme.accent : Color.secondary.opacity(0.6))
+            .foregroundStyle(isEnabled ? JerreaderTheme.accent : JerreaderTheme.secondaryText.opacity(0.6))
             .padding(.horizontal, 4)
             .frame(height: 30)
             .contentShape(.interaction, Rectangle().inset(by: -7))
@@ -1018,7 +1018,7 @@ struct ReaderAISourceBadge: View {
                 JerreaderSymbol(name: "CHEVRON_FORWARD", size: 10)
             }
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(JerreaderTheme.secondaryText)
         .frame(minHeight: 24)
     }
 }

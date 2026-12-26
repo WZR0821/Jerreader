@@ -61,8 +61,8 @@ class ReaderWindowLayoutState {
     private var lockKey: Any? = null
     private val lastSafe = RectF()
 
-    /** The area of the latest pass (px): what a corner drag stays within. */
-    val safeArea: RectF get() = lastSafe
+    /** The same dp bounds apply to a corner drag and the very next layout pass. */
+    var movementBounds: ReaderWindowPlacement.Rect? = null
 
     /** A bound for the next measurement (px); content taller than it scrolls, and it follows the placed height. */
     var heightHintPx by mutableIntStateOf(Int.MAX_VALUE)
@@ -127,6 +127,8 @@ fun Modifier.readerWindowPlacement(
     val d = req.density
     val screenH = (req.layerHeightPx / d).toDouble()
     val safeRect = req.safe.toRect(d)
+    val bounds = ReaderWindowPlacement.movementBounds(safeRect, (req.layerWidthPx / d).toDouble(), req.vertical)
+    state.movementBounds = bounds
     val focus = req.focus.toRect(d)
     val selection = req.selection.toRect(d)
     state.relockIfAnchorMoved(
@@ -155,7 +157,7 @@ fun Modifier.readerWindowPlacement(
         footerHeight = req.footerDp
     )
     // A size of the reader's own, as iOS: the placement's frame as it is. No raised limit,
-    // 顶部悬浮, margin clamp or settling, keyboard or not, and no side is locked from this pass.
+    // 顶部悬浮 or settling, keyboard or not, and no side is locked from this pass.
     val own = req.userSize
     if (own != null) {
         val origin = req.userOriginPx?.let {
@@ -172,8 +174,8 @@ fun Modifier.readerWindowPlacement(
         state.placedWidthPx = width
         state.placedHeightPx = height
         state.placedEdge = out.edge
-        state.minX = req.safe.left
-        state.maxX = max(state.minX, req.safe.right - width)
+        state.minX = (bounds.minX * d).toFloat()
+        state.maxX = max(state.minX, (bounds.maxX * d).toFloat() - width)
         state.minY = req.safe.top
         state.maxY = max(state.minY, req.safe.bottom - height)
         onPlaced(x, y, width, height)
@@ -235,9 +237,8 @@ fun Modifier.readerWindowPlacement(
         if (!covers) frame = atTop
     }
     req.userOriginPx?.takeUnless { req.aboveKeyboard }?.let { origin ->
-        val margin = if (req.vertical) 12.0 else 16.0
-        val left = max(margin, safeRect.minX)
-        val right = max(left, min(safeRect.maxX, req.layerWidthPx / d.toDouble() - margin))
+        val left = bounds.minX
+        val right = bounds.maxX
         val moved = frame.copy(
             x = (origin.x / d).toDouble().coerceIn(left, max(left, right - frame.width)),
             y = (origin.y / d).toDouble().coerceIn(safeRect.minY, max(safeRect.minY, safeRect.maxY - frame.height))
@@ -262,9 +263,8 @@ fun Modifier.readerWindowPlacement(
     state.placedWidthPx = placeable.width
     state.placedHeightPx = shownHeight
     state.placedEdge = out.edge
-    val margin = (if (req.vertical) 12f else 16f) * d
-    state.minX = max(margin, req.safe.left)
-    state.maxX = max(state.minX, min(req.safe.right, req.layerWidthPx - margin) - placeable.width)
+    state.minX = (bounds.minX * d).toFloat()
+    state.maxX = max(state.minX, (bounds.maxX * d).toFloat() - placeable.width)
     state.minY = req.safe.top
     state.maxY = max(req.safe.top, req.safe.bottom - shownHeight)
     onPlaced(x, y, placeable.width, shownHeight)

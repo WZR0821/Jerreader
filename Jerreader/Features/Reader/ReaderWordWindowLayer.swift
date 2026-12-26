@@ -72,7 +72,7 @@ struct ReaderWordWindowLayer: View {
                                  ReaderWindowResizing.textWidth(userSize, start: resizeStart))
                     .modifier(ReaderWindowResizing(
                         layoutState: layoutState,
-                        safe: base.safe,
+                        bounds: base.movementBounds,
                         userSize: $userSize,
                         userOrigin: $manualOrigin,
                         start: $resizeStart
@@ -324,7 +324,7 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
                     if let reading = content?.reading {
                         Text(reading)
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                             .accessibilityIdentifier("word-window-reading")
                     }
                     if let partOfSpeech = content?.partOfSpeech {
@@ -366,7 +366,7 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
         if let previous = window.previousLine {
             Text(previous)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("word-window-previous")
@@ -400,7 +400,7 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
     private var unknownNote: some View {
         Text(ReaderWordWindowState.notFoundMessage)
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(JerreaderTheme.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("word-window-unknown")
     }

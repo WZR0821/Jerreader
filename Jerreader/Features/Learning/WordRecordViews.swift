@@ -161,7 +161,7 @@ struct WordRecordRow: View {
 
                 JerreaderRelativeTimeText(date: record.lastLookedUpAt)
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
             .padding(.top, 2)
         }
@@ -694,7 +694,7 @@ struct WordSourcesSection: View {
     @ViewBuilder
     private func sourceChipsAndOpen(_ source: WordEncounterRecord, isFirst: Bool, shelf: Set<UUID>) -> some View {
         if isFirst { LearningChip(text: "初见", tint: JerreaderTheme.gold) }
-        if source.isSoundEffect { LearningChip(text: "拟声词", tint: .secondary) }
+        if source.isSoundEffect { LearningChip(text: "拟声词", tint: JerreaderTheme.secondaryText) }
         Spacer(minLength: 4)
         if !hidesOpenSource,
            LearningSourceAccess.canOpen(bookID: source.bookID, locatorJSON: source.locatorJSON, pageIndex: source.pageIndex, shelfIDs: shelf),

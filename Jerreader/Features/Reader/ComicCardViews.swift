@@ -26,7 +26,7 @@ struct ReaderComicVisionAnswer: View {
                     .controlSize(.small)
                 Text("AI 正在看图…")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
@@ -49,7 +49,7 @@ struct ReaderComicVisionAnswer: View {
                 if let note = answer.note {
                     Text(note)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !answer.source.isEmpty, answer.source != model.comicCardSourceText {
@@ -76,7 +76,7 @@ struct ReaderComicVisionAnswer: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(message)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 Button {
                     model.askAIToReadComicBlock()
@@ -112,7 +112,7 @@ struct ReaderComicVisionAnswer: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
             Text(text)
                 .font(.subheadline)
                 .typesettingLanguage(ReaderCardTypesetting.language(language), isEnabled: language != nil)
@@ -178,7 +178,7 @@ struct ReaderComicSoundLookupView: View {
                 if let reading = lookup.reading, !reading.isEmpty, reading != lookup.headword {
                     Text(reading)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .typesettingLanguage(ReaderCardTypesetting.language(.japanese))
                         .textSelection(.enabled)
                 }
@@ -226,7 +226,7 @@ struct ReaderComicBookSettingsRows: View {
             )
             Text(Self.note(for: model.comicReadingDirection ?? .rightToLeft))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .readerSettingsRow()
@@ -291,7 +291,7 @@ struct ReaderComicDefaultSettingsRows: View {
     private func note(_ text: String) -> some View {
         Text(text)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(JerreaderTheme.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -388,7 +388,7 @@ struct ReaderComicSourceSection<Editor: View>: View {
                     if let hint = alignment?.noCorrespondenceHint {
                         Text(hint)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                             .transition(.opacity)
                             .accessibilityIdentifier("alignment-no-correspondence")
                     }
@@ -411,7 +411,7 @@ struct ReaderComicSourceSection<Editor: View>: View {
         HStack(spacing: 6) {
             Text("原文")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .accessibilityAddTraits(.isHeader)
             if isSoundEffect {
                 ReaderCardTag(text: "拟声词", fill: Color.primary.opacity(0.06))
@@ -718,7 +718,7 @@ struct ReaderComicSourceEditor: View {
 
             Text(revision.note)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 16) { revisionActions }.fixedSize(horizontal: true, vertical: false)
