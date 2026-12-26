@@ -83,7 +83,7 @@ protocol ComicPageSource: AnyObject, Sendable {
 /// The publication is only read, as the importer reads it off the main actor.
 final class ComicPublicationImageSource: ComicPageSource, @unchecked Sendable {
     private let publication: Publication
-    private let links: [Link]
+    private let links: [ReadiumShared.Link]
 
     init(publication: Publication) {
         self.publication = publication
