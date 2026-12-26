@@ -234,15 +234,34 @@ final class U6ReaderShotsUITests: U6ShotsCase {
     func testPadBookmarkAndInk() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         defer { XCUIDevice.shared.orientation = .portrait }
-        for (name, orientation) in [("portrait", UIDeviceOrientation.portrait), ("landscape", .landscapeLeft), ("390pt", .portrait)] {
+        for (name, orientation) in [("portrait", UIDeviceOrientation.portrait), ("landscape", .landscapeLeft)] {
             XCUIDevice.shared.orientation = orientation
-            let extra = ["--jerreader-ink-midpoint"] + (name == "390pt" ? ["--jerreader-store-narrow"] : [])
-            open(.text, cardAI: true, pins: ["appearance.theme-color": "native"], extra: extra)
-            bookmarkFrame("ipad-" + name)
-            if openCard(settle: 2.2) {
-                let body = app.textViews.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch
-                if wait(body, "离线译文") { shot("D24", "ink", "ipad-" + name) }
-            }
+            padReadingFrames(name)
+        }
+    }
+
+    func testPadNarrowBookmarkAndInk() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        XCUIDevice.shared.orientation = .portrait
+        padReadingFrames("390pt")
+    }
+
+    private func padReadingFrames(_ name: String) {
+        let extra = ["--jerreader-ink-midpoint"] + (name == "390pt" ? ["--jerreader-store-narrow"] : [])
+        open(.text, cardAI: true, pins: ["appearance.theme-color": "native"], extra: extra)
+        if name == "390pt" {
+            let page = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", first)).firstMatch
+            guard wait(page, "窄窗正文", timeout: 60) else { return }
+            let settings = app.buttons["阅读设置"].firstMatch.frame
+            print("U6 Pad: narrow page \(page.frame), settings \(settings), screen \(app.frame)")
+            XCTAssertGreaterThanOrEqual(page.frame.minX, app.frame.midX - 195.5)
+            XCTAssertLessThanOrEqual(page.frame.maxX, app.frame.midX + 195.5)
+            XCTAssertLessThanOrEqual(settings.maxX, app.frame.midX + 195.5)
+        }
+        bookmarkFrame("ipad-" + name)
+        if openCard(settle: 2.2) {
+            let body = app.textViews.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch
+            if wait(body, "离线译文") { shot("D24", "ink", "ipad-" + name) }
         }
     }
 

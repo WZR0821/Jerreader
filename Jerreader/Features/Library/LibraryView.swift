@@ -519,7 +519,23 @@ struct LibraryView: View {
             // A translation can be newer than the last locator saved by Readium.
             deskRevision &+= 1
         }) { session in
+#if DEBUG
+            // A full-screen cover is outside the test fixture’s root frame.
+            // Constrain the reader itself so Readium paginates at the tested width.
+            if ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-fixture"),
+               ProcessInfo.processInfo.arguments.contains("--jerreader-store-narrow") {
+                ZStack {
+                    Color.gray.ignoresSafeArea()
+                    readerScreen(for: session)
+                        .frame(width: 390)
+                        .environment(\.horizontalSizeClass, .compact)
+                }
+            } else {
+                readerScreen(for: session)
+            }
+#else
             readerScreen(for: session)
+#endif
         }
         .sheet(item: $comicRegenerationBook) { book in
             CopyingDocumentPicker(contentTypes: [UTType(filenameExtension: "epub") ?? .data]) { result in

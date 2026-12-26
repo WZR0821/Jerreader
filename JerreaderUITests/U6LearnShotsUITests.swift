@@ -722,19 +722,54 @@ final class U6LearnShotsUITests: U6ShotsCase {
         if wait(element("review-result"), "review finished") { shot("Q10", "review-finished", "default", darkToo: false) }
     }
 
+    /// Require an actual change of section before scrolling for its links.
+    /// On iPad a cold first tap can leave Today selected. At accessibility
+    /// sizes the inline strip may be replaced by a single menu.
+    private func enterPadPractice() -> Bool {
+        let today = button("今天")
+        let practice = button("练习")
+        let menu = button(beginning: "切换栏目")
+        let words = element("practice-words")
+        if !today.waitForExistence(timeout: 6) && !menu.waitForExistence(timeout: 15) {
+            miss("学习", "section picker did not appear")
+            return false
+        }
+        pause()
+        if practice.exists && practice.isHittable {
+            let center = CGVector(dx: 0.5, dy: 0.5)
+            practice.coordinate(withNormalizedOffset: center).press(forDuration: 0.14)
+            if !words.waitForExistence(timeout: 5), today.exists, today.isSelected, practice.isHittable {
+                print("U6 Pad: Today still selected after press. Exercising the picker drag.")
+                today.coordinate(withNormalizedOffset: center).press(
+                    forDuration: 0.12, thenDragTo: practice.coordinate(withNormalizedOffset: center),
+                    withVelocity: .slow, thenHoldForDuration: 0.1
+                )
+            }
+        } else {
+            guard tap(menu.exists ? menu : today, "切换栏目"), tap(practice, "练习") else { return false }
+        }
+        guard wait(words, "练习页的词语复习入口", timeout: 12) else { return false }
+        print("U6 Pad: practice-words \(words.frame), practice-growth \(element("practice-growth").exists)")
+        return true
+    }
+
     func testPadForecastAndWeekEdges() throws {
+        try padLearningFrames([(.portrait, "portrait", []), (.landscapeLeft, "landscape", [])])
+    }
+
+    func testPadNarrowForecastAndWeekEdges() throws {
+        try padLearningFrames([(.portrait, "390pt", ["--jerreader-store-narrow"])])
+    }
+
+    private func padLearningFrames(_ modes: [(UIDeviceOrientation, String, [String])]) throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         defer { XCUIDevice.shared.orientation = .portrait }
-        let modes: [(UIDeviceOrientation, String, [String])] = [
-            (.portrait, "portrait", []), (.landscapeLeft, "landscape", []),
-            (.portrait, "390pt", ["--jerreader-store-narrow"])
-        ]
         for (orientation, name, args) in modes {
             XCUIDevice.shared.orientation = orientation
             let pins = ["appearance.theme-color": "native"]
             let maxText = name == "390pt" ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : []
             launch(Self.learning + args + maxText, pins: pins)
-            guard tap(button("练习"), "练习"),
+            guard enterPadPractice(),
                   tap(element("practice-words"), "词语复习"), tap(element("review-begin"), "开始复习"),
                   tap(element("review-reveal"), "显示释义"), wait(button("不认识"), "预告") else { return }
             let controls = ["不认识", "模糊", "认识"].map { button($0) }
@@ -745,9 +780,15 @@ final class U6LearnShotsUITests: U6ShotsCase {
                 XCTAssertGreaterThanOrEqual(control.frame.minX, app.frame.minX)
                 XCTAssertLessThanOrEqual(control.frame.maxX, app.frame.maxX)
             }
+            if name == "390pt" {
+                for control in controls {
+                    XCTAssertGreaterThanOrEqual(control.frame.minX, app.frame.midX - 195.5)
+                    XCTAssertLessThanOrEqual(control.frame.maxX, app.frame.midX + 195.5)
+                }
+            }
             shot("Q10", "review-word", "ipad-" + name)
             launch(Self.learning + args, pins: pins)
-            guard tap(button("练习"), "练习"), tap(element("practice-growth"), "阅读成长报告"),
+            guard enterPadPractice(), tap(element("practice-growth"), "阅读成长报告"),
                   wait(element("growth-week"), "周日期") else { return }
             pause(1.2)
             shot("L16", "reading-growth", "ipad-" + name)
