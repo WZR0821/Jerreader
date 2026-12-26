@@ -1457,25 +1457,40 @@ internal fun QuizNoteEditor(graph: AppGraph, row: LearningAnswer, close: () -> U
                 scope.launch { missing = !openLearningSource(context, graph, bookId, row.locator, row.region, row.page) }
             }, showDivider = false)
         }
+        @Composable
+        fun NoteDivider() {
+            com.jerreader.shared.ui.JerreaderRowSeparator(20.dp, Modifier.padding(end = 20.dp))
+        }
+        @Composable
+        fun NoteRow(showDivider: Boolean = true, content: @Composable () -> Unit) {
+            SettingsInsetRow(showDivider = false) { content() }
+            if (showDivider) NoteDivider()
+        }
         if (view != null) SettingsGroup("原题") {
             val chosen = QuizRepository.chosenText(answer)
             val sentence = (view as? QuizQuestionView.Choice)?.sentence?.takeIf { it.isNotBlank() }
-            SettingsInsetRow { Text(view.prompt, style = MaterialTheme.typography.bodyLarge) }
+            NoteRow { Text(view.prompt, style = MaterialTheme.typography.bodyLarge) }
             sentence?.let {
-                SettingsInsetRow { SelectionContainer { Text(it, style = MaterialTheme.typography.bodyLarge) } }
+                NoteRow { SelectionContainer { Text(it, style = MaterialTheme.typography.bodyLarge) } }
             }
-            if (chosen.isNotEmpty()) SettingsValueRow("我的回答", chosen, compact = false)
+            if (chosen.isNotEmpty()) {
+                SettingsValueRow("我的回答", chosen, compact = false, showDivider = false)
+                NoteDivider()
+            }
             when (view) {
-                is QuizQuestionView.Choice -> SettingsValueRow("正确答案", view.correctText, compact = false, showDivider = hasSource)
-                is QuizQuestionView.Order -> SettingsInsetRow(showDivider = hasSource) {
+                is QuizQuestionView.Choice -> {
+                    SettingsValueRow("正确答案", view.correctText, compact = false, showDivider = false)
+                    if (hasSource) NoteDivider()
+                }
+                is QuizQuestionView.Order -> NoteRow(showDivider = hasSource) {
                     Text(view.correctText, style = MaterialTheme.typography.bodyLarge)
                 }
             }
             source()
         } else SettingsGroup("") {
             val pair = runCatching { org.json.JSONArray(row.payloadJson) }.getOrNull()
-            SettingsInsetRow { Text(pair?.optString(0).orEmpty(), style = MaterialTheme.typography.bodyLarge) }
-            SettingsInsetRow(showDivider = hasSource) { Text(pair?.optString(1).orEmpty(), style = MaterialTheme.typography.bodyLarge) }
+            NoteRow { Text(pair?.optString(0).orEmpty(), style = MaterialTheme.typography.bodyLarge) }
+            NoteRow(showDivider = hasSource) { Text(pair?.optString(1).orEmpty(), style = MaterialTheme.typography.bodyLarge) }
             source()
         }
         answer.explanationText?.let { text ->
@@ -1484,19 +1499,22 @@ internal fun QuizNoteEditor(graph: AppGraph, row: LearningAnswer, close: () -> U
             }
         }
         SettingsGroup("我的笔记") {
-            SettingsInsetRow {
+            NoteRow {
                 androidx.compose.foundation.text.BasicTextField(
                     value = draft, onValueChange = { draft = it },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).semantics { contentDescription = "我的笔记" },
+                    modifier = Modifier.fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .055f), RoundedCornerShape(12.dp))
+                        .padding(8.dp).heightIn(min = 120.dp).semantics { contentDescription = "我的笔记" },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary)
                 )
             }
-            SettingsInsetRow {
+            NoteRow {
                 Text("可在正文中写 #标签，方便查找。", style = JerreaderLearningType.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (failed) SettingsInsetRow { Text("笔记未保存，请重试。", color = MaterialTheme.colorScheme.error) }
-            SettingsActionRow("保存", onClick = { save(draft) }, enabled = draft.isNotBlank(), showDivider = answer.explanationNote != null)
+            if (failed) NoteRow { Text("笔记未保存，请重试。", color = MaterialTheme.colorScheme.error) }
+            SettingsActionRow("保存", onClick = { save(draft) }, enabled = draft.isNotBlank(), showDivider = false)
+            if (answer.explanationNote != null) NoteDivider()
             if (answer.explanationNote != null) SettingsActionRow("删除笔记", onClick = { remove = true }, destructive = true, showDivider = false)
         }
     }

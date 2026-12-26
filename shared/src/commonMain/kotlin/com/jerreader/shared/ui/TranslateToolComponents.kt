@@ -119,7 +119,7 @@ fun <T> JerreaderSegmentedPicker(
 @Composable
 fun <T> JerreaderMenuField(
     label: String,
-    icon: JerreaderIcon,
+    icon: @Composable (Color, Modifier) -> Unit,
     options: List<Pair<T, String>>,
     selected: T,
     onSelect: (T) -> Unit,
@@ -145,7 +145,7 @@ fun <T> JerreaderMenuField(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            JerreaderGlyph(icon = icon, tint = secondary, modifier = Modifier.size(13.dp))
+            icon(secondary, Modifier.size(13.dp))
             Text(
                 text = label,
                 style = JerreaderLearningType.caption.copy(fontWeight = FontWeight.SemiBold),

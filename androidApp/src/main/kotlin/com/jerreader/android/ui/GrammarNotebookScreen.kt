@@ -42,6 +42,7 @@ import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderIconTile
 import com.jerreader.shared.ui.JerreaderLearningType
 import com.jerreader.shared.ui.JerreaderTintedButton
+import com.jerreader.shared.ui.GlassBarTextButton
 import com.jerreader.shared.ui.PageSheetShape
 import com.jerreader.shared.ui.jerreaderCanvasBackground
 import com.jerreader.shared.ui.jerreaderPalette
@@ -207,9 +208,9 @@ fun GrammarNoteEditor(draft: GrammarNoteEntity, repository: LearningRecordReposi
           // The iOS sheet's inline bar: 56 tall, its buttons 20 points from the edges.
           Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically) {
-              LearningButton(enabled = !saving, onClick = onClose, kind = LearningButtonKind.TINTED) { Text("取消") }
+              GlassBarTextButton("取消", onClick = onClose, enabled = !saving)
               Text("保存语法", style = JerreaderLearningType.headline)
-              LearningButton(kind = LearningButtonKind.TINTED,
+              GlassBarTextButton("保存", emphasized = true,
                   enabled = !saving && title.isNotBlank() && explanation.isNotBlank(), onClick = {
                   saving = true
                   scope.launch {
@@ -221,7 +222,7 @@ fun GrammarNoteEditor(draft: GrammarNoteEntity, repository: LearningRecordReposi
                       } catch (_: Exception) { error = "语法收藏未能保存，请重试。"
                       } finally { saving = false }
                   }
-              }) { Text("保存", fontWeight = FontWeight.SemiBold) }
+              })
           }
           Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 24.dp),
               verticalArrangement = Arrangement.spacedBy(16.dp)) {

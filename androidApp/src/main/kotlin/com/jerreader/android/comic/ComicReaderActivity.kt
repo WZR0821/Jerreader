@@ -895,6 +895,8 @@ private fun ComicPageTranslationDialog(
                     text = "本次阅读一直开着",
                     onClick = onKeepOn,
                     modifier = Modifier.testTag("comic-page-translate-session"),
+                    tint = jerreaderPalette.accent,
+                    backgroundTint = jerreaderPalette.accentFill,
                     height = 50.dp,
                     fullWidth = true
                 )
@@ -2144,7 +2146,9 @@ private fun ComicFloatingTranslationLayer(
         // and no action row. The exceptions stay with this caller, as on iOS: 让 AI 看图, an open 原文
         // and 原文修订 lift the cap to half the safe area (preferredCardHeight, raisedLimitDp), the
         // keyboard of 原文修订 (aboveKeyboard) and 顶部悬浮 (atTop).
-        val windowLayout = remember(cardState.id) { ReaderWindowLayoutState() }
+        // A vision result adds a second panel. Measure it at its own height,
+        // not at the height left behind by the shorter translation or spinner.
+        val windowLayout = remember(cardState.id, cardState.vision) { ReaderWindowLayoutState() }
         val scrollProbe = remember(cardState.id) { TranslationCardScrollProbe() }
         val safeTopPx = with(density) { safeTop.toPx() }
         val safeBottomPx = with(density) { safeBottom.toPx() }

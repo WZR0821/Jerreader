@@ -375,10 +375,31 @@ class U6LearnShotsTest : U6ShotsCase() {
     @Test
     fun weeksGraphiteDark() = ratingAndWeeks("graphite", night = true)
 
+    // Only the pending appearances. Keep the same checks and real animation
+    // time as the individual probes without launching a runner for every card.
+    @Test
+    fun remainingDarkWeeks() {
+        for (theme in listOf("native", "ocean", "wisteria")) ratingAndWeeks(theme, night = true)
+    }
+
+    @Test
+    fun remainingAmberWeeks() {
+        ratingAndWeeks("amber", night = false)
+        ratingAndWeeks("amber", night = true)
+    }
+
+    @Test
+    fun remainingGraphiteWeeks() {
+        ratingAndWeeks("graphite", night = false)
+        ratingAndWeeks("graphite", night = true)
+    }
+
     private fun ratingAndWeeks(theme: String, night: Boolean) = eachAppearance(night) {
         val choice = com.jerreader.android.settings.AppThemeChoice.valueOf(theme.uppercase())
         val days = seed.json.getJSONArray("readingDays")
-        days.put(org.json.JSONObject(days.getJSONObject(0).toString()).put("daysAgo", 16))
+        if ((0 until days.length()).none { days.getJSONObject(it).optInt("daysAgo") == 16 }) {
+            days.put(org.json.JSONObject(days.getJSONObject(0).toString()).put("daysAgo", 16))
+        }
         open("练习") { appSettings.updateTheme(choice) }
         if (!tap("词语复习")) return@eachAppearance
         // The count is fetched asynchronously. A disabled Compose button can
@@ -796,14 +817,19 @@ class U6LearnShotsTest : U6ShotsCase() {
         openGrammarSheet(includeMenus = false)
     }
 
-    private fun openGrammarSheet(includeMenus: Boolean) {
+    @Test
+    fun proxyAndGrammarForm() = eachAppearance {
+        openGrammarSheet(includeMenus = false, includeProvider = true)
+    }
+
+    private fun openGrammarSheet(includeMenus: Boolean, includeProvider: Boolean = false) {
         open("翻译") {
             translationSettings.updateProviderMode(TranslationProviderMode.BACKEND_PROXY)
             translationSettings.updateBackendEndpoint("https://fixture.invalid/translate")
         }
         offlineProxy()
         tap("句子")
-        if (includeMenus) shot("T02", "translate")
+        if (includeMenus || includeProvider) shot("T02", "translate")
         if (includeMenus && !dark) {
             popup("翻译服务：", "T02", "translate", "service-menu")
             popup("原文语言：", "T02", "translate", "source-menu")
@@ -882,7 +908,21 @@ class U6LearnShotsTest : U6ShotsCase() {
     @Test
     fun contextualLookup() = lookupEntry(bundled = false)
 
-    private fun lookupEntry(bundled: Boolean) = eachAppearance {
+    @Test
+    fun lookupAndAnswerNote() {
+        lookupEntry(bundled = true, firstPageOnly = true)
+        eachAppearance {
+            openEmpty()
+            if (!tap("看演示") || !tap("开始已备题")) return@eachAppearance
+            offlineAI()
+            if (!waitFor("跑步") || !tap("跑步") || !waitFor("答错了")) return@eachAppearance
+            if (!tap("讲一下") || !waitFor(DEMO_ANSWER)) return@eachAppearance
+            if (reveal("存成笔记") == null || !tap("存成笔记") || !tap("查看笔记")) return@eachAppearance
+            if (waitFor("我的笔记")) shot("N12", "answer-note")
+        }
+    }
+
+    private fun lookupEntry(bundled: Boolean, firstPageOnly: Boolean = false) = eachAppearance {
         if (!requested("T01", "contextual-lookup", "default") &&
             (dark || !requested("T01", "contextual-lookup", "scroll-2"))) return@eachAppearance
         val intent = Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
@@ -895,7 +935,7 @@ class U6LearnShotsTest : U6ShotsCase() {
                     (containing("加入生词本") != null || containing("取消收藏") != null) }) {
                 pause(600)
                 shot("T01", "contextual-lookup")
-                pages("T01", "contextual-lookup", if (bundled) 2 else 3)
+                if (!firstPageOnly) pages("T01", "contextual-lookup", if (bundled) 2 else 3)
             } else miss("T01", "lookup sheet not shown")
         }
     }

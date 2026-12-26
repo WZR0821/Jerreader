@@ -566,6 +566,9 @@ class U6ReaderShotsTest : U6ShotsCase() {
             .substringAfter('\n').substringBefore('。') + "。"
         val actual = answerService.requestedText?.trim()
         if (actual != expected) miss(direction, "wrong sentence in offline request: $actual")
+        if (direction.startsWith("D")) {
+            recordCheck("sentence-" + direction.substringBefore(" ") + "-$dark", "matches=" + (actual == expected))
+        }
     }
 
     // Compare glyph pixels, not just the requested CSS family. Generic serif
@@ -874,9 +877,12 @@ class U6ReaderShotsTest : U6ShotsCase() {
     }
 
     @Test
-    fun cardLongAndResize() = eachAppearance {
+    fun cardLongAndResize() = eachAppearance { resizeLongCard(includeSmall = true) }
+
+    private fun resizeLongCard(includeSmall: Boolean) {
         open(Book.TEXT, answer = U6ReaderAnswer.LONG)
         if (openCard()) {
+            checkSentence("D24-long and D26")
             shot("D24", "card-long")
             fun handle(): Rect? = poll(5) { it.contentDescription?.toString()?.contains("调整窗口大小") == true }
                 ?.let(::bounds)
@@ -888,7 +894,7 @@ class U6ReaderShotsTest : U6ShotsCase() {
                 val from = PointF(first.exactCenterX(), first.exactCenterY())
                 drag(from, PointF(from.x + 60 * density * outward, from.y + 110 * density))
                 shot("D26", "card-resize")
-                if (!dark) handle()?.let {
+                if (includeSmall && !dark) handle()?.let {
                     val again = PointF(it.exactCenterX(), it.exactCenterY())
                     drag(again, PointF(again.x - 130 * density * outward, again.y - 200 * density))
                     shot("D26", "card-resize", "small")
@@ -978,6 +984,66 @@ class U6ReaderShotsTest : U6ShotsCase() {
     }
 
     // ----- AI --------------------------------------------------------------------------------------
+
+    // The three pairs below replace obsolete images. Each card must come
+    // from the sentence after the heading, including the grammar sample.
+    @Test
+    fun sentenceMenuAndEditor() = eachAppearance {
+        open(Book.TEXT)
+        if (openCard()) {
+            checkSentence("D17")
+            if (!dark) press("收藏译文")
+            if (more()) shot("D17", "card-more")
+        }
+        open(Book.TEXT)
+        if (openCard()) {
+            checkSentence("D22")
+            if (press("原文") && pressStarting("原文修订")) {
+                SystemClock.sleep(1_000)
+                shot("D22", "card-revise")
+            }
+        }
+        resizeLongCard(includeSmall = false)
+    }
+
+    @Test
+    fun lookupAndGrammarWindows() = eachAppearance {
+        val known = fixture.getJSONObject("words").getString("known")
+        open(Book.TEXT, quick = false)
+        if (openWord(known, SECOND, 1) && press("详细")) captureLookup()
+        open(Book.TEXT)
+        if (openCard()) {
+            checkSentence("D42")
+            if (more() && press("AI 解读") && press("日语语法", 20)) {
+                SystemClock.sleep(1_500)
+                if (!there("保存到语法知识库", 3)) enlargeSheet("AI 解读")
+                if (tap("保存到语法知识库") && see("保存语法", 15) != null) shot("D42", "grammar-editor")
+            }
+        }
+    }
+
+    @Test
+    fun comicSessionAndRetry() = eachAppearance {
+        open(Book.COMIC, slowPages = true)
+        if (press("整页翻译", 30) && see("本次阅读一直开着") != null) {
+            shot("D27", "page-translate-confirm")
+            press("取消")
+        }
+        open(Book.COMIC, keyless = true)
+        if (tapBalloon() && more() && otherActions() && pressStarting("让 AI 看图")) {
+            val retry = poll(15) { it.reads("重试") && bounds(it).height() >= 12 * density }
+            if (retry == null) {
+                miss("D30", "no retry button in the visible window")
+            } else {
+                val rect = bounds(retry)
+                recordCheck("comic-retry-$dark", "visible retry=$rect screen=$screen")
+                if (rect.bottom > screen.heightPixels || rect.height() < 12 * density) {
+                    miss("D30", "retry clipped: $rect")
+                }
+                shot("D30", "comic-vision")
+            }
+        }
+    }
 
     @Test
     fun aiReading() = eachAppearance {

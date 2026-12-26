@@ -726,7 +726,8 @@ fun JerreaderTintedButton(
     tint: Color = jerreaderPalette.store.text,
     height: Dp = 44.dp,
     fullWidth: Boolean = false,
-    subtitle: String? = null
+    subtitle: String? = null,
+    backgroundTint: Color? = null
 ) {
     val source = remember { MutableInteractionSource() }
     val base = if (fullWidth) modifier.fillMaxWidth() else modifier
@@ -734,7 +735,8 @@ fun JerreaderTintedButton(
         modifier = base
             .heightIn(min = height)
             .jerreaderPressScale(source)
-            .storePanel(StorePanelKind.SECONDARY)
+            .then(if (backgroundTint == null) Modifier.storePanel(StorePanelKind.SECONDARY)
+                  else Modifier.background(backgroundTint, RoundedCornerShape(jerreaderPalette.store.radii.secondaryButton.dp)))
             .clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 18.dp),
         contentAlignment = Alignment.Center

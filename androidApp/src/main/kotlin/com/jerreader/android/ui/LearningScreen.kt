@@ -755,7 +755,7 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
             )
             JerreaderMenuField(
                 label = "服务",
-                icon = providerSymbol(providerMode),
+                icon = { tint, size -> ProviderSymbol(providerMode, tint, size) },
                 options = providerOptions,
                 selected = providerMode,
                 onSelect = {
@@ -1280,8 +1280,8 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Top
         ) {
-            JerreaderGlyph(
-                icon = providerSymbol(providerMode),
+            ProviderSymbol(
+                mode = providerMode,
                 tint = secondary,
                 modifier = Modifier.padding(top = 1.dp).size(13.dp)
             )
@@ -1384,10 +1384,21 @@ private class InputFooterPolicy(private val gap: Int, private val stackGap: Int)
 private fun groupedCount(value: Int): String =
     value.toString().reversed().chunked(3).joinToString(",").reversed()
 
-private fun providerSymbol(mode: TranslationProviderMode): JerreaderIcon = when (mode) {
-    TranslationProviderMode.ON_DEVICE -> JerreaderIcon.LOCK
-    TranslationProviderMode.DIRECT_API -> JerreaderIcon.SLIDERS
-    TranslationProviderMode.BACKEND_PROXY -> JerreaderIcon.SHIELD
+@Composable
+private fun ProviderSymbol(mode: TranslationProviderMode, tint: Color, modifier: Modifier) {
+    when (mode) {
+        TranslationProviderMode.ON_DEVICE -> JerreaderGlyph(JerreaderIcon.LOCK, tint, modifier)
+        TranslationProviderMode.DIRECT_API -> JerreaderGlyph(JerreaderIcon.SLIDERS, tint, modifier)
+        TranslationProviderMode.BACKEND_PROXY -> androidx.compose.foundation.Canvas(modifier) {
+            val unit = size.minDimension / 24f
+            val pen = androidx.compose.ui.graphics.drawscope.Stroke(1.65f * unit)
+            drawCircle(tint, radius = 10f * unit, style = pen)
+            drawOval(tint, topLeft = androidx.compose.ui.geometry.Offset(7.5f * unit, 2f * unit),
+                size = androidx.compose.ui.geometry.Size(9f * unit, 20f * unit), style = pen)
+            drawLine(tint, androidx.compose.ui.geometry.Offset(2f * unit, center.y),
+                androidx.compose.ui.geometry.Offset(22f * unit, center.y), strokeWidth = pen.width)
+        }
+    }
 }
 
 /** The line beside the result card's spinner, worded as on iOS. */

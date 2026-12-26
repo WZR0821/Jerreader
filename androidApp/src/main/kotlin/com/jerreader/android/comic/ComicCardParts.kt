@@ -60,7 +60,12 @@ import com.jerreader.shared.ui.plainTertiary
 internal fun ComicVisionPanel(session: ComicReaderSession, card: ComicCardState, vision: ComicVisionPhase) {
     val palette = jerreaderPalette
     val requester = remember { BringIntoViewRequester() }
-    LaunchedEffect(vision) { requester.bringIntoView() }
+    // The header can still be changing height when the model request fails.
+    // Scroll only once the body has placed the new panel and its action.
+    LaunchedEffect(vision) {
+        androidx.compose.runtime.withFrameNanos { }
+        requester.bringIntoView()
+    }
     val shape = RoundedCornerShape(JerreaderRadius.control)
     val fill = if (palette.isDark) {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
@@ -72,7 +77,7 @@ internal fun ComicVisionPanel(session: ComicReaderSession, card: ComicCardState,
             .fillMaxWidth()
             // 10 between the body's items, so 12 under the translation.
             .padding(top = 2.dp)
-            .bringIntoViewRequester(requester)
+            .then(if (vision is ComicVisionPhase.Failed) Modifier else Modifier.bringIntoViewRequester(requester))
             .background(fill, shape)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -113,7 +118,9 @@ internal fun ComicVisionPanel(session: ComicReaderSession, card: ComicCardState,
                 TranslationCardTextButton(
                     title = "重试",
                     icon = JerreaderIcon.ARROW_CLOCKWISE,
-                    onClick = session::askAIToRead
+                    onClick = session::askAIToRead,
+                    modifier = Modifier.bringIntoViewRequester(requester),
+                    tag = "comic-vision-retry"
                 )
             }
         }

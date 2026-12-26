@@ -450,11 +450,17 @@ class U6HomeShotsTest : U6ShotsCase() {
 
     @Test fun photoFrameDark() = frame(true)
 
-    private fun frame(night: Boolean) = eachAppearance(night) {
+    @Test
+    fun frameMenus() {
+        frame(night = false, menuOnly = true)
+        frame(night = true, menuOnly = true)
+    }
+
+    private fun frame(night: Boolean, menuOnly: Boolean = false) = eachAppearance(night) {
         val photos = makePhotos(broken = false)
         if (openReview(photos) && tap("调整边框，第 1 页") && waitFor("完成")) {
-            shot("S10", "frame-editor")
-            if (!dark) {
+            if (!menuOnly) shot("S10", "frame-editor")
+            if (menuOnly || !dark) {
                 // Exercise the actual fit condition at a narrow activity width.
                 // Keep the emulator display and other tasks untouched.
                 onActivity { main ->
@@ -466,12 +472,12 @@ class U6HomeShotsTest : U6ShotsCase() {
                 }
                 instrumentation.waitForIdleSync()
                 if (waitFor("调框") && tap("调框") && waitFor("整张")) {
-                    shot("S10", "frame-editor", "menu")
+                    shot("S10", "frame-editor", "menu", darkToo = true)
                     back()
                 }
             }
         }
-        if (!dark && selectedFrames.isEmpty() && openReview(photos, magnifier = true) && tap("调整边框，第 1 页") && waitFor("放大镜")) {
+        if (!menuOnly && !dark && selectedFrames.isEmpty() && openReview(photos, magnifier = true) && tap("调整边框，第 1 页") && waitFor("放大镜")) {
             shot("S10", "frame-editor", "dragging")
         }
     }

@@ -91,7 +91,8 @@ import com.jerreader.shared.ui.JerreaderMotion
 import com.jerreader.shared.ui.JerreaderPillOption
 import com.jerreader.shared.ui.JerreaderPillPicker
 import com.jerreader.shared.ui.JerreaderRadius
-import com.jerreader.shared.ui.PageSheetShape
+import com.jerreader.shared.ui.GlassBarTextButton
+import com.jerreader.shared.ui.PageSheetGrabber
 import com.jerreader.shared.ui.jerreaderCanvasBackground
 import com.jerreader.shared.ui.jerreaderPaperCard
 import com.jerreader.shared.ui.jerreaderPalette
@@ -310,7 +311,8 @@ fun ContextualLookupSheet(
     LearningTypography {
     val pageDensity = androidx.compose.ui.platform.LocalDensity.current
     ModalBottomSheet(onDismissRequest = ::dismiss, sheetMaxWidth = 720.dp,
-        shape = PageSheetShape, containerColor = palette.canvas,
+        dragHandle = null, shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
+        containerColor = palette.canvas,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
       androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides pageDensity) {
         // The sheet is its own window, with its own focus, haptics and links.
@@ -459,9 +461,8 @@ private fun LookupSheetBar(onClose: () -> Unit, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center
     ) {
         Text("语境查词", Modifier.semantics { heading() }, style = JerreaderLearningType.headline, maxLines = 1)
-        LearningButton(onClick = onClose, kind = LearningButtonKind.TINTED, modifier = Modifier.align(Alignment.CenterEnd)) {
-            Text("关闭", fontWeight = FontWeight.SemiBold)
-        }
+        PageSheetGrabber()
+        GlassBarTextButton("关闭", onClose, Modifier.align(Alignment.CenterEnd), emphasized = true)
     }
 }
 

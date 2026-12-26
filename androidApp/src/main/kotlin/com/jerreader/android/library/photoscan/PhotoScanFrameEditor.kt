@@ -93,7 +93,7 @@ private fun frameEditorColors(): JerreaderColors {
     val current = LocalJerreaderColors.current
     if (current.isDark) return current
     val accent = JerreaderAccent.entries.firstOrNull { jerreaderColors(it, dark = false).accent == current.accent }
-        ?: return current
+        ?: JerreaderAccent.NATIVE
     return jerreaderColors(accent, dark = true)
 }
 
@@ -479,17 +479,22 @@ private fun BottomBar(
                         .padding(horizontal = 8.dp, vertical = 10.dp)
                         .testTag("photoFrame.presets")
                 )
-                JerreaderMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    listOfNotNull(
-                        Triple("自动", "photoFrame.auto", onAuto),
-                        Triple("整张", "photoFrame.full", onFull),
-                        Triple("AI 建议", "photoFrame.ai", onAi).takeIf { hasAi }
-                    ).forEach { (name, tag, action) ->
-                        JerreaderMenuItem(
-                            text = name,
-                            onClick = { menu = false; action() },
-                            modifier = Modifier.testTag(tag)
-                        )
+                // The editor stays dark even when the rest of the app is light.
+                androidx.compose.runtime.CompositionLocalProvider(LocalJerreaderColors provides colors) {
+                    MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(onSurface = colors.store.text)) {
+                        JerreaderMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            listOfNotNull(
+                                Triple("自动", "photoFrame.auto", onAuto),
+                                Triple("整张", "photoFrame.full", onFull),
+                                Triple("AI 建议", "photoFrame.ai", onAi).takeIf { hasAi }
+                            ).forEach { (name, tag, action) ->
+                                JerreaderMenuItem(
+                                    text = name,
+                                    onClick = { menu = false; action() },
+                                    modifier = Modifier.testTag(tag)
+                                )
+                            }
+                        }
                     }
                 }
             }
