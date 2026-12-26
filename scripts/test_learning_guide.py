@@ -16,8 +16,10 @@ class LearningGuideTest(unittest.TestCase):
         self.assertEqual(android.count('onGuide = { studyTool = "guide" }'), 2)
         self.assertIn("AppGuideView()", (root / "Jerreader/App/AppSettingsView.swift").read_text())
         self.assertIn("AppGuideScreen(onBack = back", (learning_guide.ANDROID / "SettingsScreen.kt").read_text())
-        self.assertIn('Button("试一题")', swift)
-        self.assertIn('Text("试一题")', (learning_guide.ANDROID / "DirectPractice.kt").read_text())
+        # Check the visible label on the practice action, not a mention in guide copy.
+        self.assertRegex(swift, r'secondaryLabel\("试一题"\)\s*\}\s*\.accessibilityIdentifier\("practice-try"\)')
+        practice = (learning_guide.ANDROID / "DirectPractice.kt").read_text()
+        self.assertIn('PracticeChoice("试一题", "practice-try")', practice)
 
 
 if __name__ == "__main__":
