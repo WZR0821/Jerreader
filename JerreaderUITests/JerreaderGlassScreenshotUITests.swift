@@ -228,6 +228,7 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         app.launchArguments = [
             "--jerreader-sample-book-ui-test", "--jerreader-sample-text-ui-test",
             "--jerreader-mock-translation-ui-test",
+            "-translation.quickSentenceEnabled", "YES",
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
             "-ApplePersistenceIgnoreState", "YES",
         ]
@@ -336,23 +337,21 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
     }
 
     private func translateASentence() {
-        let page = app.webViews.firstMatch
-        XCTAssertTrue(page.waitForExistence(timeout: 20), "the page must be showing")
-        let points: [(CGFloat, CGFloat)] = [
-            (0.50, 0.30), (0.46, 0.36), (0.54, 0.24), (0.42, 0.42), (0.58, 0.33), (0.38, 0.27),
-        ]
-        for (x, y) in points {
-            page.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
-            if mockTranslation.waitForExistence(timeout: 6) { break }
-        }
-        XCTAssertTrue(mockTranslation.exists, "a tap on a sentence must translate it")
+        let first = app.webViews.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "春の朝")
+        ).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 20), "the first sample paragraph must be showing")
+        first.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: 12)).tap()
+        XCTAssertTrue(mockTranslation.waitForExistence(timeout: 12), "one tap on the sentence must translate it")
+        XCTAssertFalse(app.navigationBars["划线与笔记"].exists)
         Thread.sleep(forTimeInterval: 0.6)
     }
 
     private func closeTranslation() {
         let close = app.buttons["关闭翻译"]
         XCTAssertTrue(close.waitForExistence(timeout: 5), "the card has 关闭翻译")
-        close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(close.isHittable, "the card must be in front of the page")
+        close.tap()
         waitUntilGone(mockTranslation, timeout: 5, "关闭翻译 puts the card away")
     }
 }

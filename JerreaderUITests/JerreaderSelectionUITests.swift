@@ -5629,14 +5629,14 @@ final class JerreaderComicPageTranslationUITests: XCTestCase {
         // translation of the block (which would read Mock 翻译结果).
         page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let card = app.textViews
-            .matching(NSPredicate(format: "label CONTAINS %@", "Mock 译文"))
+            .matching(NSPredicate(format: "label CONTAINS %@", "Mock 译文 2"))
             .firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 20), "the card shows the page's translation")
-        XCTAssertFalse(
-            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch.exists,
-            "no new request for a translated block"
-        )
         attach("comic-page-translate-card")
+        let separateAnswers = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果"))
+        let matches = separateAnswers.allElementsBoundByIndex
+        XCTAssertTrue(matches.isEmpty, "no new request for a translated block: \(matches.map { $0.debugDescription })")
         app.terminate()
     }
 
