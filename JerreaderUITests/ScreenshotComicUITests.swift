@@ -34,10 +34,21 @@ final class JerreaderScreenshotComicUITests: XCTestCase {
         XCTAssertEqual(before.count, 4)
         let first = element("screenshot-cell-1")
         let next = element("screenshot-cell-2")
-        first.press(forDuration: 1.0, thenDragTo: next)
-        Thread.sleep(forTimeInterval: 0.8)
+        // Give the system drag enough travel after the lift and a stationary
+        // target before release. The numbered cells change identity on a move.
+        let center = CGVector(dx: 0.5, dy: 0.42)
+        first.coordinate(withNormalizedOffset: center).press(
+            forDuration: 1.3, thenDragTo: next.coordinate(withNormalizedOffset: center),
+            withVelocity: XCUIGestureVelocity(rawValue: 105), thenHoldForDuration: 1.0
+        )
+        var swapped = before
+        swapped.swapAt(0, 1)
+        let reordered = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", swapped.joined(separator: ",")), object: summary
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [reordered], timeout: 5), .completed)
         let edited = order()
-        XCTAssertNotEqual(edited, before)
+        XCTAssertEqual(edited, swapped)
         XCTAssertEqual(edited.sorted(), before.sorted())
         XCTAssertTrue(confirm.isEnabled)
         attach("u6-reordered")
