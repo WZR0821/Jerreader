@@ -1986,25 +1986,28 @@ private struct TranslationCardFrameKey: PreferenceKey {
 /// card, 2.6.1 on a book's too): to its top when it opens, to its bottom
 /// when 修订 starts and when the keyboard shrinks the card during 修订.
 private struct ReaderSourceSectionFollower: ViewModifier {
-    let isExpanded: Bool
     let revisionID: UUID?
     let maximumCardHeight: CGFloat
-    let scroll: (UnitPoint) -> Void
+    let proxy: ScrollViewProxy
+    let sectionID: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Target: Equatable {
+        case reading
+        case editing(UUID, CGFloat)
+    }
 
     func body(content: Content) -> some View {
-        content
-            .onChange(of: isExpanded) { _, isOpen in
-                guard isOpen else { return }
-                scroll(.top)
+        // Start on the mounted section. Opening it via 更多 can replace the
+        // scroll view in the same pass that removes the menu. Observing the
+        // expansion on the outgoing scroll view then loses the first scroll.
+        let target = revisionID.map { Target.editing($0, maximumCardHeight) } ?? .reading
+        content.task(id: target) { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+            withAnimation(reduceMotion ? nil : JerreaderMotion.stateChange) {
+                proxy.scrollTo(sectionID, anchor: target == .reading ? .top : .bottom)
             }
-            .onChange(of: revisionID) { _, id in
-                guard id != nil else { return }
-                scroll(.bottom)
-            }
-            .onChange(of: maximumCardHeight) {
-                guard revisionID != nil else { return }
-                scroll(.bottom)
-            }
+        }
     }
 }
 
@@ -2352,7 +2355,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     /// The 原文 section under a comic's translation (2.6.0), while 原文 is
     /// open or in 修订.
     @ViewBuilder
-    private var comicSourceSection: some View {
+    private func comicSourceSection(_ proxy: ScrollViewProxy) -> some View {
         let revision = shownRevision
         if offersSourceSection, model.isComicSourceExpanded || revision != nil {
             let source = model.cardSourceText.map { TranslationCacheStore.normalizedText($0) } ?? ""
@@ -2375,6 +2378,10 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 }
             }
             .id(Self.sourceSectionID)
+            .modifier(ReaderSourceSectionFollower(
+                revisionID: revision?.id, maximumCardHeight: maximumCardHeight,
+                proxy: proxy, sectionID: Self.sourceSectionID
+            ))
             .transition(.opacity)
         }
     }
@@ -3036,14 +3043,14 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                     ) {
                         VStack(alignment: .leading, spacing: 0) {
                             translationTextContent(text, isStreaming: isStreaming)
-                            comicSourceSection
+                            comicSourceSection(proxy)
                         }
                     }
                 case .invalid:
                     ScrollView(.vertical) {
                         VStack(alignment: .leading, spacing: 0) {
                             invalidTranslationContent
-                            comicSourceSection
+                            comicSourceSection(proxy)
                         }
                         .modifier(ReaderResizeTextWidth())
                     }
@@ -3054,7 +3061,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                     ScrollView(.vertical) {
                         VStack(alignment: .leading, spacing: 0) {
                             statusContent
-                            comicSourceSection
+                            comicSourceSection(proxy)
                         }
                         .modifier(ReaderResizeTextWidth())
                     }
@@ -3065,7 +3072,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             }
             .id(translationBodyIdentity)
             .transition(bodyTransition)
-            .modifier(sourceSectionFollower(proxy))
         }
     }
 
@@ -3089,7 +3095,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                                 .transition(bodyTransition)
                         }
                     }
-                    comicSourceSection
+                    comicSourceSection(proxy)
                     if model.currentComicVision != nil {
                         ReaderComicVisionAnswer(model: model) { reading in
                             beginSourceRevision(prefill: reading)
@@ -3098,29 +3104,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                             .padding(.bottom, 14)
                     }
                 }
-            }
-            .modifier(sourceSectionFollower(proxy))
-        }
-    }
-
-    /// Keeps the 原文 section in view: opening it, 修订 in it, and the
-    /// keyboard rising (which shrinks the card, the field and 重新翻译 stay
-    /// in view) scroll the card to it. A comic's body and a book's (2.6.1).
-    private func sourceSectionFollower(_ proxy: ScrollViewProxy) -> ReaderSourceSectionFollower {
-        ReaderSourceSectionFollower(
-            isExpanded: model.isComicSourceExpanded,
-            revisionID: shownRevision?.id,
-            maximumCardHeight: maximumCardHeight,
-            scroll: { anchor in scrollToSourceSection(proxy, anchor: anchor) }
-        )
-    }
-
-    /// Scrolls the card to the 原文 section once it has been laid out.
-    private func scrollToSourceSection(_ proxy: ScrollViewProxy, anchor: UnitPoint) {
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(60))
-            withAnimation(reduceMotion ? nil : JerreaderMotion.stateChange) {
-                proxy.scrollTo(Self.sourceSectionID, anchor: anchor)
             }
         }
     }

@@ -3642,8 +3642,20 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
 
         let revise = cardElement("translation-card-source-revise")
         XCTAssertTrue(revise.waitForExistence(timeout: 5), "the section offers 修订")
-        if compactLandscape && !revise.isHittable {
-            reading.swipeUp(velocity: .slow)
+        if compactLandscape {
+            let scroll = cardElement("translation-result-scroll-view")
+            XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+            let viewport = settledFrame(of: scroll)
+            let visible = viewport.intersection(reading.frame)
+            print("REVISION source \(reading.frame), visible \(visible), viewport \(viewport)")
+            XCTAssertGreaterThanOrEqual(visible.height, min(30, reading.frame.height),
+                                        "opening 原文 should reveal the first line before any manual swipe")
+            // At accessibility sizes 修订 is below the reading and the language
+            // row. Scroll the visible card body even if the text is clipped.
+            for _ in 0 ..< 4 where !revise.isHittable {
+                scroll.swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(revise.isHittable)
         }
         revise.tap()
         // At accessibility sizes the editor moves to the system dialog.
