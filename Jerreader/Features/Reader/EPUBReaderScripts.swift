@@ -190,10 +190,29 @@ extension EPUBReaderViewController {
         """#
     }
 
+    /// Use Readium's *individual* hit regions, in the same client coordinates
+    /// and with the same one CSS pixel tolerance as its decoration click.
+    /// A multi-line range's bounding box includes unrelated text.
+    static func annotationHitScript(at point: CGPoint) -> String {
+        """
+        (() => {
+          const group = window.readium?.getDecorations?.('\(annotationDecorationGroup)');
+          if (!group?.items?.length) return false;
+          const x = \(point.x), y = \(point.y);
+          return group.items.some(item => item.clickableElements?.some(element => {
+            const r = element.getBoundingClientRect();
+            return x >= r.left - 1 && x <= r.right + 1 &&
+                   y >= r.top - 1 && y <= r.bottom + 1;
+          }));
+        })()
+        """
+    }
+
     static func quickSentenceHitScript(
         at point: CGPoint,
         prefersNativeRubySelection: Bool = false,
-        selectedText: String? = nil
+        selectedText: String? = nil,
+        checkingAnnotation: Bool = false
     ) -> String {
         let x = String(
             format: "%.3f",
@@ -214,6 +233,7 @@ extension EPUBReaderViewController {
         }
         return """
         (() => {
+          \(checkingAnnotation ? "if (\(annotationHitScript(at: point))) return { annotation: true };" : "")
           \(quickSentenceDOMHelpers)
           const hit = jerreaderReaderTextHit(
             \(x),

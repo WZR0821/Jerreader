@@ -72,7 +72,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     private var nativeSelectionFallbackPoint: CGPoint?
     private var nativeSelectionFallbackStartSequence = 0
     private var nativeSelectionCallbackSequence = 0
-    private var annotationTapTime: TimeInterval = -.infinity
+    private var hasAnnotationDecorations = false
     private var quickSentenceTask: Task<Void, Never>?
     private var quickSentenceRequestID: UUID?
     private var quickSentenceHighlightToken: String?
@@ -228,9 +228,9 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             inGroup: Self.annotationDecorationGroup
         ) { [weak self] event in
             guard let id = UUID(uuidString: event.decoration.id) else { return }
-            self?.annotationTapTime = ProcessInfo.processInfo.systemUptime
-            self?.quickSentenceTask?.cancel()
-            self?.quickSentenceRequestID = nil
+            // Readium's click is the sole source of note presentations.
+            // Its independent pointer callback checks the same rendered hit
+            // regions before dispatching any lookup, in either delivery order.
             self?.onAnnotationActivated?(id)
         }
         navigationAdapter.bind(to: navigator)
@@ -753,8 +753,11 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             return true
         }
         // Reserve the adapter's wider edge even when this tap is outside our smaller zone.
-        guard isPageTurnTap(point), ReaderEdgeMode.read() == .full,
-              ProcessInfo.processInfo.systemUptime - annotationTapTime > 0.25 else { return true }
+        guard isPageTurnTap(point), ReaderEdgeMode.read() == .full else { return true }
+        if hasAnnotationDecorations, let (web, local) = webView(at: point),
+           (try? await web.evaluateJavaScript(Self.annotationHitScript(at: local)) as? Bool) == true {
+            return true
+        }
         if let paperTurn, paperTurn.isOn, pendingSelectionRequestID == nil,
            !selectionGestureGate.shouldSuppressTap(at: ProcessInfo.processInfo.systemUptime) {
             let onLeft = point.x < navigator.view.bounds.midX
@@ -993,6 +996,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
                 style: .highlight(tint: annotation.color.uiColor)
             )
         }
+        hasAnnotationDecorations = !decorations.isEmpty
         navigator.apply(
             decorations: decorations,
             in: Self.annotationDecorationGroup
@@ -1201,7 +1205,6 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             }
         }
 
-        guard uptime - annotationTapTime > 0.25 else { return }
         if ReaderEdgeMode.read() == .full, isPageTurnTap(point) { return }
         startQuickHit(at: point, granularity: isQuickSentenceTranslationEnabled ? .translationUnit : .word)
     }
@@ -1254,7 +1257,10 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             guard let self else { return }
             if self.isPageTurnTap(point), ReaderEdgeMode.read() == .blank,
                let (web, local) = self.webView(at: point) {
-                let blank = try? await web.evaluateJavaScript(Self.blankAtEdge(local)) as? Bool
+                let test = Self.blankAtEdge(local)
+                let script = self.hasAnnotationDecorations
+                    ? "!(\(Self.annotationHitScript(at: local))) && \(test)" : test
+                let blank = try? await web.evaluateJavaScript(script) as? Bool
                 guard self.isActiveQuickSentenceRequest(requestID) else { return }
                 if blank == true {
                     self.quickSentenceRequestID = nil
@@ -2999,14 +3005,22 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
               let rawHit = try? await webView.evaluateJavaScript(
                   Self.quickSentenceHitScript(
                       at: localPoint,
-                      prefersNativeRubySelection: true
+                      prefersNativeRubySelection: true,
+                      checkingAnnotation: hasAnnotationDecorations
                   )
               ),
               let hit = rawHit as? [String: Any],
-              let paragraph = hit["paragraph"] as? String,
+              isActiveQuickSentenceRequest(requestID) else { return nil }
+        if hit["annotation"] as? Bool == true {
+            // Consume just this tap. A nil payload alone would toggle the
+            // bars. Do not cancel a newer gesture or wait for the click.
+            quickSentenceRequestID = nil
+            quickSentenceTask = nil
+            return nil
+        }
+        guard let paragraph = hit["paragraph"] as? String,
               let offset = (hit["offset"] as? NSNumber)?.intValue,
-              let probeRect = Self.rect(from: hit["rect"]),
-              isActiveQuickSentenceRequest(requestID)
+              let probeRect = Self.rect(from: hit["rect"])
         else {
             return nil
         }

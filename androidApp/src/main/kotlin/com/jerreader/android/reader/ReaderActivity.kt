@@ -351,7 +351,7 @@ class ReaderActivity : AppCompatActivity() {
         get() = selectionRects.map(::RectF)
     /** Saved PDF highlights as painted, in navigator pixels. */
     internal val pdfAnnotationRectsForTesting: List<RectF>
-        get() = pdfAnnotationRects.map(::RectF)
+        get() = pdfAnnotationRects.map { RectF(it.bounds) }
     internal val pdfTranslationControllerForTesting: PdfTapTranslationController?
         get() = pdfTranslationController
     internal fun dismissTranslationForTesting() = dismissTranslation()
@@ -605,7 +605,8 @@ class ReaderActivity : AppCompatActivity() {
     private var popupAvoidanceX by mutableFloatStateOf(0f)
     private var popupAvoidanceY by mutableFloatStateOf(0f)
     private var selectionRects by mutableStateOf(emptyList<RectF>())
-    private var pdfAnnotationRects by mutableStateOf(emptyList<RectF>())
+    private data class PdfAnnotationHit(val id: String, val bounds: RectF)
+    private var pdfAnnotationRects by mutableStateOf(emptyList<PdfAnnotationHit>())
     private var floatingLayer: ComposeView? = null
     private var highlightLayer: ComposeView? = null
     private var locatorObservationJob: Job? = null
@@ -2314,6 +2315,11 @@ class ReaderActivity : AppCompatActivity() {
             tapWords = graph.tapWords,
             onWordTap = { word, sentence, language -> pdfWordController.lookupResolved(word, sentence, language) != null },
             onRecognizing = { isRecognizingPdfPage = it },
+            openAnnotationAt = { x, y ->
+                // Use exactly the regions drawn by the overlay, in publicationView pixels.
+                val mark = pdfAnnotationRects.lastOrNull { it.bounds.contains(x, y) }
+                mark != null && !isReaderWindowOpen() && openSavedAnnotation(mark.id)
+            },
             onReaderError = { readerAlertMessage = it }
         )
         pdfTranslationController = controller
@@ -3412,7 +3418,7 @@ class ReaderActivity : AppCompatActivity() {
                         pageIndex = pageIndex,
                         viewWidth = view.width,
                         viewHeight = view.height
-                    )
+                    )?.let { PdfAnnotationHit(record.id, it) }
                 }
             }
             // Ignore a stale mapping result if the reader moved while the
@@ -3499,21 +3505,24 @@ class ReaderActivity : AppCompatActivity() {
     private val annotationDecorationListener = object : DecorableNavigator.Listener {
         override fun onDecorationActivated(
             event: DecorableNavigator.OnActivatedEvent
-        ): Boolean {
-            val record = annotations.firstOrNull { it.id == event.decoration.id } ?: return false
-            val locator = parseLocator(record.locatorJson) ?: return false
-            showAnnotationEditor(
-                PendingAnnotation(
-                    selectedText = record.selectedText,
-                    locator = locator,
-                    existingId = record.id,
-                    note = record.noteText,
-                    color = record.color,
-                    geometryJson = record.geometryJson
-                )
+        ): Boolean = openSavedAnnotation(event.decoration.id)
+    }
+
+    private fun openSavedAnnotation(id: String): Boolean {
+        val record = annotations.firstOrNull { it.id == id } ?: return false
+        val locator = parseLocator(record.locatorJson) ?: return false
+        closeReaderWindow()
+        showAnnotationEditor(
+            PendingAnnotation(
+                selectedText = record.selectedText,
+                locator = locator,
+                existingId = record.id,
+                note = record.noteText,
+                color = record.color,
+                geometryJson = record.geometryJson
             )
-            return true
-        }
+        )
+        return true
     }
 
     private fun deleteAnnotationOrSay(id: String) {
@@ -5130,7 +5139,8 @@ class ReaderActivity : AppCompatActivity() {
         val barsTop = if (isChromeVisible) (topChromeHeightPx - systemBarTopPx).coerceAtLeast(0) else 0
         val barsBottom = if (isChromeVisible) (bottomChromeHeightPx - systemBarBottomPx).coerceAtLeast(0) else 0
         Canvas(modifier = Modifier.fillMaxSize()) {
-            persistedRects.forEach { rect ->
+            persistedRects.forEach { mark ->
+                val rect = mark.bounds
                 drawRoundRect(
                     color = persistedTint,
                     topLeft = Offset(rect.left + readerContentLeftPx, rect.top + top),

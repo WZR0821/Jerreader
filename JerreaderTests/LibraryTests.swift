@@ -303,6 +303,98 @@ final class LibraryTests: XCTestCase {
         publication.close()
     }
 
+    func testOneMarkedEPUBTouchIsOnlyANoteInEitherCallbackOrder() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("朝.txt")
+        let line = "ミナは小さく頭を下げて、窓際の席に座った。"
+        try line.write(to: url, atomically: true, encoding: .utf8)
+        let item = try await EPUBImportService(rootDirectoryURL: root)
+            .importBook(from: url, existingFingerprints: [])
+        let book = BookRecord(
+            title: item.title, author: item.author, language: item.language,
+            sourceFormat: item.sourceFormat.rawValue, localFileName: item.localFileName,
+            coverFileName: item.coverFileName, fileFingerprint: item.fileFingerprint
+        )
+        let service = EPUBPublicationService(rootDirectoryURL: root)
+        let publication = try await service.open(book: book)
+        defer { publication.close() }
+        let host = try EPUBReaderViewController(
+            publication: publication, initialLocation: nil, fontSize: 1, theme: .coolGray,
+            fontChoice: .serif, lineHeight: 1.4, paragraphSpacing: 1, pageMargins: 1,
+            textOrientation: .horizontal, bookLanguage: item.language
+        )
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        host.view.layoutIfNeeded()
+        host.setQuickSentenceTranslationEnabled(true)
+        for _ in 0 ..< 300 {
+            if let web = firstWebView(in: host.navigator.view), host.navigator.currentLocation != nil,
+               (try? await web.evaluateJavaScript("document.body?.innerText.includes('下げ')") as? Bool) == true { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let web = try XCTUnwrap(firstWebView(in: host.navigator.view))
+        let location = try XCTUnwrap(host.navigator.currentLocation)
+        let locator = location.copy(text: { $0 = Locator.Text(highlight: "下げ") })
+        let note = ReadingAnnotationRecord(
+            annotationKey: "epub-tap", bookID: book.id, bookTitle: book.title,
+            locatorJSON: try XCTUnwrap(locator.readerJSONString), anchorJSON: nil,
+            selectedText: "下げ", chapterTitle: "", progress: 0
+        )
+        host.applyAnnotations([ReaderAnnotationPresentation(note)])
+        let query = """
+        (() => {
+          const item = window.readium.getDecorations('\(EPUBReaderViewController.annotationDecorationGroup)').items[0];
+          const rect = item?.clickableElements?.[0]?.getBoundingClientRect();
+          return rect?.width ? [rect.x + rect.width / 2, rect.y + rect.height / 2] : [];
+        })()
+        """
+        var center: [Double] = []
+        for _ in 0 ..< 200 {
+            center = (try await web.evaluateJavaScript(query) as? [Double]) ?? []
+            if center.count == 2 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard center.count == 2 else { return XCTFail("Readium did not draw the note") }
+        let zero = EPUBSelectionBridge.domViewportPoint(.zero, in: web)
+        let point = web.convert(CGPoint(x: center[0] - zero.x, y: center[1] - zero.y), to: host.navigator.view)
+        let click = """
+        document.elementFromPoint(\(center[0]), \(center[1])).dispatchEvent(
+          new MouseEvent('click', {bubbles:true, clientX:\(center[0]), clientY:\(center[1])}))
+        """
+        var notes: [UUID] = []
+        var requests = 0
+        var blanks = 0
+        host.onSelectedText = { _ in requests += 1 }
+        host.onAnnotationActivated = { notes.append($0) }
+        host.onContentTap = { blanks += 1 }
+        for noteFirst in [false, true] {
+            for delay in [0, 300, 800] {
+                notes.removeAll()
+                if noteFirst { _ = try await web.evaluateJavaScript(click) }
+                else { host.navigator(host.navigator, didTapAt: point) }
+                if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+                if noteFirst { host.navigator(host.navigator, didTapAt: point) }
+                else { _ = try await web.evaluateJavaScript(click) }
+                try await Task.sleep(for: .milliseconds(180))
+                let context = "noteFirst=\(noteFirst), delay=\(delay)ms"
+                XCTAssertEqual(notes, [note.id], context)
+                XCTAssertEqual(requests, 0, context)
+                XCTAssertEqual(blanks, 0, context)
+            }
+        }
+        // An unmarked tap at the exact same point must still select text.
+        host.applyAnnotations([])
+        host.navigator(host.navigator, didTapAt: point)
+        for _ in 0 ..< 100 where requests == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(requests, 1)
+    }
+
     func testCalibreRootStyleDoesNotDuplicateReadiumStyleInXHTML() throws {
         let page = """
         <?xml version="1.0" encoding="UTF-8"?>

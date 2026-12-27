@@ -63,6 +63,49 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         app.terminate()
     }
 
+    func testOneTapOnASavedHighlightOpensOnlyItsNote() {
+        executionTimeAllowance = 180
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-sample-book-ui-test", "--jerreader-sample-text-ui-test",
+            "--jerreader-highlight-sample", "--jerreader-mock-translation-ui-test",
+            "--jerreader-count-translation-requests",
+            "-reader.layoutMode", "standard", "-reader.edgeTapMode", "关",
+            "-translation.quickSentenceEnabled", "YES",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"
+        ]
+        app.launch()
+        XCTAssertTrue(readerSettings.waitForExistence(timeout: 60))
+        let attempts = cardElement("reader-card-service-attempts")
+        XCTAssertTrue(attempts.waitForExistence(timeout: 10))
+        XCTAssertEqual(attempts.value as? String, "0")
+        translateASentence()
+        XCTAssertEqual(attempts.value as? String, "1")
+        cardElement("translation-card-more").tap()
+        let mark = cardElement("translation-menu-annotate")
+        XCTAssertTrue(mark.waitForExistence(timeout: 5))
+        mark.tap()
+        let editor = app.navigationBars["划线与笔记"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.buttons["保存"].tap()
+        waitUntilGone(editor, timeout: 5, "save the highlight")
+        if app.buttons["关闭翻译"].waitForExistence(timeout: 2) { closeTranslation() }
+        XCTAssertEqual(attempts.value as? String, "1")
+        tapFirstSentence()
+        XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["删除划线与笔记"].exists, "an existing note opened")
+        attach("saved-highlight-only-note")
+        editor.buttons["取消"].tap()
+        waitUntilGone(editor, timeout: 5, "close the note without dismissing another window")
+        XCTAssertTrue(readerSettings.waitForExistence(timeout: 5))
+        XCTAssertFalse(mockTranslation.exists)
+        XCTAssertFalse(app.buttons["关闭翻译"].exists)
+        XCTAssertFalse(cardElement("word-window").exists)
+        XCTAssertEqual(attempts.value as? String, "1", "the marked tap sent zero requests")
+        attach("saved-highlight-no-card-under-note")
+        app.terminate()
+    }
+
     private func walkReader(prefix: String) {
         chooseLayout("沉浸")
         XCTAssertTrue(revealTop.waitForExistence(timeout: 8), "the immersive layout starts without bars")
@@ -336,12 +379,16 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         waitUntilGone(sheet, timeout: 5, "the settings sheet closes")
     }
 
-    private func translateASentence() {
+    private func tapFirstSentence() {
         let first = app.webViews.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH %@", "春の朝")
         ).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 20), "the first sample paragraph must be showing")
         first.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: 12)).tap()
+    }
+
+    private func translateASentence() {
+        tapFirstSentence()
         XCTAssertTrue(mockTranslation.waitForExistence(timeout: 12), "one tap on the sentence must translate it")
         XCTAssertFalse(app.navigationBars["划线与笔记"].exists)
         Thread.sleep(forTimeInterval: 0.6)

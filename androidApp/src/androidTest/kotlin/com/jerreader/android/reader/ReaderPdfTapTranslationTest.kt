@@ -340,6 +340,27 @@ class ReaderPdfTapTranslationTest : PdfDeviceScenario() {
                     checkSavedHighlight(activity, "saved highlight")
                 }
                 capture("android-pdf-boundary-1-2")
+                step("one tap on saved highlight opens only that note") {
+                    withContext(Dispatchers.Main) { activity.closeReaderWindow() }
+                    delay(400)
+                    val mark = withContext(Dispatchers.Main) {
+                        val view = checkNotNull(navigator(activity)).publicationView
+                        val origin = IntArray(2).also(view::getLocationOnScreen)
+                        val bounds = activity.pdfAnnotationRectsForTesting.single()
+                        PointF(origin[0] + bounds.centerX(), origin[1] + bounds.centerY())
+                    }
+                    tapAt(mark.x, mark.y)
+                    try {
+                        delay(900)
+                        withContext(Dispatchers.Main) {
+                            val editor = checkNotNull(activity.annotationEditorForTesting)
+                            assertEquals("opened the marked record", checkNotNull(savedHighlightId), editor.second)
+                            assertTrue("no translation or lookup behind the note", !activity.isReaderWindowOpen())
+                        }
+                    } finally {
+                        withContext(Dispatchers.Main) { activity.dismissAnnotationEditorForTesting() }
+                    }
+                }
                 step("page 1 bottom") { translate(activity, page = 0, top = false, expectedPage = 0) }
                 capture("android-pdf-previous-page-translated")
 

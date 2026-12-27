@@ -106,7 +106,8 @@ class PdfTapTranslationController(
     /** A page a tap asked for is being recognized, or no longer is: 正在识别本页文字… */
     private val onRecognizing: ((Boolean) -> Unit)? = null,
     /** A tap's page could not be read: the words for 阅读器提示 ([PdfOcrFailure]). */
-    private val onReaderError: ((String) -> Unit)? = null
+    private val onReaderError: ((String) -> Unit)? = null,
+    private val openAnnotationAt: ((Float, Float) -> Boolean)? = null
 ) : Closeable {
     private val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     private val renderer = PdfRenderer(descriptor)
@@ -189,6 +190,8 @@ class PdfTapTranslationController(
 
     private val inputListener = object : InputListener {
         override fun onTap(event: TapEvent): Boolean {
+            // One physical tap has one owner, before page turns, OCR or lookup.
+            if (openAnnotationAt?.invoke(event.point.x, event.point.y) == true) return true
             val preferences = settings.preferences.value
             tapGate?.let { gate ->
                 val view = navigator?.publicationView ?: return false

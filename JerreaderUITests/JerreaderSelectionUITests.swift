@@ -5578,7 +5578,7 @@ final class JerreaderComicPageTranslationUITests: XCTestCase {
 
     func testPageTranslationAsksShowsTheTranslationAndAnswersTheCard() {
         executionTimeAllowance = 180
-        launch()
+        launch(["--jerreader-count-translation-requests"])
         let once = askToTranslate(translateButton())
         let cost = app.staticTexts
             .matching(NSPredicate(format: "label CONTAINS %@", "会消耗 AI 的 token；只发文字，不发图片。"))
@@ -5627,16 +5627,18 @@ final class JerreaderComicPageTranslationUITests: XCTestCase {
         // The big balloon is in the middle of the page: its card shows what
         // the page was translated into (the Mock's page answer), not a new
         // translation of the block (which would read Mock 翻译结果).
+        let counter = app.descendants(matching: .any)["reader-card-service-attempts"]
+        XCTAssertTrue(counter.waitForExistence(timeout: 5))
+        let before = counter.value as? String
+        XCTAssertEqual(before, "0")
         page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let card = app.textViews
             .matching(NSPredicate(format: "label CONTAINS %@", "Mock 译文 2"))
             .firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 20), "the card shows the page's translation")
         attach("comic-page-translate-card")
-        let separateAnswers = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果"))
-        let matches = separateAnswers.allElementsBoundByIndex
-        XCTAssertTrue(matches.isEmpty, "no new request for a translated block: \(matches.map { $0.debugDescription })")
+        XCTAssertFalse(card.label.contains("Mock 翻译结果"))
+        XCTAssertEqual(counter.value as? String, before, "the block reuses its page answer")
         app.terminate()
     }
 

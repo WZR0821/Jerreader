@@ -270,6 +270,18 @@ struct EPUBReaderScreen: View {
 
     var body: some View {
         animatedReader
+#if DEBUG
+        .overlay(alignment: .topLeading) {
+            if ProcessInfo.processInfo.arguments.contains("--jerreader-count-translation-requests") {
+                Color.clear.frame(width: 1, height: 1)
+                    .accessibilityElement()
+                    .accessibilityIdentifier("reader-card-service-attempts")
+                    .accessibilityLabel("翻译请求次数")
+                    .accessibilityValue(Text(String(model.cardServiceAttempts)))
+                    .allowsHitTesting(false)
+            }
+        }
+#endif
         // 整页翻译这一页？ (2.5.0): a sheet, not an alert, so the count of
         // what is sent fills in once the page has been read (an alert keeps
         // the message it opened with). Pulling it down is 取消.

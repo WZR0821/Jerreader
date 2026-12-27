@@ -155,6 +155,9 @@ final class EPUBReaderViewModel {
     private(set) var isTranslationRetryCoolingDown = false
     private(set) var isCurrentSelectionAnnotated = false
     var presentedAnnotationEditor: ReaderAnnotationEditorDraft?
+#if DEBUG
+    private(set) var cardServiceAttempts = 0
+#endif
     private(set) var contextExplanationState: ReaderContextExplanationState = .idle
     var isShowingContextExplanation = false
     private(set) var isQuickSentenceTranslationEnabled: Bool
@@ -867,6 +870,7 @@ final class EPUBReaderViewModel {
                 self?.receive(locator: locator)
             }
             controller.onSelectedText = { [weak self] payload in
+                guard self?.presentedAnnotationEditor == nil else { return }
                 if payload.trigger == .quickWord {
                     self?.requestWordLookup(for: payload)
                 } else {
@@ -3212,6 +3216,9 @@ final class EPUBReaderViewModel {
         guard let annotation = annotations.first(where: { $0.id == annotationID }) else {
             return
         }
+        // Direct activation on the page owns the whole touch. Leave no
+        // pending card underneath the editor, even after a late callback.
+        if translationState != .idle || wordWindow != nil { dismissTranslation() }
         editAnnotation(annotation)
     }
 
@@ -3848,6 +3855,11 @@ final class EPUBReaderViewModel {
         while true {
             do {
                 let rawResult: TranslationResult
+#if DEBUG
+                // Count at the service boundary, after the page/cache fast
+                // paths. A retry is another attempt.
+                cardServiceAttempts += 1
+#endif
                 if let streaming = service as? any StreamingTranslationService {
                     // Each attempt starts its partial text afresh.
                     // Counted under 翻译 (2.9.0); every try of a retry is a request.
