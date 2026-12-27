@@ -322,6 +322,42 @@ struct JerreaderProgressRing: View {
 
 // MARK: - Segmented picker
 
+/// Reject vertical pans before they begin, so a settings list can scroll
+/// even when a finger starts inside a segment. Ordinary taps go to Button.
+private struct SegmentPan: UIGestureRecognizerRepresentable {
+    let changed: (CGFloat?) -> Void
+    let commit: (CGFloat) -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.x) > abs(velocity.y)
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        switch pan.state {
+        case .began, .changed: changed(context.converter.localLocation.x)
+        case .ended:
+            changed(nil)
+            let delta = pan.translation(in: pan.view)
+            if abs(delta.x) > abs(delta.y) { commit(context.converter.localLocation.x) }
+        case .cancelled, .failed: changed(nil)
+        default: break
+        }
+    }
+}
+
 /// A glass lens sliding behind the native, individually labelled buttons.
 struct JerreaderPillPicker<Value: Hashable>: View {
     struct Option: Identifiable {
@@ -341,7 +377,7 @@ struct JerreaderPillPicker<Value: Hashable>: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @GestureState private var dragX: CGFloat? = nil
+    @State private var dragX: CGFloat?
     var appearance = StoreAppearance()
 
     let options: [Option]
@@ -372,15 +408,12 @@ struct JerreaderPillPicker<Value: Hashable>: View {
                 }
             }
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { trackWidth = $0 }
-            .simultaneousGesture(DragGesture(minimumDistance: 8)
-                .updating($dragX) { event, state, _ in
-                    if abs(event.translation.width) > abs(event.translation.height) { state = event.location.x }
-                }
-                .onEnded { event in
-                    guard !options.isEmpty, trackWidth > 0, abs(event.translation.width) > abs(event.translation.height) else { return }
-                    let index = Int(event.location.x / trackWidth * CGFloat(options.count))
-                    selection = options[min(max(0, index), options.count - 1)].value
-                })
+            .gesture(SegmentPan(changed: { dragX = $0 }, commit: { x in
+                guard !options.isEmpty, trackWidth > 0 else { return }
+                let index = Int(x / trackWidth * CGFloat(options.count))
+                selection = options[min(max(0, index), options.count - 1)].value
+            }))
+            .onDisappear { dragX = nil }
             .padding(4)
             .background {
                 let shape = RoundedRectangle(cornerRadius: appearance.palette.radii.segmentBar)

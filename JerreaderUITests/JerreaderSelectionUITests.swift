@@ -3752,6 +3752,33 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         "语境查词 / 修改词语", "查看翻译来源", "划线", "添加笔记", "编辑划线与批注",
     ]
 
+    func testReaderSegmentsLetVerticalDragsScrollTheSettingsList() {
+        launchSampleTextWithMockTranslation(vertical: true)
+        defer { app.terminate() }
+        let sheet = openSettingsSheet()
+        let choices = (0...2).map { app.buttons["readerTurnEffect-\($0)"].firstMatch }
+        guard choices[1].waitForExistence(timeout: 5),
+              let original = choices.first(where: { $0.isSelected }) else {
+            return XCTFail("Missing current page-turn effect")
+        }
+        let other = choices[0].isSelected ? choices[1] : choices[0]
+        original.press(forDuration: 0.08, thenDragTo: other)
+        XCTAssertTrue(other.isSelected, "horizontal drag changes the effect")
+        original.tap()
+        XCTAssertTrue(original.isSelected, "tap restores the original effect")
+        let center = choices[1]
+        let before = center.frame.midY
+        XCTAssertTrue(center.isHittable)
+        let start = center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -175)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+        let shift = before - center.frame.midY
+        print("SEGMENT-SCROLL shift=\(shift)")
+        XCTAssertGreaterThan(shift, 90)
+        XCTAssertTrue(original.isSelected, "vertical movement must not change the effect")
+        closeSettingsSheet(sheet)
+    }
+
     /// 2.1.0 §11 also wants the card side by side with Android's in light and
     /// dark, across the page and in vertical text. The walk above keeps light
     /// across the page; these keep the other three, as step 6 of Android's
