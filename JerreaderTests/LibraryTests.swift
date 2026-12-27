@@ -309,7 +309,7 @@ final class LibraryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("朝.txt")
         let line = "ミナは小さく頭を下げて、窓際の席に座った。"
-        try line.write(to: url, atomically: true, encoding: .utf8)
+        try ("第一章　朝\n\n" + line + "\n\n次の段落を読んだ。").write(to: url, atomically: true, encoding: .utf8)
         let item = try await EPUBImportService(rootDirectoryURL: root)
             .importBook(from: url, existingFingerprints: [])
         let book = BookRecord(
@@ -328,19 +328,30 @@ final class LibraryTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.windowLevel = .alert + 1
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true; window.rootViewController = nil }
         host.view.layoutIfNeeded()
         host.setQuickSentenceTranslationEnabled(true)
+        // currentLocation is published before the spread can render marks.
+        // Wait for the active document and its decoration listener together.
+        let ready = """
+        document.readyState === 'complete' && document.body.innerText.includes('下げ') &&
+          window.readium?.getDecorations('\(EPUBReaderViewController.annotationDecorationGroup)').isActivable()
+        """
+        var loaded: WKWebView?
         for _ in 0 ..< 300 {
-            if let web = firstWebView(in: host.navigator.view), host.navigator.currentLocation != nil,
-               (try? await web.evaluateJavaScript("document.body?.innerText.includes('下げ')") as? Bool) == true { break }
+            for web in allWebViews(in: host.navigator.view) where !web.isLoading {
+                if host.navigator.currentLocation != nil,
+                   (try? await web.evaluateJavaScript(ready) as? Bool) == true { loaded = web; break }
+            }
+            if loaded != nil { break }
             try await Task.sleep(for: .milliseconds(25))
         }
-        let web = try XCTUnwrap(firstWebView(in: host.navigator.view))
+        let web = try XCTUnwrap(loaded, "no visible EPUB text with active decorations")
         let location = try XCTUnwrap(host.navigator.currentLocation)
-        let locator = location.copy(text: { $0 = Locator.Text(highlight: "下げ") })
+        let locator = location.copy(text: { $0 = Locator.Text(after: "て、窓際の席に座った。", before: "ミナは小さく頭を", highlight: "下げ") })
         let note = ReadingAnnotationRecord(
             annotationKey: "epub-tap", bookID: book.id, bookTitle: book.title,
             locatorJSON: try XCTUnwrap(locator.readerJSONString), anchorJSON: nil,
@@ -360,7 +371,14 @@ final class LibraryTests: XCTestCase {
             if center.count == 2 { break }
             try await Task.sleep(for: .milliseconds(20))
         }
-        guard center.count == 2 else { return XCTFail("Readium did not draw the note") }
+        guard center.count == 2 else {
+            let state = try await web.evaluateJavaScript("""
+            JSON.stringify([document.visibilityState, location.pathname, document.body.innerText,
+              window.readium.getDecorations('\(EPUBReaderViewController.annotationDecorationGroup)').items.map(i =>
+                [i.decoration.id, i.clickableElements?.map(e => e.getBoundingClientRect())])])
+            """)
+            return XCTFail("Readium did not draw \(note.locatorJSON), DOM \(state)")
+        }
         let zero = EPUBSelectionBridge.domViewportPoint(.zero, in: web)
         let point = web.convert(CGPoint(x: center[0] - zero.x, y: center[1] - zero.y), to: host.navigator.view)
         let click = """

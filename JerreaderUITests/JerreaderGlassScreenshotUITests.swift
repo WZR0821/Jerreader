@@ -93,8 +93,17 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         XCTAssertEqual(attempts.value as? String, "1")
         tapFirstSentence()
         XCTAssertTrue(editor.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["删除划线与笔记"].exists, "an existing note opened")
         attach("saved-highlight-only-note")
+        // The half sheet constructs the delete row only when scrolled into view.
+        let delete = app.buttons["删除划线与笔记"]
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let screen = app.windows.firstMatch.frame
+        for _ in 0 ..< 3 where !delete.exists {
+            origin.withOffset(CGVector(dx: screen.midX, dy: editor.frame.maxY + 36))
+                .press(forDuration: 0.05, thenDragTo: origin.withOffset(
+                    CGVector(dx: screen.midX, dy: screen.minY + 90)))
+        }
+        XCTAssertTrue(delete.waitForExistence(timeout: 3), "an existing note opened")
         editor.buttons["取消"].tap()
         waitUntilGone(editor, timeout: 5, "close the note without dismissing another window")
         XCTAssertTrue(readerSettings.waitForExistence(timeout: 5))
@@ -229,7 +238,7 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         ] + (dark ? ["--jerreader-learning-ui-dark"] : [])
         app.launch()
         XCTAssertTrue(app.navigationBars["学习"].waitForExistence(timeout: 20))
-        app.tabBars.buttons["设置"].tap()
+        app.primaryDestination("设置").tap()
         XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 0.8)
         attach("\(prefix)-settings-home")
