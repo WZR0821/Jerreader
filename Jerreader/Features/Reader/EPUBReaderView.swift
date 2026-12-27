@@ -1563,7 +1563,11 @@ private struct ReaderTranslationLayer: View {
     @State private var keyboardFrame: CGRect?
     /// The side the window settled on and where it sits (`ReaderWindowLayout`).
     @State private var layoutState = ReaderWindowLayoutState()
-    @State private var panelOpen = false
+    @State private var measuredHeader: ReaderCardHeaderMetrics.Space?
+    // Opening 更多 reserves space beside the window. Keep the actions of
+    // the header the reader tapped even if this makes the window narrower.
+    @State private var panelHeader: ReaderCardHeaderMetrics.Space?
+    private var panelOpen: Bool { panelHeader != nil }
     /// What 更多 opens over the card: held here, the panel closes with the tap.
     @State private var enlargedComicImage: ReaderComicBlockImage?
     /// The word 上次见 opened (2.7.0): its lookup key.
@@ -1583,12 +1587,11 @@ private struct ReaderTranslationLayer: View {
     }
 
     /// 更多 over the card: a second copy of the card view that draws its rows.
-    private func morePanel(cardWidth: CGFloat, maximumCardHeight: CGFloat) -> some View {
+    private func morePanel(header: ReaderCardHeaderMetrics.Space, maximumCardHeight: CGFloat) -> some View {
         ReaderTranslationOverlay(
             model: model,
             maximumCardHeight: maximumCardHeight,
-            usesCompactHeader: cardWidth < ReaderCardHeaderMetrics.sourceToggleLeastCardWidth,
-            hasFavoriteSpace: cardWidth >= 288,
+            header: header,
             isDragging: false,
             onOpenSettings: onOpenSettings,
             handleGesture: dragGesture(),
@@ -1596,7 +1599,7 @@ private struct ReaderTranslationLayer: View {
             enlargedComicImage: $enlargedComicImage,
             previousEncounterWord: $previousEncounterWord
         )
-        .accessibilityAction(.escape) { panelOpen = false }
+        .accessibilityAction(.escape) { panelHeader = nil }
     }
 
     var body: some View {
@@ -1629,14 +1632,16 @@ private struct ReaderTranslationLayer: View {
             let maximumCardHeight = userSize.map { min($0.height, safeHeight) } ?? cap ?? standardCap
             // The narrow side card (beside a vertical column) has no room for
             // 原文 in its header.
-            let cardWidth = CGFloat(ReaderWindowPlacement.place({
+            // A minimum-height probe only predicts the first frame. A taller
+            // result can move sideways even for a horizontal sentence.
+            let header = measuredHeader ?? ReaderCardHeaderMetrics.Space(width: CGFloat(ReaderWindowPlacement.place({
                 var probe = base
                 probe.contentHeight = ReaderWindowPlacement.minimumHeight
                 probe.userSize = userSize.map {
                     ReaderWindowPlacement.Size(width: Double($0.width), height: Double($0.height))
                 }
                 return probe
-            }()).frame.width)
+            }()).frame.width))
             ZStack {
             if UIDevice.current.userInterfaceIdiom == .pad {
                 ReaderMenuTouchMonitor { [weak model] in model?.touchBeganInReaderMenu = $0 }
@@ -1659,7 +1664,7 @@ private struct ReaderTranslationLayer: View {
                     .accessibilityHidden(true)
             }
             if panelOpen {
-                Color.clear.contentShape(Rectangle()).onTapGesture { panelOpen = false }
+                Color.clear.contentShape(Rectangle()).onTapGesture { panelHeader = nil }
                     .accessibilityLabel("关闭更多操作")
             }
             ReaderWindowLayout(
@@ -1677,14 +1682,16 @@ private struct ReaderTranslationLayer: View {
                 ReaderTranslationOverlay(
                     model: model,
                     maximumCardHeight: maximumCardHeight,
-                    usesCompactHeader: cardWidth < ReaderCardHeaderMetrics.sourceToggleLeastCardWidth,
-                    hasFavoriteSpace: cardWidth >= 288,
+                    header: header,
                     isDragging: dragState.isActive || isSelectionMoving || resizeStart != nil,
                     onOpenSettings: onOpenSettings,
                     handleGesture: dragGesture(),
                     enlargedComicImage: $enlargedComicImage,
                     previousEncounterWord: $previousEncounterWord
                 )
+                .onGeometryChange(for: ReaderCardHeaderMetrics.Space.self) {
+                    ReaderCardHeaderMetrics.Space(width: $0.size.width)
+                } action: { measuredHeader = $0 }
                 .environment(\.readerResizeTextWidth,
                              ReaderWindowResizing.textWidth(userSize, start: resizeStart))
                 .modifier(ReaderWindowResizing(
@@ -1720,9 +1727,11 @@ private struct ReaderTranslationLayer: View {
                 .opacity(isSelectionMoving ? 0.16 : 1)
                 .scaleEffect(isSelectionMoving ? 0.97 : 1)
                 .allowsHitTesting(!isSelectionMoving && !panelOpen)
-                if panelOpen { morePanel(cardWidth: cardWidth, maximumCardHeight: maximumCardHeight) }
+                if let panelHeader { morePanel(header: panelHeader, maximumCardHeight: maximumCardHeight) }
             }
-            .environment(\.readerPanelOpen, $panelOpen)
+            .environment(\.readerPanelOpen, Binding(
+                get: { panelOpen }, set: { panelHeader = $0 ? header : nil }
+            ))
             .animation(
                 reduceMotion || dragState.isActive || isSelectionMoving || manualOrigin != nil
                     ? nil
@@ -1756,7 +1765,7 @@ private struct ReaderTranslationLayer: View {
         }
         .onChange(of: model.presentedTranslationRequest) { previous, new in
             guard previous?.id != new?.id else { return }
-            panelOpen = false
+            panelHeader = nil
             // A selection handle moved: the window follows the new text but
             // stays where the reader put it. Closing, or another tap, starts
             // it over.
@@ -2061,6 +2070,17 @@ enum ReaderCardHeaderMetrics {
     /// That right-hand gap decides the width and did not change, so 256 stays.
     static let sourceToggleLeastCardWidth: CGFloat = 256
 
+    /// Only changes when a control moves between the header and 更多.
+    /// The fixed-height header does not feed back into window placement.
+    enum Space: Equatable, Sendable {
+        case compact, source, sourceAndFavorite
+
+        init(width: CGFloat) {
+            if !ReaderCardHeaderMetrics.headerHoldsSourceToggle(cardWidth: width) { self = .compact }
+            else { self = width >= 288 ? .sourceAndFavorite : .source }
+        }
+    }
+
     /// Whether 原文 sits in the header at this width rather than in 更多.
     static func headerHoldsSourceToggle(cardWidth: CGFloat) -> Bool {
         cardWidth >= sourceToggleLeastCardWidth
@@ -2097,8 +2117,9 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     /// The card is narrower than `sourceToggleLeastCardWidth` (2.6.1): the
     /// side card beside a vertical column, 144–220. Its header has no room
     /// for 原文, which is first in 更多 instead, and 修订 types in the dialog.
-    let usesCompactHeader: Bool
-    let hasFavoriteSpace: Bool
+    let header: ReaderCardHeaderMetrics.Space
+    private var usesCompactHeader: Bool { header == .compact }
+    private var hasFavoriteSpace: Bool { header == .sourceAndFavorite }
     let isDragging: Bool
     let onOpenSettings: () -> Void
     let handleGesture: HandleGesture

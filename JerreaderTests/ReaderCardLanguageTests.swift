@@ -36,6 +36,12 @@ final class ReaderCardLanguageTests: XCTestCase {
     func testTheGrabberClearsTheMovedCapsuleAtEveryWidthThatHoldsIt() {
         let least = ReaderCardHeaderMetrics.sourceToggleLeastCardWidth
         XCTAssertEqual(least, 256, "the least width is unchanged by the 8 the capsule moved")
+        typealias Space = ReaderCardHeaderMetrics.Space
+        XCTAssertEqual(Space(width: 220), .compact)
+        XCTAssertEqual(Space(width: 255.9), .compact)
+        XCTAssertEqual(Space(width: 256), .source)
+        XCTAssertEqual(Space(width: 287.9), .source)
+        XCTAssertEqual(Space(width: 288), .sourceAndFavorite)
         for width in Int(least) ... 1200 {
             let cardWidth = CGFloat(width)
             XCTAssertTrue(ReaderCardHeaderMetrics.headerHoldsSourceToggle(cardWidth: cardWidth))

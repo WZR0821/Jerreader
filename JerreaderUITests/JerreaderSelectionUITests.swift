@@ -3617,11 +3617,17 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
             if bounds.width < 256 {
                 // ReaderCardHeaderMetrics moves 原文 into 更多 on narrow cards.
                 XCTAssertFalse(toggle.exists)
+                XCTAssertFalse(cardElement("translation-favorite").exists)
+                let grabber = cardElement("translation-card-drag-handle")
+                XCTAssertTrue(grabber.exists)
+                XCTAssertLessThanOrEqual(more.frame.maxX, grabber.frame.minX)
+                XCTAssertLessThanOrEqual(grabber.frame.maxX, close.frame.minX)
                 more.tap()
                 toggle = app.buttons.matching(NSPredicate(
                     format: "identifier == %@ OR label == %@", "translation-menu-source-toggle", "展开原文"
                 )).firstMatch
                 XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+                XCTAssertTrue(cardElement("translation-favorite").waitForExistence(timeout: 5))
                 attach("iphone-narrow-source-menu")
             }
         }
