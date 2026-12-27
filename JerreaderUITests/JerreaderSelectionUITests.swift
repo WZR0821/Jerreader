@@ -199,23 +199,37 @@ final class JerreaderLearningUITests: XCTestCase {
     }
 
     func testTodayFitsOneScreenOnA932PointPhone() {
-        launch(shorter: 21)
+        // 3.0 §6: a short Today fits, while the full card box and two
+        // books can scroll. Check both at a 932-point viewport.
+        let shorter = max(0, Int(UIScreen.main.bounds.height.rounded()) - 932)
+        launch(empty: true, shorter: shorter)
+        let end = element("today-settings")
+        XCTAssertTrue(element("today-empty-guide").waitForExistence(timeout: 5))
+        XCTAssertTrue(end.waitForExistence(timeout: 5))
+        let before = end.frame
+        XCTAssertTrue(end.isHittable)
+        XCTAssertLessThanOrEqual(before.maxY, app.primaryTabStrip.frame.minY - CGFloat(shorter) + 0.5)
+        app.swipeUp()
+        XCTAssertEqual(end.frame.minY, before.minY, accuracy: 0.5, "short content stays on one screen")
+        capture("ios-today-932-short")
+        app.terminate()
+
+        launch(shorter: shorter)
+        let start = element("today-start-review")
+        XCTAssertTrue(start.waitForExistence(timeout: 5) && start.isHittable)
         let last = element("today-open-notebook")
         XCTAssertTrue(last.waitForExistence(timeout: 5))
-        let before = last.frame
         let settings = element("today-settings")
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        let barTop = app.primaryTabStrip.frame.minY - 21
+        let barTop = app.primaryTabStrip.frame.minY - CGFloat(shorter)
+        XCTAssertLessThanOrEqual(start.frame.maxY, barTop + 0.5)
+        capture("ios-today-932")
+        if settings.frame.maxY > barTop { app.swipeUp() }
         XCTAssertLessThanOrEqual(settings.frame.maxY, barTop + 0.5)
         XCTAssertTrue(settings.isHittable)
-        XCTAssertLessThanOrEqual(last.frame.maxY, barTop + 0.5, "the last row ends above the tab bar: \(before)")
+        XCTAssertLessThanOrEqual(last.frame.maxY, barTop + 0.5, "the notebook is clear of the dock")
         XCTAssertTrue(last.isHittable)
-        for _ in 0..<2 {
-            let start = element("today-start-review").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -260)))
-        }
-        XCTAssertEqual(last.frame.minY, before.minY, accuracy: 0.5, "the page does not scroll")
-        capture("ios-today-932")
+        capture("ios-today-932-end")
         app.terminate()
     }
 
@@ -1159,12 +1173,13 @@ final class JerreaderLearningUITests: XCTestCase {
         app.terminate()
     }
 
-    /// 界面主题 (2.0.1): the preview, 外观模式, five themes, 背景质感 and the
+    /// 界面主题 (3.0): the five preview cards, 外观模式, 背景质感 and the
     /// way to the reader's paper. Choosing a colour moves the selection and
     /// the summary under the swatches.
     private func assertThemePage() {
         let anything = app.descendants(matching: .any)
-        XCTAssertTrue(anything.matching(identifier: "themePreview").firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["themeSwatch-ocean"].waitForExistence(timeout: 5))
+        XCTAssertFalse(anything.matching(identifier: "themePreview").firstMatch.exists, "the 2.x preview was retired")
         for mode in ["system", "light", "dark"] {
             XCTAssertTrue(app.buttons["appearanceMode-" + mode].exists, "Missing 外观模式 option \(mode)")
         }
@@ -1173,8 +1188,11 @@ final class JerreaderLearningUITests: XCTestCase {
         for alias in ["forest", "berry", "teal", "terracotta"] {
             XCTAssertFalse(app.buttons["themeSwatch-" + alias].exists)
         }
-        for colour in colours {
-            XCTAssertTrue(app.buttons["themeSwatch-" + colour].exists, "Missing theme colour \(colour)")
+        for (colour, title) in zip(colours, ["玻璃书店", "老图书馆", "紫藤花廊", "清水展厅", "原生"]) {
+            let card = app.buttons["themeSwatch-" + colour]
+            XCTAssertTrue(card.exists, "Missing theme colour \(colour)")
+            XCTAssertTrue(card.label.hasPrefix(title), "Wrong preview for \(colour): \(card.label)")
+            XCTAssertTrue(card.isHittable, "theme card \(colour) must be reachable on the first screen")
         }
         let ocean = app.buttons["themeSwatch-ocean"]
         let graphite = app.buttons["themeSwatch-graphite"]
