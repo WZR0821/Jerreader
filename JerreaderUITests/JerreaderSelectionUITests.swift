@@ -2211,8 +2211,12 @@ final class JerreaderSelectionUITests: XCTestCase {
         revealReaderSetting(restoreImmersion, in: app)
         XCTAssertTrue(restoreImmersion.waitForExistence(timeout: 5))
         tapReaderSwitch(restoreImmersion, in: app)
-        let immersionRestored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", initialImmersionValue), object: restoreImmersion)
-        XCTAssertEqual(XCTWaiter.wait(for: [immersionRestored], timeout: 5), .completed)
+        // A single snapshot of the real book can outlast the predicate's
+        // polling window. Read the result of the tap before waiting for a change.
+        if restoreImmersion.value as? String != initialImmersionValue {
+            let immersionRestored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", initialImmersionValue), object: restoreImmersion)
+            XCTAssertEqual(XCTWaiter.wait(for: [immersionRestored], timeout: 5), .completed)
+        }
         app.buttons["完成"].tap()
         app.terminate()
     }
@@ -2262,6 +2266,8 @@ final class JerreaderSelectionUITests: XCTestCase {
         )
         XCTAssertTrue(managementMenus.firstMatch.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(managementMenus.count, 0)
+        let selectedTitle = String(managementMenus.firstMatch.label.dropLast("的更多操作".count))
+        XCTAssertFalse(selectedTitle.isEmpty)
 
         // 2.8.0: 删除 asks first. Kept for the check of where a confirmation
         // dialog appears from iOS 26 (a popover there, an action sheet
@@ -2294,7 +2300,7 @@ final class JerreaderSelectionUITests: XCTestCase {
 
         XCTAssertTrue(app.navigationBars["管理书籍"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["更换封面"].exists)
-        XCTAssertTrue(app.textFields["书名"].exists)
+        XCTAssertTrue(app.bookTitleEditor(displaying: selectedTitle).isHittable, "The selected book's title is editable")
         XCTAssertTrue(app.textFields["作者"].exists)
         XCTAssertTrue(app.textFields["系列（可选）"].exists)
         XCTAssertTrue(app.textFields["文件夹，例如：日本文学"].exists)
@@ -5864,6 +5870,14 @@ final class JerreaderComicPageTranslationUITests: XCTestCase {
 
 @MainActor
 extension XCUIApplication {
+    /// The growing title field is exposed as a text view on iOS 26.
+    /// Match its actual value so the single-line author cannot stand in for it.
+    func bookTitleEditor(displaying title: String) -> XCUIElement {
+        let matches = NSPredicate(format: "value == %@", title)
+        let multiline = textViews.matching(matches).firstMatch
+        return multiline.exists ? multiline : textFields.matching(matches).firstMatch
+    }
+
     /// The brightness (0…1) of the canvas a few points in from the left edge,
     /// where every page of the app shows only its background.
     func readerCanvasBrightness() -> CGFloat {

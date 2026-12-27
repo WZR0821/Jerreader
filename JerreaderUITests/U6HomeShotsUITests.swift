@@ -334,9 +334,10 @@ final class U6HomeShotsUITests: U6ShotsCase {
                 tap(button("取消"), "取消")
             }
             if !dark && needsShot("H19", "edit-book", "keyboard"), openEditor(3) {
-                let title = app.textFields.firstMatch
+                let title = app.bookTitleEditor(displaying: "月灯りの小径")
                 if wait(title, "书名输入框") {
                     title.tap()
+                    wait(app.keyboards.firstMatch, "书名键盘")
                     shot("H19", "edit-book", "keyboard")
                 }
                 tap(button("取消"), "取消")
