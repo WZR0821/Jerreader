@@ -1790,7 +1790,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     /// hold at least two rubies (one in vertical text, where a page has fewer), turning pages until one is found (at most 60),
     /// and returns "<lines>/<rubies>/<characters>/<pages turned>" (never any text
     /// of the book). The same script as Android's ReaderRealBookSelectionMatrixTest.
-    func selectFiveLinesForUITest() async -> String? {
+    func selectFiveLinesForUITest(settlePage: @MainActor () async -> Void) async -> String? {
         var totals: [String: Int] = [:]
         var modes = Set<String>()
         var pages = 0
@@ -1825,7 +1825,11 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
                 script += ";stopped-at-\(turned)"
                 break
             }
-            try? await Task.sleep(for: .milliseconds(700))
+            // Crossing a spine boundary may expose the next web view before
+            // Readium delivers its locator. Selecting during that transition
+            // leaves a valid line count but no visible selection at capture.
+            await settlePage()
+            if Task.isCancelled { return nil }
         }
         let sums = totals.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",")
         return "none(\(script);pages=\(pages);\(sums);modes=\(modes.sorted().joined(separator: "|")))"

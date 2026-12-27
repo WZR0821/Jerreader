@@ -566,7 +566,9 @@ final class EPUBReaderViewModel {
         prepareTranslationOverlayUITestIfNeeded(using: controller)
         // 2.10.0 R2: `--jerreader-select-five-lines` selects five lines of a block with furigana.
         if arguments.contains("--jerreader-select-five-lines") {
-            let counts = await controller.selectFiveLinesForUITest()
+            let counts = await controller.selectFiveLinesForUITest {
+                await self.waitForSettledLocationForSelectionUITest()
+            }
             controller.noteSelectionUITestEvent("five-lines=" + (counts ?? "none"))
         }
     }

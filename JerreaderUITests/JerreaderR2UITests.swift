@@ -189,7 +189,7 @@ final class JerreaderR2UITests: XCTestCase {
 /// for the other real-book tests; skipped without it): five lines (five columns
 /// in vertical text) selected with furigana on, horizontal and vertical, at the
 /// least (1.0) and the most (2.2) 行间距. The launch hook selects the lines
-/// from a block that has at least two rubies, turning pages until it finds one.
+/// with at least two rubies horizontally or one vertically, turning pages until it finds them.
 /// The pictures hold the book's text: they stay on this Mac and no note or log
 /// quotes them. Named `sel-<h|v>-ruby-<min|max>-5`, as Android's.
 @MainActor
@@ -244,12 +244,23 @@ final class JerreaderSelectionMatrixUITests: XCTestCase {
             app.terminate()
         }
         XCTAssertTrue(found, "no block with five full lines and rubies was found in any chapter tried")
-        // Lets the outline settle before the picture.
+        // A DOM Range alone isn't evidence: a pending page turn can clear
+        // the visible outline after the script has already counted five lines.
         Thread.sleep(forTimeInterval: 1.5)
+        let highlight = app.otherElements["epub-base-selection-highlight"]
+        let painted = highlight.waitForExistence(timeout: 5)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "sel-\(vertical ? "v" : "h")-ruby-\(spacing)-5"
         shot.lifetime = .keepAlways
         add(shot)
+        XCTAssertTrue(painted && highlight.exists, "Five-line selection must still be visible after capture")
+        let bounds = highlight.frame.intersection(app.frame)
+        XCTAssertFalse(bounds.isEmpty)
+        let counts = lastValue.components(separatedBy: "five-lines=").last?
+            .prefix { $0 != ";" }.split(separator: "/").compactMap { Int($0) } ?? []
+        guard counts.count == 4 else { return XCTFail("Missing five-line geometry counts") }
+        XCTAssertEqual(counts[0], 5)
+        XCTAssertGreaterThanOrEqual(counts[1], vertical ? 1 : 2)
         app.terminate()
     }
 }
