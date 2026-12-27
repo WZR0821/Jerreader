@@ -325,15 +325,23 @@ final class U6HomeShotsUITests: U6ShotsCase {
 
     func testEditBook() {
         eachAppearance {
+            let needsDetails = needsShot("H19", "edit-book")
+            let needsBottom = !dark && needsShot("H19", "edit-book", "bottom")
+            let needsKeyboard = !dark && needsShot("H19", "edit-book", "keyboard")
+            let needsPDF = !dark && needsShot("H19", "edit-book", "pdf")
+            let needsToast = needsShot("H21", "toast")
+            guard needsDetails || needsBottom || needsKeyboard || needsPDF || needsToast else { return }
             launch(environment: ["JERREADER_U6_HOLD": "toast"])
-            if needsShot("H19", "edit-book"), openEditor(3) {
+            if needsDetails || needsBottom, openEditor(3) {
                 shot("H19", "edit-book")
-                scroll()
-                scroll()
-                shot("H19", "edit-book", "bottom")
+                if needsBottom {
+                    scroll()
+                    scroll()
+                    shot("H19", "edit-book", "bottom")
+                }
                 tap(button("取消"), "取消")
             }
-            if !dark && needsShot("H19", "edit-book", "keyboard"), openEditor(3) {
+            if needsKeyboard, openEditor(3) {
                 let title = app.bookTitleEditor(displaying: "月灯りの小径")
                 if wait(title, "书名输入框") {
                     title.tap()
@@ -342,7 +350,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
                 }
                 tap(button("取消"), "取消")
             }
-            if openEditor(6) {
+            if needsPDF || needsToast, openEditor(6) {
                 shot("H19", "edit-book", "pdf")
                 if toggle(app.switches["按漫画阅读"].firstMatch, "按漫画阅读"), tap(button("保存"), "保存"),
                    wait(element("library-toast"), "提示条") {
