@@ -1389,17 +1389,22 @@ final class JerreaderParityShotsUITests: XCTestCase {
         reader(everyState: true)
     }
 
-    func testReaderPaperVariants() {
+    // Keep each paper within the standard per-test time allowance, including
+    // a return to light paper. Slow devices can take 30 s per settings visit.
+    func testReaderPaperVariants() { checkPaper("深色", key: "dark") }
+    func testReaderSepiaPaper() { checkPaper("护眼", key: "sepia") }
+    func testReaderGrayPaper() { checkPaper("冷灰", key: "gray") }
+
+    private func checkPaper(_ paper: String, key: String) {
         setAppearance(dark: false)
+        defer { app?.terminate() }
         guard openStandardReader() else { return }
-        // The bars on the other papers (reader-settings-background states).
-        for (paper, key) in [("护眼", "sepia"), ("冷灰", "gray"), ("深色", "dark")] {
-            choosePaper(paper)
-            Thread.sleep(forTimeInterval: 0.6)
-            shot("reader-book", "paper-\(key)")
-        }
+        choosePaper(paper)
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("reader-book", "paper-\(key)")
         choosePaper("浅色")
-        app.terminate()
+        XCTAssertTrue(readerSettings.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["阅读与翻译"].exists)
     }
 
     func testReaderDark() {
