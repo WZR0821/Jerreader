@@ -1,8 +1,10 @@
 package com.jerreader.android.library
 
 import android.content.Intent
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -207,6 +209,18 @@ class ShelfInteractionTest {
                     click("应用")
                     gone("批量整理")
                     waitForState("one stored tag") { graph.repository.book(id)?.takeIf { b -> b.tags.count { it == tag } == 1 } }
+                    // The grid reveals search when pulled down from the first row.
+                    see("排序方式")
+                    val area = Rect().also { runner.uiAutomation.rootInActiveWindow.getBoundsInScreen(it) }
+                    val x = area.centerX()
+                    val from = area.top + area.height() * 27 / 100
+                    val to = area.top + area.height() * 53 / 100
+                    val swipe = runner.uiAutomation.executeShellCommand("input touchscreen swipe $x $from $x $to 420")
+                    ParcelFileDescriptor.AutoCloseInputStream(swipe).bufferedReader().use { check(it.readText().isBlank()) }
+                    val search = waitForNode("grid search") { it.isEditable && it.isVisibleToUser }
+                    search.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    search.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    see("取消搜索")
                     enter("no-match-$tag")
                     gone(more)
                     enter(tag)
@@ -214,6 +228,8 @@ class ShelfInteractionTest {
                     capture("shelf-$i-search")
                     click("清除搜索")
                     gone("清除搜索")
+                    click("取消搜索")
+                    see("排序方式")
                     click(more)
                     click("删除")
                     see("删除《" + book.title + "》？")

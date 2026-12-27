@@ -154,13 +154,21 @@ class SinglePublicationEntryTest {
                     return label.startsWith(book.title + "，") &&
                         (existing != null || label.endsWith("，还没读")) && node.isClickable
                 }
-                fun onDesk(node: AccessibilityNodeInfo) = spine(node) &&
-                    node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK && it.label?.toString() == "打开" }
-                val binding = waitForNode("imported book on shelf", ::spine)
-                if (!onDesk(binding)) click("put imported book on desk", ::spine)
-                waitForNode("imported book ready to open", ::onDesk)
+                // The only book goes straight to the desk. Its row shows the import
+                // tile instead of a spine, including when it is the sole comic.
+                if (count > 1) {
+                    val binding = waitForNode("imported book on shelf", ::spine)
+                    val onDesk = binding.actionList.any {
+                        it.id == AccessibilityNodeInfo.ACTION_CLICK && it.label?.toString() == "打开"
+                    }
+                    if (!onDesk) click("put imported book on desk", ::spine)
+                }
+                waitForNode("imported title on desk") { it.isVisibleToUser && it.says(book.title) }
+                fun ready(node: AccessibilityNodeInfo) = node.isVisibleToUser &&
+                    (node.says("开始读") || (existing != null && (node.says("接着读") || node.says("打开"))))
+                waitForNode("imported book ready to open", ::ready)
                 check(monitor.hits == 0) { "Picking a file must not open the reader" }
-                click("open imported book", ::onDesk)
+                click("open imported book", ::ready)
             }
         }
     }
