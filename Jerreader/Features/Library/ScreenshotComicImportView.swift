@@ -769,7 +769,7 @@ struct ScreenshotComicImportView: View {
     @State private var gridWidth: CGFloat = 360
     @State private var model = ScreenshotComicImportModel()
     @State private var editingPages = false
-    @State private var dragging: ScreenshotGridDrag?
+    @State private var dragging: UUID?
     /// 「N 页 · 从右往左」 under each screenshot comic pictures may go to.
     @State private var bookDetails: [UUID: String] = [:]
 
@@ -1103,6 +1103,8 @@ struct ScreenshotComicImportView: View {
                     .background(entry.included ? JerreaderTheme.accent : Color.secondary, in: Capsule())
                     .padding(5)
             }
+            // Keep the remove button above the drag surface.
+            .overlay { ScreenshotGridDrag(entry: entry.id, dragging: $dragging) }
             .overlay(alignment: .topTrailing) {
                 Button {
                     withAnimation(JerreaderMotion.choose(JerreaderMotion.stateChange, reduceMotion: reduceMotion)) {
@@ -1130,16 +1132,9 @@ struct ScreenshotComicImportView: View {
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .opacity(dragging?.entry == entry.id ? 0.4 : 1)
-        .onDrag {
-            let drag = ScreenshotGridDrag(entry: entry.id)
-            dragging = drag
-            return drag.provider { [binding = $dragging] in
-                if binding.wrappedValue == drag { binding.wrappedValue = nil }
-            }
-        }
+        .opacity(dragging == entry.id ? 0.4 : 1)
         .onDrop(
-            of: [ScreenshotGridDrag.type],
+            of: [UTType.text],
             delegate: ScreenshotReorderDropDelegate(target: entry.id, model: model, dragging: $dragging)
         )
         .accessibilityElement(children: .ignore)
@@ -1332,32 +1327,47 @@ private struct ScreenshotCropShade: View {
     }
 }
 
-/// performDrop does not run if the reorder has already moved the drop
-/// target away, or if the user cancels. The provider lives for the drag.
-/// Release its highlight even in those cases, without ending a later drag.
-private struct ScreenshotGridDrag: Equatable, Sendable {
-    static let type = UTType.utf8PlainText
+/// Reordering can move the drop target out from under the finger. The
+/// source still receives the end of the session, even for an outside drop
+/// or cancellation. Provider release may be several seconds later.
+private struct ScreenshotGridDrag: UIViewRepresentable {
     let entry: UUID
-    let token = UUID()
+    @Binding var dragging: UUID?
 
-    private final class Lifetime: Sendable {
-        let finish: @MainActor @Sendable () -> Void
-        init(_ finish: @escaping @MainActor @Sendable () -> Void) { self.finish = finish }
-        deinit {
-            let action = finish
-            Task { @MainActor in action() }
-        }
+    func makeCoordinator() -> Coordinator { Coordinator(source: self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        let interaction = UIDragInteraction(delegate: context.coordinator)
+        interaction.isEnabled = true
+        view.addInteraction(interaction)
+        return view
     }
 
-    func provider(onEnd: @escaping @MainActor @Sendable () -> Void) -> NSItemProvider {
-        let item = NSItemProvider()
-        let lifetime = Lifetime(onEnd)
-        item.registerDataRepresentation(forTypeIdentifier: Self.type.identifier, visibility: .ownProcess) {
-            [lifetime] complete in
-            withExtendedLifetime(lifetime) { complete(Data(entry.uuidString.utf8), nil) }
-            return nil
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.source = self
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIDragInteractionDelegate {
+        var source: ScreenshotGridDrag
+        init(source: ScreenshotGridDrag) { self.source = source }
+
+        func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: UIDragSession) -> [UIDragItem] {
+            [UIDragItem(itemProvider: NSItemProvider(object: source.entry.uuidString as NSString))]
         }
-        return item
+
+        func dragInteraction(_ interaction: UIDragInteraction,
+                             sessionIsRestrictedToDraggingApplication session: UIDragSession) -> Bool { true }
+
+        func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: UIDragSession) {
+            source.dragging = source.entry
+        }
+
+        func dragInteraction(_ interaction: UIDragInteraction, session: UIDragSession,
+                             didEndWith operation: UIDropOperation) {
+            if source.dragging == source.entry { source.dragging = nil }
+        }
     }
 }
 
@@ -1365,10 +1375,10 @@ private struct ScreenshotGridDrag: Equatable, Sendable {
 private struct ScreenshotReorderDropDelegate: DropDelegate {
     let target: UUID
     let model: ScreenshotComicImportModel
-    @Binding var dragging: ScreenshotGridDrag?
+    @Binding var dragging: UUID?
 
     func dropEntered(info: DropInfo) {
-        guard let dragging = dragging?.entry, dragging != target else { return }
+        guard let dragging, dragging != target else { return }
         withAnimation(.snappy(duration: 0.22)) {
             model.move(dragging, to: target)
         }
