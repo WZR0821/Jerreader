@@ -170,10 +170,12 @@ struct GrammarNoteEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button { dismiss() } label: {
+                        Text("取消").foregroundStyle(JerreaderTheme.accent)
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
+                    Button {
                         do {
                             let id = draft.id
                             var existing = try context.fetch(FetchDescriptor<GrammarNoteRecord>(predicate: #Predicate { $0.id == id })).first
@@ -188,6 +190,8 @@ struct GrammarNoteEditor: View {
                             if let existing { existing.apply(draft) } else { context.insert(GrammarNoteRecord(draft)) }
                             try context.save(); dismiss()
                         } catch { context.rollback(); self.error = "语法收藏未能保存，请重试。" }
+                    } label: {
+                        Text("保存").foregroundStyle(JerreaderTheme.accent)
                     }
                     .disabled(!draft.isValid)
                 }
