@@ -562,6 +562,16 @@ class U6LearnShotsTest : U6ShotsCase() {
     }
 
     @Test
+    fun dockEndLearningDetails() {
+        open("词句本")
+        if (tap("食べる") && waitFor("状态")) dockEnd("N06", "word-detail")
+        open("练习")
+        if (tap("AI 出题") && waitFor("来源")) dockEnd("Q01", "quiz-setup")
+        openEmpty()
+        if (tap("看演示") && tap("查看") && waitFor("全部忽略")) dockEnd("L06", "suggestions")
+    }
+
+    @Test
     fun wordDetailAndNotes() = eachAppearance {
         open("词句本")
         if (!tap("食べる")) return@eachAppearance

@@ -393,6 +393,17 @@ abstract class U6ShotsCase {
         return moved
     }
 
+    /** Capture only when another swipe leaves the contents stationary. */
+    protected fun dockEnd(id: String, page: String) {
+        for (drag in 1..36) {
+            if (!scroll(0.52f)) {
+                shot(id, page, "dock-end")
+                return
+            }
+        }
+        miss(page, "did not reach the last row")
+    }
+
     /** Brings a section's header into the upper third (or as far up as the page goes). */
     protected fun section(title: String, swipes: Int = 16): Boolean {
         val height = instrumentation.targetContext.resources.displayMetrics.heightPixels

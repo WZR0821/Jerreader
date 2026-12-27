@@ -17,6 +17,41 @@ class U6SettingsShotsTest : U6ShotsCase() {
     }
 
     @Test
+    fun dockEndAppearanceAndReading() {
+        open("界面主题")
+        if (waitFor("外观模式")) dockEnd("G02", "theme")
+        open("默认阅读排版")
+        if (waitFor("应用范围")) dockEnd("G03", "reader-defaults")
+    }
+
+    @Test
+    fun dockEndModelsBackupAndPrivacy() {
+        open("AI 大模型")
+        if (waitFor("换模型")) dockEnd("M01", "models")
+        open("备份与恢复")
+        if (waitFor("立即备份")) dockEnd("G12", "backup")
+        open("数据与隐私")
+        if (waitFor("本机数据")) dockEnd("G17", "privacy")
+    }
+
+    @Test
+    fun dockEndTranslationAndChildren() {
+        open("翻译与 AI")
+        if (waitFor("翻译服务")) dockEnd("G06", "translation")
+        if (tap("离线资源") && waitFor("离线资源")) dockEnd("G10", "offline")
+        openLearningAI()
+        dockEnd("G07", "learning-ai")
+        open("翻译与 AI") { translationSettings.updateProviderMode(TranslationProviderMode.DIRECT_API) }
+        if (tap("AI 大模型") && waitFor("换模型")) dockEnd("M01", "models-from-translation")
+    }
+
+    @Test
+    fun dockEndGuide() {
+        open("操作指南")
+        if (waitFor("快速开始")) dockEnd("G18", "guide")
+    }
+
+    @Test
     fun homeThemeAndFonts() = eachAppearance {
         open(null)
         shot("G01", "settings-home")
