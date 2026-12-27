@@ -7,6 +7,8 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.jerreader.android.MainActivity
@@ -21,6 +23,7 @@ class QuizBottomControlsTest {
     private val ui = AccessibilityDriver(runner, "quiz-edges")
     private val screen get() = Rect().also { runner.uiAutomation.rootInActiveWindow.getBoundsInScreen(it) }
     private val density get() = runner.targetContext.resources.displayMetrics.density
+    private var bottomClearance = 24 * density
 
     private suspend fun touch(x: Int, y: Int, endY: Int = y) {
         val now = SystemClock.uptimeMillis()
@@ -47,7 +50,7 @@ class QuizBottomControlsTest {
             val found = findNode { it.isVisibleToUser && it.says(label) }
             if (found != null) {
                 val rect = Rect().also { found.getBoundsInScreen(it) }
-                if (rect.height() >= 14 * density && rect.bottom < area.bottom - 24 * density) return@with found
+                if (rect.height() >= 14 * density && rect.bottom < area.bottom - bottomClearance) return@with found
             }
             touch(area.centerX(), area.height() * 7 / 10, area.height() * 4 / 10)
         }
@@ -72,13 +75,20 @@ class QuizBottomControlsTest {
         }
 
     @Test fun rangeAndBottomActionOnTheRealSettingsRoute() = runBlocking<Unit> {
-        ActivityScenario.launch<MainActivity>(Intent(runner.targetContext, MainActivity::class.java)).use {
+        ActivityScenario.launch<MainActivity>(Intent(runner.targetContext, MainActivity::class.java)).use { scenario ->
             with(ui) {
                 click("学习")
                 click("练习")
                 waitForNode("练习页") { it.says("词语复习") }
                 click("AI 出题")
                 waitForNode("出题设置") { it.mentions("来源") }
+                // Nodes behind the floating dock or the system Home key still report visible.
+                // Use the same clearance as DockPage before sending real touchscreen events.
+                scenario.onActivity { activity ->
+                    val insets = checkNotNull(ViewCompat.getRootWindowInsets(activity.window.decorView))
+                    val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+                    bottomClearance = maxOf(108 * density, nav + (62 + 25) * density)
+                }
                 press("30 题")
                 check(selected(reveal("30 题")))
                 capture("quiz-edge-last-count")
@@ -91,7 +101,8 @@ class QuizBottomControlsTest {
                 click("返回")
                 // The panel closes over the same setup page, at the same scroll position.
                 waitForNode("回到出题设置") { it.says("AI 出题") }
-                waitForNode("恢复底部操作") { it.says("配置 AI") && it.isVisibleToUser }
+                val action = waitForNode("恢复底部操作") { it.says("配置 AI") && it.isVisibleToUser }
+                check(Rect().also { action.getBoundsInScreen(it) }.bottom < screen.bottom - bottomClearance)
                 check(selected(reveal("10 题")))
                 capture("quiz-edge-setup-return")
             }

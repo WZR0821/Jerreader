@@ -7,8 +7,10 @@ import com.jerreader.android.translation.MockStructuredAI
 import com.jerreader.shared.ai.AITask
 import com.jerreader.shared.ai.AITaskStatus
 import com.jerreader.shared.ai.AITrigger
-import com.jerreader.shared.ai.QuizScope
 import com.jerreader.shared.ai.QuizPlanner
+import com.jerreader.shared.ai.QuizScope
+import com.jerreader.shared.ai.QuizTextGate
+import com.jerreader.shared.ai.StrictJson
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.translation.TranslationResult
 import androidx.room.Room
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.first
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -344,6 +347,16 @@ class FreshAuditTest {
             records.deleteTranslationFavorite(key)
             assertEquals(old, dao.allFsrsStates().single())
         }
+    }
+
+    // Exercise the Android ICU matcher as well as the host quiz_quality.json fixtures.
+    @Test fun brokenQuizOnAndroidKeepsOnlyIntactRows() {
+        val broken = """{"x":[{"i":0,"a":"a } b"}, {"i":1,"t":broken}, {"i":2,"a":"c"}]}"""
+        val expected = checkNotNull(StrictJson.parse("""{"x":[{"i":0,"a":"a } b"},{"i":2,"a":"c"}]}"""))
+        for (reply in listOf(broken, "```json\n$broken\n```\n")) {
+            assertEquals(expected, QuizTextGate.recover(reply))
+        }
+        assertNull(QuizTextGate.recover("""{"x":[{"i":1,"t":broken}]}"""))
     }
 
     @Test fun twoSourcesSendOnlySelectedOriginsAndDoNotRetry() = runBlocking<Unit> {

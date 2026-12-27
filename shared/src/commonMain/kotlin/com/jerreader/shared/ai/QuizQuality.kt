@@ -95,7 +95,7 @@ object QuizTextGate {
 
     /** The wire envelope still has to be valid. Keep only independently parseable quiz rows. */
     fun recover(raw: String): JsonValue.Obj? {
-        val body = raw.replace(Regex("\\]\\s*}\\s*(?:```)?\\s*$"), "")
+        val body = raw.replace(Regex("\\]\\s*\\}\\s*(?:```)?\\s*$"), "")
         val array = Regex("\"x\"\\s*:\\s*\\[").find(body) ?: return null
         val starts = Regex("\\{\\s*\"(?:i|f|t|d|a|skip|ok|y)\"\\s*:").findAll(body, array.range.last + 1).map { it.range.first }.toList()
         val items = starts.mapIndexedNotNull { i, start ->
