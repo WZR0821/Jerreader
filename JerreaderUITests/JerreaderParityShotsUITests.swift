@@ -1487,11 +1487,6 @@ final class JerreaderParityShotsUITests: XCTestCase {
             shot("library-more-menu", "s02")
             dismissMenu()
         }
-        if tapIfThere(app.buttons["排序方式"], "library-sort-menu") {
-            Thread.sleep(forTimeInterval: 0.8)
-            shot("library-sort-menu", "s02")
-            dismissMenu()
-        }
         // 导入小说.
         if tapIfThere(app.buttons["导入电子书"], "library-import-sheet") {
             Thread.sleep(forTimeInterval: 1.0)
@@ -1500,9 +1495,16 @@ final class JerreaderParityShotsUITests: XCTestCase {
 
         // The cover's own menu, then 管理书籍.
         launchFixture()
-        // The grid tile, not the 继续阅读 card (a tap on that one opens the reader).
+        // The separate sort control and the grid tiles live on 全部小说.
+        // The currently open book can be on the desk instead of a spine.
+        guard tapIfThere(app.buttons["全部小说"].firstMatch, "library novels grid") else { return }
+        if tapIfThere(app.buttons["排序方式"], "library-sort-menu") {
+            XCTAssertTrue(app.buttons["书名"].firstMatch.waitForExistence(timeout: 5))
+            shot("library-sort-menu", "s02")
+            dismissMenu()
+        }
         let cover = app.buttons.matching(NSPredicate(
-            format: "label CONTAINS %@ AND NOT (label BEGINSWITH %@)", "中日阅读练习", "继续阅读")).firstMatch
+            format: "label BEGINSWITH %@", "中日阅读练习，作者 Jerreader")).firstMatch
         if cover.waitForExistence(timeout: 15) {
             cover.press(forDuration: 1.2)
             Thread.sleep(forTimeInterval: 1.0)
@@ -2133,9 +2135,11 @@ final class JerreaderParityShotsUITests: XCTestCase {
         let swatch = app.buttons["\(title)背景"]
         var nudges = 0
         while nudges < 14, !swatch.isHittable {
-            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.74))
-            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.50))
-            from.press(forDuration: 0.05, thenDragTo: to)
+            // Move one visible sheet at a time. Hold the end so inertia
+            // cannot carry the swatches past the top of the sheet.
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.24))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0.25)
             nudges += 1
         }
         if swatch.isHittable { swatch.tap() } else { miss("reader", "the \(title) paper not reachable") }
