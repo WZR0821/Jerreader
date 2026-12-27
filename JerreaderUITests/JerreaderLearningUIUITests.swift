@@ -500,10 +500,18 @@ extension JerreaderLearningUIUITests {
 
 @MainActor
 extension XCUIApplication {
+    private var usesPhoneDock: Bool {
+        frame.width < 600 || (frame.height < 540 && frame.width > frame.height)
+    }
+
+    var primaryTabStrip: XCUIElement {
+        if usesPhoneDock { return descendants(matching: .any).matching(identifier: "home-tabs").firstMatch }
+        return tabBars.firstMatch
+    }
+
     /// Compact windows use the storefront dock. Wide windows use the system tabs or sidebar.
     func primaryDestination(_ title: String) -> XCUIElement {
-        let dock = buttons["dock-" + title].firstMatch
-        if frame.width < 600 || (frame.height < 540 && frame.width > frame.height) { return dock }
+        if usesPhoneDock { return buttons["dock-" + title].firstMatch }
         let sidebar = cells[title].firstMatch
         return sidebar.exists ? sidebar : buttons[title].firstMatch
     }

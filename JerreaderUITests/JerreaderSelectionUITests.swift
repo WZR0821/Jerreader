@@ -148,7 +148,7 @@ final class JerreaderLearningUITests: XCTestCase {
     /// a pull down at the top only bounces and does not count, so the page is
     /// scrolled down a little and back up first (2.8.0).
     private func assertTabBarStays(on page: String) {
-        let learning = app.tabBars.buttons["学习"]
+        let learning = app.primaryDestination("学习")
         for _ in 0..<2 where !learning.exists {
             app.swipeUp()
             app.swipeDown()
@@ -205,7 +205,7 @@ final class JerreaderLearningUITests: XCTestCase {
         let before = last.frame
         let settings = element("today-settings")
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        let barTop = app.tabBars.firstMatch.frame.minY - 21
+        let barTop = app.primaryTabStrip.frame.minY - 21
         XCTAssertLessThanOrEqual(settings.frame.maxY, barTop + 0.5)
         XCTAssertTrue(settings.isHittable)
         XCTAssertLessThanOrEqual(last.frame.maxY, barTop + 0.5, "the last row ends above the tab bar: \(before)")
@@ -1087,8 +1087,8 @@ final class JerreaderLearningUITests: XCTestCase {
         back()
         tab("今天")
         app.buttons["去书架"].tap()
-        XCTAssertTrue(app.tabBars.buttons["书架"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.tabBars.buttons["书架"].isSelected, "去书架 goes to the shelf")
+        XCTAssertTrue(app.primaryDestination("书架").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.primaryDestination("书架").isSelected, "去书架 goes to the shelf")
         app.terminate()
     }
 
@@ -1104,7 +1104,7 @@ final class JerreaderLearningUITests: XCTestCase {
         XCTAssertEqual(draftInput.value as? String, "practice draft")
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.keyboards.firstMatch)
         waitForExpectations(timeout: 5)
-        app.tabBars.buttons["设置"].tap()
+        app.primaryDestination("设置").tap()
         XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
         capture("ios-settings-root")
         let routes = [("界面主题", "界面主题", "theme"), ("默认阅读排版", "默认阅读排版", "reader"),
@@ -1141,11 +1141,11 @@ final class JerreaderLearningUITests: XCTestCase {
         let privacy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "数据与隐私")).firstMatch
         XCTAssertTrue(privacy.waitForExistence(timeout: 5)); privacy.tap()
         XCTAssertTrue(app.navigationBars["数据与隐私"].waitForExistence(timeout: 5))
-        app.tabBars.buttons["学习"].tap()
+        app.primaryDestination("学习").tap()
         XCTAssertTrue(draftInput.waitForExistence(timeout: 5))
         XCTAssertEqual(draftInput.value as? String, "practice draft")
         capture("ios-draft-restored")
-        app.tabBars.buttons["设置"].tap()
+        app.primaryDestination("设置").tap()
         XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars["数据与隐私"].exists)
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "界面主题")).firstMatch.exists)
@@ -1217,7 +1217,7 @@ final class JerreaderLearningUITests: XCTestCase {
     func testOfflineResourcesHaveOneSettingsEntry() {
         executionTimeAllowance = 300
         launch(empty: true, standalone: true)
-        app.tabBars.buttons["设置"].tap()
+        app.primaryDestination("设置").tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "翻译与 AI")).firstMatch.tap()
         let resources = app.buttons["离线资源"].firstMatch
         for _ in 0..<12 { if resources.isHittable { break }; app.swipeUp() }
@@ -1818,7 +1818,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["把下一本书放进来"].waitForExistence(timeout: 5))
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
 
-        let learningTab = app.tabBars.buttons["学习"]
+        let learningTab = app.primaryDestination("学习")
         XCTAssertTrue(learningTab.waitForExistence(timeout: 5))
         learningTab.tap()
         XCTAssertTrue(
@@ -1831,7 +1831,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         learningAttachment.lifetime = .keepAlways
         add(learningAttachment)
 
-        let settingsTab = app.tabBars.buttons["设置"]
+        let settingsTab = app.primaryDestination("设置")
         XCTAssertTrue(settingsTab.waitForExistence(timeout: 5))
         settingsTab.tap()
         XCTAssertTrue(
@@ -1883,7 +1883,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         XCTAssertTrue(
             app.buttons["全部小说"].waitForExistence(timeout: 15)
         )
-        let settingsTab = app.tabBars.buttons["设置"]
+        let settingsTab = app.primaryDestination("设置")
         XCTAssertTrue(settingsTab.waitForExistence(timeout: 5))
         settingsTab.tap()
         XCTAssertTrue(
@@ -2770,7 +2770,7 @@ final class JerreaderOneScreenUITests: XCTestCase {
             drag(from: last, by: 60)
         }
         let values = reading(page)
-        let space = app.tabBars.firstMatch.frame.minY - shorter - last.frame.maxY
+        let space = app.primaryTabStrip.frame.minY - shorter - last.frame.maxY
         print("ONESCREEN \(name) \(values) space=\(space) last=\(last.frame) window=\(app.windows.firstMatch.frame)")
         XCTAssertEqual(values["content"] ?? -1, values["room"] ?? -2, accuracy: 0.5, "\(name): \(values)")
         XCTAssertEqual(values["moved"] ?? -1, 0, accuracy: 0.5, "\(name) moved: \(values)")
@@ -2779,7 +2779,7 @@ final class JerreaderOneScreenUITests: XCTestCase {
     }
 
     private func showSettings() {
-        app.tabBars.buttons["设置"].tap()
+        app.primaryDestination("设置").tap()
         XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
     }
 
@@ -4202,7 +4202,7 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         ]
         func openTheme() {
             app.launch()
-            let settingsTab = app.tabBars.buttons["设置"]
+            let settingsTab = app.primaryDestination("设置")
             XCTAssertTrue(settingsTab.waitForExistence(timeout: 30))
             settingsTab.tap()
             XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))

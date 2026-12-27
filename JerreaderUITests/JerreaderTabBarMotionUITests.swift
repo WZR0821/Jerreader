@@ -21,7 +21,7 @@ final class JerreaderTabBarMotionUITests: XCTestCase {
     func testTabBarIsTheSameOnEveryTabAndDoesNotCollapse() {
         executionTimeAllowance = 300
         launchShelfAfterReading()
-        let bar = app.tabBars.firstMatch
+        let bar = app.primaryTabStrip
         XCTAssertTrue(bar.waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1.0)
         let shelf = bar.frame
@@ -34,16 +34,16 @@ final class JerreaderTabBarMotionUITests: XCTestCase {
         // Scrolling the shelf down does not shrink the bar (it used to).
         for _ in 0 ..< 3 { app.swipeUp() }
         Thread.sleep(forTimeInterval: 0.8)
-        XCTAssertEqual(app.tabBars.firstMatch.frame.width, shelf.width, accuracy: 0.5, "the shelf scrolled: bar width")
-        XCTAssertEqual(app.tabBars.firstMatch.frame.height, shelf.height, accuracy: 0.5, "the shelf scrolled: bar height")
-        XCTAssertTrue(app.tabBars.buttons["学习"].exists, "all three tabs stay while the shelf scrolls")
-        XCTAssertTrue(app.tabBars.buttons["设置"].exists)
+        XCTAssertEqual(app.primaryTabStrip.frame.width, shelf.width, accuracy: 0.5, "the shelf scrolled: bar width")
+        XCTAssertEqual(app.primaryTabStrip.frame.height, shelf.height, accuracy: 0.5, "the shelf scrolled: bar height")
+        XCTAssertTrue(app.primaryDestination("学习").exists, "all three tabs stay while the shelf scrolls")
+        XCTAssertTrue(app.primaryDestination("设置").exists)
         attach("motion-shelf-scrolled")
 
         for title in ["学习", "设置", "书架"] {
-            app.tabBars.buttons[title].tap()
+            app.primaryDestination(title).tap()
             Thread.sleep(forTimeInterval: 1.2)
-            let frame = app.tabBars.firstMatch.frame
+            let frame = app.primaryTabStrip.frame
             XCTAssertEqual(frame.width, shelf.width, accuracy: 0.5, "\(title): bar width")
             XCTAssertEqual(frame.height, shelf.height, accuracy: 0.5, "\(title): bar height")
             XCTAssertEqual(frame.minY, shelf.minY, accuracy: 0.5, "\(title): bar position")
@@ -60,7 +60,7 @@ final class JerreaderTabBarMotionUITests: XCTestCase {
     func testTabSwitchingAndDragFrames() {
         executionTimeAllowance = 400
         launchShelfAfterReading()
-        let bar = app.tabBars.firstMatch
+        let bar = app.primaryTabStrip
         XCTAssertTrue(bar.waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1.0)
         mark("start")
@@ -69,7 +69,7 @@ final class JerreaderTabBarMotionUITests: XCTestCase {
         let order = ["学习", "设置", "书架", "设置", "学习", "书架"]
         for (index, title) in order.enumerated() {
             mark("tap-\(index)-\(title)")
-            app.tabBars.buttons[title].tap()
+            app.primaryDestination(title).tap()
             for frame in 0 ..< 4 {
                 attachQuick("motion-switch-\(index)-\(title)-\(frame)")
             }
@@ -77,7 +77,7 @@ final class JerreaderTabBarMotionUITests: XCTestCase {
         }
 
         // The drag: press on the selected tab and move slowly to the far end.
-        let frame = app.tabBars.firstMatch.frame
+        let frame = app.primaryTabStrip.frame
         let y = frame.midY
         let window = app.windows.firstMatch
         func point(_ x: CGFloat) -> XCUICoordinate {

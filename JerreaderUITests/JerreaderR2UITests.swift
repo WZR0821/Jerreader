@@ -142,7 +142,7 @@ final class JerreaderR2UITests: XCTestCase {
         ]
         app.launch()
         XCTAssertTrue(app.navigationBars["学习"].waitForExistence(timeout: 20))
-        app.tabBars.buttons["设置"].tap()
+        app.primaryDestination("设置").tap()
         let link = element("aiModelsSettingsLink")
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.tap()
