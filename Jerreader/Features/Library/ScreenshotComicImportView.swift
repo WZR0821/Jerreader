@@ -769,7 +769,7 @@ struct ScreenshotComicImportView: View {
     @State private var gridWidth: CGFloat = 360
     @State private var model = ScreenshotComicImportModel()
     @State private var editingPages = false
-    @State private var dragging: UUID?
+    @State private var dragging: ScreenshotGridDrag?
     /// 「N 页 · 从右往左」 under each screenshot comic pictures may go to.
     @State private var bookDetails: [UUID: String] = [:]
 
@@ -1033,7 +1033,7 @@ struct ScreenshotComicImportView: View {
 #if DEBUG
                 .accessibilityValue(ScreenshotComicUITest.testsFailedWrite ? model.entries.map {
                     String($0.picture.source.selectionIndex) + ($0.included ? "+" : "-")
-                }.joined(separator: ",") : "")
+                }.joined(separator: ",") + (dragging == nil ? "" : ",dragging") : "")
 #endif
             Text("长按拖动调整顺序，点一下切换收与不收。")
                 .font(.subheadline)
@@ -1130,13 +1130,16 @@ struct ScreenshotComicImportView: View {
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .opacity(dragging == entry.id ? 0.4 : 1)
+        .opacity(dragging?.entry == entry.id ? 0.4 : 1)
         .onDrag {
-            dragging = entry.id
-            return NSItemProvider(object: entry.id.uuidString as NSString)
+            let drag = ScreenshotGridDrag(entry: entry.id)
+            dragging = drag
+            return drag.provider { [binding = $dragging] in
+                if binding.wrappedValue == drag { binding.wrappedValue = nil }
+            }
         }
         .onDrop(
-            of: [UTType.text],
+            of: [ScreenshotGridDrag.type],
             delegate: ScreenshotReorderDropDelegate(target: entry.id, model: model, dragging: $dragging)
         )
         .accessibilityElement(children: .ignore)
@@ -1329,14 +1332,43 @@ private struct ScreenshotCropShade: View {
     }
 }
 
+/// performDrop does not run if the reorder has already moved the drop
+/// target away, or if the user cancels. The provider lives for the drag.
+/// Release its highlight even in those cases, without ending a later drag.
+private struct ScreenshotGridDrag: Equatable, Sendable {
+    static let type = UTType.utf8PlainText
+    let entry: UUID
+    let token = UUID()
+
+    private final class Lifetime: Sendable {
+        let finish: @MainActor @Sendable () -> Void
+        init(_ finish: @escaping @MainActor @Sendable () -> Void) { self.finish = finish }
+        deinit {
+            let action = finish
+            Task { @MainActor in action() }
+        }
+    }
+
+    func provider(onEnd: @escaping @MainActor @Sendable () -> Void) -> NSItemProvider {
+        let item = NSItemProvider()
+        let lifetime = Lifetime(onEnd)
+        item.registerDataRepresentation(forTypeIdentifier: Self.type.identifier, visibility: .ownProcess) {
+            [lifetime] complete in
+            withExtendedLifetime(lifetime) { complete(Data(entry.uuidString.utf8), nil) }
+            return nil
+        }
+        return item
+    }
+}
+
 /// The grid's drag to reorder: a picture dragged over another takes its place.
 private struct ScreenshotReorderDropDelegate: DropDelegate {
     let target: UUID
     let model: ScreenshotComicImportModel
-    @Binding var dragging: UUID?
+    @Binding var dragging: ScreenshotGridDrag?
 
     func dropEntered(info: DropInfo) {
-        guard let dragging, dragging != target else { return }
+        guard let dragging = dragging?.entry, dragging != target else { return }
         withAnimation(.snappy(duration: 0.22)) {
             model.move(dragging, to: target)
         }

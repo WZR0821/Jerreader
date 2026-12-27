@@ -46,7 +46,8 @@ final class JerreaderScreenshotComicUITests: XCTestCase {
         let reordered = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", swapped.joined(separator: ",")), object: summary
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [reordered], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [reordered], timeout: 5), .completed,
+                       "the grid must release its drag highlight after swapping, got \(order())")
         let edited = order()
         XCTAssertEqual(edited, swapped)
         XCTAssertEqual(edited.sorted(), before.sorted())
