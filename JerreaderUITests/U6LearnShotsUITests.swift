@@ -389,10 +389,19 @@ final class U6LearnShotsUITests: U6ShotsCase {
         }
     }
 
-    // Start with the same unfiltered fixture. Keep the two appearances of
-    // the history confirmation together within the normal per-test limit.
     func testNotebookHistoryFilter() {
+        checkNotebookHistoryFilter(inDarkMode: false)
+    }
+
+    func testDarkNotebookHistoryFilter() {
+        checkNotebookHistoryFilter(inDarkMode: true)
+    }
+
+    // Each appearance starts with the same unfiltered fixture and has its
+    // own normal XCTest time limit, including launch and cancellation.
+    private func checkNotebookHistoryFilter(inDarkMode: Bool) {
         eachAppearance {
+            guard dark == inDarkMode else { return }
             open("词句本")
             wait(element("notebook-filter-menu"), "notebook")
             if tap(element("notebook-filter-menu"), "filter menu"), tap(button("最近查过"), "最近查过") {
