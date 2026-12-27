@@ -408,7 +408,7 @@ struct VocabularyView: View {
         .frame(maxWidth: 960)
         .frame(maxWidth: .infinity)
         .scrollContentBackground(.hidden)
-        .contentMargins(.bottom, dockInset > 0 ? 25 : nil, for: .scrollContent)
+        .contentMargins(.bottom, dockInset > 0 ? dockInset + 25 : nil, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("notebook-words")
     }
@@ -660,7 +660,7 @@ struct VocabularyView: View {
         .frame(maxWidth: 960)
         .frame(maxWidth: .infinity)
         .scrollContentBackground(.hidden)
-        .contentMargins(.bottom, dockInset > 0 ? 25 : nil, for: .scrollContent)
+        .contentMargins(.bottom, dockInset > 0 ? dockInset + 25 : nil, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("notebook-sentences")
     }

@@ -60,7 +60,7 @@ struct LearningTodayView: View {
             }
             .padding(.horizontal, JerreaderTheme.pagePadding)
             .padding(.top, 8)
-            .padding(.bottom, dockInset > 0 ? 25 : 8)
+            .padding(.bottom, dockInset > 0 ? dockInset + 25 : 8)
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
         }

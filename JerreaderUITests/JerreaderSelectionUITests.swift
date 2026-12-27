@@ -225,6 +225,9 @@ final class JerreaderLearningUITests: XCTestCase {
         XCTAssertLessThanOrEqual(start.frame.maxY, barTop + 0.5)
         capture("ios-today-932")
         if settings.frame.maxY > barTop { app.swipeUp() }
+        let footer = app.frame.maxY - CGFloat(shorter) - settings.frame.maxY
+        print("TODAY-FOOTER space=\(footer) last=\(settings.frame) dock=\(barTop)")
+        XCTAssertGreaterThanOrEqual(footer, 107.5, "108 pt clear of the screen edge at rest")
         XCTAssertLessThanOrEqual(settings.frame.maxY, barTop + 0.5)
         XCTAssertTrue(settings.isHittable)
         XCTAssertLessThanOrEqual(last.frame.maxY, barTop + 0.5, "the notebook is clear of the dock")

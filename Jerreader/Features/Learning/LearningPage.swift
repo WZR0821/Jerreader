@@ -5,6 +5,7 @@ import UIKit
 /// Shared layout for the five learning tools: page margins of 20, paper
 /// cards, bounded reading width, lazy rows, on the canvas with its wash.
 struct LearningPage<Content: View>: View {
+    @Environment(\.phoneDockInset) private var dockInset
     var embedded = false
     var lazyRows = true
     @ViewBuilder var content: Content
@@ -22,7 +23,9 @@ struct LearningPage<Content: View>: View {
             rows
                 .padding(.horizontal, JerreaderTheme.pagePadding)
                 .padding(.top, JerreaderSpacing.md)
-                .padding(.bottom, JerreaderSpacing.xl + 1)
+                // The scroll view gets the system inset. Reserve the rest of
+                // the floating dock and 25 pt of clearance inside the content.
+                .padding(.bottom, dockInset + JerreaderSpacing.xl + 1)
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
         }
