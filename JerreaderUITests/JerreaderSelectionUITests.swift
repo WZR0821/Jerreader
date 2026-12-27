@@ -3601,11 +3601,22 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         if compactLandscape {
             let card = cardElement("translation-card-diagnostic")
             XCTAssertTrue(card.waitForExistence(timeout: 5))
-            if card.frame.width < 256 {
+            // The card can move from below the sentence to its side as the
+            // streamed translation arrives. Read the settled header, like measureSideCard.
+            let first = card.frame
+            let bounds = settledFrame(of: card)
+            let more = cardElement("translation-card-more")
+            XCTAssertTrue(more.waitForExistence(timeout: 5))
+            let close = app.buttons["关闭翻译"].firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            print("REVISION card \(first) -> \(bounds), more \(more.frame), close \(close.frame), source \(toggle.exists ? String(describing: toggle.frame) : "menu")")
+            attach("iphone-landscape-settled-header")
+            XCTAssertTrue(app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1).contains(bounds))
+            XCTAssertTrue(bounds.insetBy(dx: -1, dy: -1).contains(more.frame))
+            XCTAssertTrue(bounds.insetBy(dx: -1, dy: -1).contains(close.frame))
+            if bounds.width < 256 {
                 // ReaderCardHeaderMetrics moves 原文 into 更多 on narrow cards.
                 XCTAssertFalse(toggle.exists)
-                let more = cardElement("translation-card-more")
-                XCTAssertTrue(more.waitForExistence(timeout: 5))
                 more.tap()
                 toggle = app.buttons.matching(NSPredicate(
                     format: "identifier == %@ OR label == %@", "translation-menu-source-toggle", "展开原文"
