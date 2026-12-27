@@ -572,8 +572,22 @@ final class LibraryTests: XCTestCase {
         }
         func assertCompleteVerticalPages(prefix: String) async throws {
             let webView = try XCTUnwrap(allWebViews(in: controller?.navigator.view).first)
-            _ = try await webView.evaluateJavaScript("(() => { window.scrollTo(0, 0); return true; })()")
-            try await Task.sleep(for: .milliseconds(350))
+            // A font change preserves the current passage. A DOM scroll does
+            // not end that restoration, so walk back like a reader would.
+            func chapterOffset() async throws -> Double {
+                let value = try await webView.evaluateJavaScript("window.scrollX")
+                return try XCTUnwrap(value as? NSNumber).doubleValue
+            }
+            for _ in 0..<48 {
+                let before = try await chapterOffset()
+                if abs(before) < 0.5 { break }
+                controller?.navigateBackward()
+                try await Task.sleep(for: .milliseconds(600))
+                let after = try await chapterOffset()
+                if abs(after - before) < 0.5 { break }
+            }
+            let start = try await chapterOffset()
+            XCTAssertEqual(start, 0, accuracy: 0.5, "\(prefix) must start at the first vertical page")
             let firstPage = try await visibleCharacterIDs(prefix + "first")
             var allVisible = firstPage.0
             var pages = [firstPage.0]
