@@ -3165,9 +3165,12 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         let sheet = app.navigationBars["阅读与翻译"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 5))
         let swatch = app.buttons["\(title)背景"]
-        for _ in 0 ..< 4 {
-            if swatch.isHittable { break }
-            app.swipeUp()
+        // Drag within the settings sheet. A whole-app flick can start
+        // over the reader and can also send the swatches past the top.
+        for _ in 0..<6 where !swatch.isHittable {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.24))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0.25)
         }
         XCTAssertTrue(swatch.isHittable, "the \(title) swatch must be reachable")
         swatch.tap()
@@ -4214,7 +4217,13 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
     /// 外观模式 (2.0.1): 跟随系统 has to follow the system while the app is
     /// open, and 浅色 / 深色 have to hold against it. Only the setting's own
     /// parameters were checked before; this flips the simulator's appearance.
-    func testAppearanceModeFollowsOrHoldsAgainstTheSystem() {
+    func testAppearanceModeFollowsOrHoldsAgainstTheSystem() { checkAppearance(.system) }
+    func testExplicitLightSurvivesColdStartInDarkSystem() { checkAppearance(.light) }
+    func testExplicitDarkSurvivesColdStartInLightSystem() { checkAppearance(.dark) }
+
+    private enum AppearanceScenario { case system, light, dark }
+
+    private func checkAppearance(_ scenario: AppearanceScenario) {
         let device = XCUIDevice.shared
         let original = device.appearance
         addTeardownBlock { device.appearance = original }
@@ -4255,79 +4264,60 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
             waitForExpectations(timeout: 5)
         }
 
-        // Drive both transitions with the scene in the foreground, just as
-        // when the user changes appearance while the app is running.
-        setSystem(dark: false)
-        choose(followSystem)
-        let systemLight = app.readerCanvasBrightness()
-        attach("appearance-follow-system-light")
-        XCTAssertGreaterThan(systemLight, 0.7, "跟随系统 under a light system is light")
-
-        setSystem(dark: true)
-        Thread.sleep(forTimeInterval: 1.5)
-        let systemDark = app.readerCanvasBrightness()
-        attach("appearance-follow-system-dark")
-        // A control for the step above: the home screen shows whether the
-        // simulator itself went dark, whatever this app does. Then the app
-        // is brought back, which also reapplies the mode (scene phase).
-        device.press(.home)
-        Thread.sleep(forTimeInterval: 2)
-        let home = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        home.name = "appearance-home-screen-after-dark"
-        home.lifetime = .keepAlways
-        add(home)
-        app.activate()
-        XCTAssertTrue(app.navigationBars["界面主题"].waitForExistence(timeout: 8))
-        let systemDarkAfterReturn = app.readerCanvasBrightness()
-        attach("appearance-follow-system-dark-after-return")
-        // Capture both explicit modes and a cold start even if live
-        // propagation failed. All the brightness checks remain mandatory.
-        app.terminate()
-        openTheme()
-        XCTAssertTrue(followSystem.isSelected)
-        let coldDark = app.readerCanvasBrightness()
-        attach("appearance-system-cold-dark")
-
-        choose(light)
-        let liveHeldLight = app.readerCanvasBrightness()
-        attach("appearance-light-after-system-dark")
-        app.terminate()
-        openTheme()
-        XCTAssertTrue(light.isSelected)
-        let heldLight = app.readerCanvasBrightness()
-        attach("appearance-light-under-dark-system")
-
-        choose(followSystem)
-        let backToSystem = app.readerCanvasBrightness()
-        attach("appearance-returned-to-system")
-
-        choose(dark)
-        setSystem(dark: false)
-        let liveHeldDark = app.readerCanvasBrightness()
-        attach("appearance-dark-after-system-light")
-        app.terminate()
-        openTheme()
-        XCTAssertTrue(dark.isSelected)
-        let heldDark = app.readerCanvasBrightness()
-        attach("appearance-dark-under-light-system")
-
-        choose(followSystem)
-        let finalLight = app.readerCanvasBrightness()
-        attach("appearance-final-system-light")
-        app.terminate()
-        print("APPEARANCE-BRIGHTNESS live=\(systemDark) return=\(systemDarkAfterReturn) cold=\(coldDark) heldLight=\(heldLight) system=\(backToSystem) heldDark=\(liveHeldDark) coldHeldDark=\(heldDark) end=\(finalLight)")
-        XCTAssertGreaterThan(finalLight, 0.7)
-        XCTAssertGreaterThan(liveHeldLight, 0.7)
-        XCTAssertLessThan(liveHeldDark, 0.3)
-        XCTAssertLessThan(coldDark, 0.3)
-        XCTAssertLessThan(
-            systemDarkAfterReturn, 0.3,
-            "跟随系统 is dark once the app comes back (live: \(systemDark))"
-        )
-        XCTAssertLessThan(systemDark, 0.3, "跟随系统 must turn dark with the system, without a relaunch")
-        XCTAssertGreaterThan(heldLight, 0.7, "浅色 holds light while the system is dark")
-        XCTAssertLessThan(backToSystem, 0.3, "going back to 跟随系统 takes effect at once")
-        XCTAssertLessThan(heldDark, 0.3, "深色 holds dark while the system is light")
+        func check(_ name: String, dark: Bool) {
+            let brightness = app.readerCanvasBrightness()
+            attach(name)
+            print("APPEARANCE-BRIGHTNESS \(name)=\(brightness)")
+            XCTAssertGreaterThanOrEqual(brightness, 0, "Cannot read pixels for " + name)
+            if dark { XCTAssertLessThan(brightness, 0.3, name) }
+            else { XCTAssertGreaterThan(brightness, 0.7, name) }
+        }
+        defer { app.terminate() }
+        switch scenario {
+        case .system:
+            setSystem(dark: false)
+            choose(followSystem)
+            check("appearance-follow-system-light", dark: false)
+            setSystem(dark: true)
+            Thread.sleep(forTimeInterval: 1.5)
+            check("appearance-follow-system-dark", dark: true)
+            device.press(.home)
+            Thread.sleep(forTimeInterval: 2)
+            let home = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            home.name = "appearance-home-screen-after-dark"
+            home.lifetime = .keepAlways
+            add(home)
+            app.activate()
+            XCTAssertTrue(app.navigationBars["界面主题"].waitForExistence(timeout: 8))
+            check("appearance-follow-system-dark-after-return", dark: true)
+            app.terminate()
+            openTheme()
+            XCTAssertTrue(followSystem.isSelected)
+            check("appearance-system-cold-dark", dark: true)
+        case .light:
+            setSystem(dark: true)
+            choose(followSystem)
+            choose(light)
+            check("appearance-light-after-system-dark", dark: false)
+            app.terminate()
+            openTheme()
+            XCTAssertTrue(light.isSelected)
+            check("appearance-light-under-dark-system", dark: false)
+            choose(followSystem)
+            check("appearance-returned-to-system", dark: true)
+        case .dark:
+            setSystem(dark: true)
+            choose(followSystem)
+            choose(dark)
+            setSystem(dark: false)
+            check("appearance-dark-after-system-light", dark: true)
+            app.terminate()
+            openTheme()
+            XCTAssertTrue(dark.isSelected)
+            check("appearance-dark-under-light-system", dark: true)
+            choose(followSystem)
+            check("appearance-final-system-light", dark: false)
+        }
     }
 
     /// 2.0 opens a book from the shelf with the iOS 18 zoom transition, which
@@ -4415,7 +4405,7 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         XCTAssertTrue(allNovels.waitForExistence(timeout: 8))
         allNovels.tap()
         let folder = "批量整理测试"
-        let tag = "界面测试标签"
+        let tag = "标签" + String(UUID().uuidString.prefix(6))
         editSampleBook(folder: folder)
         let chip = app.buttons["\(folder)，1 本"]
         XCTAssertTrue(chip.waitForExistence(timeout: 5), "the folder shows on the shelf")
@@ -4428,26 +4418,30 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         batchEntry.tap()
         let batch = app.navigationBars["批量整理"]
         XCTAssertTrue(batch.waitForExistence(timeout: 5))
+        // Long-lived simulator stores also contain annotated sample books.
+        // Select the exact one in this folder before scrolling to the editor.
+        let row = app.collectionViews.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@ AND label CONTAINS %@", "Jerreader 测试书、", folder
+        )).firstMatch
+        for _ in 0..<12 where !row.exists || !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(row.isHittable, "the sample book is in the list")
+        row.tap() // its middle, where the row is blank
+        let selected = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: row)
+        wait(for: [selected], timeout: 3)
         let changesFolder = app.switches["修改文件夹"]
+        for _ in 0..<8 where !changesFolder.exists || !changesFolder.isHittable { app.swipeUp() }
         XCTAssertTrue(changesFolder.waitForExistence(timeout: 3))
         XCTAssertEqual(changesFolder.value as? String, "0", "修改文件夹 starts off")
         let addsTags = app.switches["追加标签"]
-        XCTAssertTrue(addsTags.exists)
+        for _ in 0..<5 where !addsTags.exists || !addsTags.isHittable { app.swipeUp() }
+        XCTAssertTrue(addsTags.isHittable)
         addsTags.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         XCTAssertEqual(addsTags.value as? String, "1", "追加标签 turns on")
         let tagField = app.textFields["标签，用逗号分隔"]
+        for _ in 0..<3 where !tagField.exists || !tagField.isHittable { app.swipeUp() }
         XCTAssertTrue(tagField.waitForExistence(timeout: 3))
         tagField.tap()
         tagField.typeText(tag)
-        let row = app.collectionViews.buttons
-            .matching(NSPredicate(format: "label CONTAINS %@", "测试书"))
-            .firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 3), "the sample book is in the list")
-        row.tap() // its middle, where the row is blank
-        // The row itself, not 已选择 1 本: with the keyboard up and more books
-        // on the shelf the form can scroll that header out of view.
-        let selected = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: row)
-        wait(for: [selected], timeout: 3)
         attach("batch-organize-tag-only")
         batch.buttons["应用"].tap()
         waitUntilGone(batch, timeout: 5, "应用 closes 批量整理")
@@ -4588,18 +4582,14 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
 
     private var sampleBookMenu: XCUIElement {
         app.buttons
-            .matching(NSPredicate(format: "label CONTAINS %@ AND label ENDSWITH %@", "测试书", "的更多操作"))
+            .matching(NSPredicate(format: "label == %@", "Jerreader 测试书的更多操作"))
             .firstMatch
     }
 
     /// Sets the sample book's folder in 管理书籍; with `removingTag`, first
     /// checks that the tag is there and then tries to clear the tags.
     ///
-    /// The clearing does not take yet: in run 20261122-005046 on iOS 18.2 the
-    /// tap left the cursor before the text, so the deletes removed nothing
-    /// and the tag stays on the sample book. Nothing asserts on it, but on a
-    /// simulator that has run this test before, "批量整理 added the tag" also
-    /// passes on the leftover tag.
+    /// A unique tag prevents a previous run's leftover from satisfying the check.
     private func editSampleBook(folder: String, removingTag tag: String? = nil) {
         let menu = sampleBookMenu
         XCTAssertTrue(menu.waitForExistence(timeout: 8), "the sample book is on the shelf")

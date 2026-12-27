@@ -52,7 +52,7 @@ final class JerreaderR2UITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = [
             "--jerreader-learning-ui-fixture", "--jerreader-learning-ui-empty",
-            "--jerreader-import-wrong-pick-ui-test",
+            "--jerreader-import-wrong-pick-ui-test", "-library.directoryMode", "NO",
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
             "-AppleInterfaceStyle", "Light", "-ApplePersistenceIgnoreState", "YES",
         ]
