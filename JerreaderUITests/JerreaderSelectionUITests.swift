@@ -2729,8 +2729,7 @@ final class JerreaderSelectionUITests: XCTestCase {
 
 /// 设置 and 学习 › 翻译 each fill the room between their bars exactly: the
 /// content is as tall as the room, nothing moves on a drag, and the last
-/// element ends just above the tab bar. Meant for the 440 × 956 iPhone 16 Pro
-/// Max, the tallest iPhone: `--jerreader-fixture-shorter` takes height off the
+/// element ends just above the tab bar. `--jerreader-fixture-shorter` takes height off the
 /// bottom of a page to stand in for a shorter phone. The AI model pages are
 /// checked on the way. Every sheet is cancelled, so nothing is saved.
 @MainActor
@@ -2817,7 +2816,7 @@ final class JerreaderOneScreenUITests: XCTestCase {
         showSettings()
         let title = app.navigationBars["设置"].frame.height
         assertOneScreen("settingsHome", last: settingsLast, gap: 4...16, "设置")
-        XCTAssertEqual(app.navigationBars["设置"].frame.height, title, accuracy: 0.5, "The large title stays large")
+        XCTAssertEqual(app.navigationBars["设置"].frame.height, title, accuracy: 0.5, "The storefront title stays fixed")
         attach("one-screen-settings")
         app.terminate()
     }
@@ -2835,11 +2834,12 @@ final class JerreaderOneScreenUITests: XCTestCase {
         app.terminate()
     }
 
-    // On the 16 Pro Max (956 points, 62 under the status bar) taking these
-    // off the bottom leaves the room of a 932-point phone with 59 (15 Pro Max,
-    // 16 Plus), of the 874-point 16 Pro with 62, and of the 852-point 16 with
-    // 59. One phone per test keeps each well inside its time allowance.
-    private func assertShorterPhoneGetsOneScreen(_ shorter: Int) {
+    // Account for the actual simulator. The 874 pt model also has a 3 pt
+    // taller status bar than the 932 and 852 pt models.
+    private func assertShorterPhoneGetsOneScreen(_ height: Int) {
+        let screen = Int(UIScreen.main.bounds.height.rounded())
+        let shorter = screen - (screen == 956 ? 62 : 59) - height + (height == 874 ? 62 : 59)
+        guard shorter >= 0 else { return XCTFail("Need a phone tall enough for \(height) pt") }
         launch(["--jerreader-fixture-shorter=\(shorter)"])
         assertOneScreen("standalone-translation-page", last: translateLast, gap: 12...24,
                         shorter: CGFloat(shorter), "翻译 −\(shorter)")
@@ -2851,11 +2851,11 @@ final class JerreaderOneScreenUITests: XCTestCase {
         app.terminate()
     }
 
-    func testOneScreenOn932PointPhone() { assertShorterPhoneGetsOneScreen(21) }
+    func testOneScreenOn932PointPhone() { assertShorterPhoneGetsOneScreen(932) }
 
-    func testOneScreenOn874PointPhone() { assertShorterPhoneGetsOneScreen(82) }
+    func testOneScreenOn874PointPhone() { assertShorterPhoneGetsOneScreen(874) }
 
-    func testOneScreenOn852PointPhone() { assertShorterPhoneGetsOneScreen(101) }
+    func testOneScreenOn852PointPhone() { assertShorterPhoneGetsOneScreen(852) }
 
     func testAIModelPagesListClaudeChatGPTAndDeepSeekFirst() {
         launch()

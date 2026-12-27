@@ -38,6 +38,7 @@ struct LearningHubView: View {
                         }
                     }
             }
+            .environment(\.phoneDockInset, 0)
         }
         .tint(JerreaderTheme.accent)
         .environment(\.learningTranslationSettings, translationSettings)

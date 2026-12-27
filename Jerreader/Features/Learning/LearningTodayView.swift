@@ -85,6 +85,7 @@ struct LearningTodayView: View {
         }
         .sheet(isPresented: $showAISetup) {
             NavigationStack { if let translationSettings { AIModelsView(store: translationSettings) } }
+                .environment(\.phoneDockInset, 0)
         }
         .task {
             while !Task.isCancelled {
@@ -129,6 +130,7 @@ struct LearningTodayView: View {
                 OrganizeSelection(before: cutoff) { book, keys, batches in
                     organizeTask = LearningServices.shared.automation?.organizeNow(bookID: book, before: cutoff, batches: batches, confirmed: keys)
                 }
+                .environment(\.phoneDockInset, 0)
             }
         }
         .jerreaderPaperCard(padding: 12, radius: JerreaderRadius.card)
@@ -714,6 +716,7 @@ struct RecentPracticePanel: View {
         }
         .sheet(item: $launch, onDismiss: refresh) { item in
             PracticeSession(launch: PracticeLaunch(sentences: item.sentences, reviewing: item.reviewing, locations: alternatives))
+                .environment(\.phoneDockInset, 0)
         }
     }
 

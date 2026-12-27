@@ -22,6 +22,19 @@ extension EnvironmentValues {
     @Entry var phoneDockInset: CGFloat = 0
 }
 
+// Lists receive the system inset, but a pushed page does not inherit
+// the presenting list's margins. Apply this once at each list itself.
+private struct PhoneDockListMargins: ViewModifier {
+    @Environment(\.phoneDockInset) private var dockInset
+    func body(content: Content) -> some View {
+        content.contentMargins(.bottom, dockInset > 0 ? dockInset + 25 : nil, for: .scrollContent)
+    }
+}
+
+extension View {
+    func phoneDockListMargins() -> some View { modifier(PhoneDockListMargins()) }
+}
+
 extension EnvironmentValues {
     var storeReducedMotion: Bool {
         #if DEBUG

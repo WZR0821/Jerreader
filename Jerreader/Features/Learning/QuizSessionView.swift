@@ -4,6 +4,7 @@ import SwiftUI
 /// 做题 (2.10.0 R3): one question at a time, the six types, 看提示 (counts as 模糊), 题有问题, 讲一下 after a wrong
 /// or hinted answer, and a summary. The reader chooses which mistakes to review.
 struct QuizSessionView: View {
+    @Environment(\.phoneDockInset) private var dockInset
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     let set: QuizSetRecord
@@ -43,7 +44,7 @@ struct QuizSessionView: View {
             }
             .padding(.horizontal, JerreaderTheme.pagePadding)
             .padding(.top, JerreaderSpacing.md)
-            .padding(.bottom, JerreaderSpacing.xl)
+            .padding(.bottom, dockInset > 0 ? dockInset + 25 : JerreaderSpacing.xl)
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
         }

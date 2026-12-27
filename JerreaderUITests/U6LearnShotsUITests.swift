@@ -57,6 +57,19 @@ final class U6LearnShotsUITests: U6ShotsCase {
         cancel()
     }
 
+    func testDockEndLearningDetails() throws {
+        open("词句本")
+        guard tap(text("食べる"), "食べる"), wait(element("word-status-menu"), "词条详情") else { return }
+        try checkDockEnd("词条详情")
+        open("练习")
+        guard tap(element("practice-quiz"), "AI 出题"), wait(element("quiz-source"), "出题设置") else { return }
+        try checkDockEnd("出题设置")
+        openEmpty()
+        guard tap(element("today-demo"), "看演示"), tap(element("today-suggestions-open"), "查看"),
+              wait(element("learning-suggestions"), "整理结果") else { return }
+        try checkDockEnd("整理结果")
+    }
+
     // MARK: 今天 and 练习 (L)
 
     // Keep the launch-heavy flows independent on a loaded simulator. Never

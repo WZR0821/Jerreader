@@ -68,7 +68,7 @@ private struct LearningReaderCoverModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content.fullScreenCover(item: $request) { request in
-            cover(request)
+            cover(request).environment(\.phoneDockInset, 0)
         }
     }
 

@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 /// A page that is exactly one screen tall whenever its content can be: the
 /// content is offered the height between the bars, so nothing scrolls or
@@ -9,61 +8,16 @@ struct OneScreenPage<Content: View>: View {
     var identifier: String
     /// One view. It is handed the size of the space between the bars.
     @ViewBuilder var content: (CGSize) -> Content
-    @Environment(\.dynamicTypeSize) private var typeSize
-    /// The top inset with the large title at full height, for each width and
-    /// text size the page has been shown at: the bars differ between them.
-    @State private var fullTops: [Bars: CGFloat] = [:]
-    @State private var fit = Fit(fits: true, collapsed: false)
-    @State private var scroll = ScrollAnchor.Handle()
-    @State private var settling: Task<Void, Never>?
-
     var body: some View {
         GeometryReader { proxy in
-            let bars = Bars(width: proxy.size.width, type: typeSize)
-            let top = proxy.safeAreaInsets.top
-            // A large title hands its height to the page as it collapses. The
-            // page is laid out for the title at full height all along: were it
-            // to grow with the collapsing title, a page a little too tall
-            // would come to fit halfway through a scroll, stop scrolling, and
-            // leave the title collapsed.
-            let fullTop = max(fullTops[bars] ?? 0, top)
-            let room = proxy.size.height - (fullTop - top)
+            // Both pages use the fixed, inline storefront bar. Remembering an
+            // earlier large-title inset also remembers the transient inset
+            // during a tab change and makes the shorter page bounce.
             ScrollView {
-                AtLeast(height: room) { content(CGSize(width: proxy.size.width, height: room)) }
-                    .background { ScrollAnchor(handle: scroll).allowsHitTesting(false).accessibilityHidden(true) }
+                AtLeast(height: proxy.size.height) { content(proxy.size) }
             }
-            // One screen under its large title does not move. Anything else
-            // bounces like any other page: once the title has collapsed, a
-            // page may be shorter than what shows, and a pull is the way to
-            // get the title back.
-            .scrollBounceBehavior(fit.fits && !fit.collapsed ? .basedOnSize : .always)
+            .scrollBounceBehavior(.basedOnSize)
             .accessibilityIdentifier(identifier)
-            .onChange(of: fullTop, initial: true) { fullTops[bars] = fullTop }
-            .onChange(of: bars) { fullTops[bars] = fullTop }
-            .onScrollGeometryChange(for: Fit.self) { geometry in
-                let gone = fullTop - geometry.contentInsets.top
-                return Fit(fits: geometry.contentSize.height <= geometry.containerSize.height - gone + 0.5,
-                           collapsed: gone > 0.5)
-            } action: { _, now in
-                fit = now
-            }
-            .onChange(of: fit.fits) { _, fits in
-                // A page that scrolled while the keyboard was up comes back to
-                // one screen with its large title still collapsed. iOS 18 does
-                // not always bring the title back by itself, so the page does
-                // it. It looks again for a little while: the keyboard going
-                // away moves the scroll view more than once.
-                settling?.cancel()
-                settling = nil
-                guard fits else { return }
-                settling = Task {
-                    for _ in 0..<10 {
-                        scroll.settle(under: fullTop)
-                        try? await Task.sleep(for: .milliseconds(60))
-                        if Task.isCancelled { return }
-                    }
-                }
-            }
             #if DEBUG
             .modifier(OneScreenProbe(identifier: identifier))
             #endif
@@ -72,76 +26,6 @@ struct OneScreenPage<Content: View>: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: OneScreenProbe.shorter) }
         #endif
     }
-}
-
-/// What decides how tall the bars above a page are.
-private struct Bars: Hashable {
-    var width: CGFloat, type: DynamicTypeSize
-}
-
-/// How a page stands in its scroll view.
-private struct Fit: Equatable {
-    /// The page is no taller than the room under the large title at full height.
-    var fits: Bool
-    /// The large title is collapsed, or partly so.
-    var collapsed: Bool
-}
-
-/// A view inside a page's scroll view, through which the page can reach it.
-private struct ScrollAnchor: UIViewRepresentable {
-    final class Handle {
-        fileprivate weak var view: UIView?
-
-        /// One step towards the content at rest under bars `top` points deep.
-        ///
-        /// While the large title is collapsed the bars are less deep than
-        /// that. The bar takes content a point lower than where it rests for
-        /// a pull: the title grows back to full and the bar takes the content
-        /// down with it. A try that changed nothing is undone by the next
-        /// step, so that the one after it can try again.
-        @MainActor func settle(under top: CGFloat) {
-            var next = view?.superview
-            while let current = next, !(current is UIScrollView) { next = current.superview }
-            // A finger on the page brings the title back by itself, and so
-            // does coming back to the page from another one.
-            guard let scroll = next as? UIScrollView, let window = scroll.window,
-                  !scroll.isTracking, !scroll.isDecelerating, isInFront(scroll) else { return }
-            let x = scroll.contentOffset.x, y = scroll.contentOffset.y, inset = scroll.adjustedContentInset.top
-            if inset < top - 0.5, y > -inset - 0.5 {
-                UIView.animate(withDuration: 0.3) {
-                    scroll.setContentOffset(CGPoint(x: x, y: -inset - 1), animated: false)
-                    // The bar grows here, inside the animation.
-                    window.layoutIfNeeded()
-                    let grown = scroll.adjustedContentInset.top
-                    if grown > inset + 0.5 { scroll.setContentOffset(CGPoint(x: x, y: -grown), animated: false) }
-                }
-            } else if abs(y + inset) > 0.5 {
-                scroll.setContentOffset(CGPoint(x: x, y: -inset), animated: false)
-            }
-        }
-
-        /// The page is the one showing in its navigation stack, and no push
-        /// or pop is under way.
-        @MainActor private func isInFront(_ scroll: UIScrollView) -> Bool {
-            var responder: UIResponder? = scroll
-            while let current = responder, !(current is UIViewController) { responder = current.next }
-            guard var page = responder as? UIViewController, let stack = page.navigationController else { return true }
-            guard stack.transitionCoordinator == nil else { return false }
-            while let parent = page.parent, parent !== stack { page = parent }
-            return stack.topViewController === page
-        }
-    }
-
-    var handle: Handle
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        handle.view = view
-        return view
-    }
-
-    func updateUIView(_ view: UIView, context: Context) { handle.view = view }
 }
 
 #if DEBUG

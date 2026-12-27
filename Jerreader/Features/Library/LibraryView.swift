@@ -514,6 +514,7 @@ struct LibraryView: View {
                     }
                 }
             }
+            .environment(\.phoneDockInset, 0)
         }
         .fullScreenCover(item: $readerSession, onDismiss: {
             // A translation can be newer than the last locator saved by Readium.
@@ -978,6 +979,7 @@ struct LibraryView: View {
             translationSettings: translationSettings
         )
         .id(session.id)
+        .environment(\.phoneDockInset, 0)
 
         if let source = session.coverSource, !reduceMotion {
             // The reader zooms out of the tapped cover and back into it on

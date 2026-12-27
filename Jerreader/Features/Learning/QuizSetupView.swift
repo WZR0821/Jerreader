@@ -251,6 +251,7 @@ struct QuizSetupView: View {
         .task(id: queuedAt) { await watch() }
         .sheet(isPresented: $showAISetup) {
             NavigationStack { if let translationSettings { AIModelsView(store: translationSettings) } }
+                .environment(\.phoneDockInset, 0)
         }
     }
 

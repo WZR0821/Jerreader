@@ -1080,6 +1080,7 @@ extension View {
     /// scrolling takes priority and only offer medium when it is usable.
     func jerreaderPageSheet(expandable: Bool = false) -> some View {
         modifier(JerreaderPageSheet(expandable: expandable))
+            .environment(\.phoneDockInset, 0)
     }
 
     /// Phone-sized initial stop, with an escape to full height for long text.

@@ -427,6 +427,7 @@ struct WordRecordCard: View {
 }
 
 struct WordRecordDetailView: View {
+    @Environment(\.phoneDockInset) private var dockInset
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
 
@@ -471,7 +472,7 @@ struct WordRecordDetailView: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, JerreaderTheme.pagePadding)
             .padding(.top, JerreaderSpacing.md)
-            .padding(.bottom, JerreaderSpacing.xxl)
+            .padding(.bottom, dockInset > 0 ? dockInset + 25 : JerreaderSpacing.xxl)
         }
         .background(JerreaderCanvasBackground())
         .navigationTitle("词条详情")

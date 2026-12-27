@@ -12,6 +12,43 @@ final class U6SettingsShotsUITests: U6ShotsCase {
         if let link { tap(element(link), link) }
     }
 
+    func testDockEndAppearanceAndReading() throws {
+        open("themeSettingsLink")
+        try checkDockEnd("界面主题", shotName: ("G02", "theme"))
+        back()
+        guard tap(element("readerDefaultsLink"), "默认阅读排版") else { return }
+        try checkDockEnd("默认阅读排版")
+    }
+
+    func testDockEndTranslationAndChildren() throws {
+        open("translationSettingsLink")
+        try checkDockEnd("翻译与 AI", shotName: ("G06", "translation"))
+        guard tap(button("离线资源"), "离线资源") else { return }
+        try checkDockEnd("离线资源")
+        back()
+        guard tap(element("learningAISettingsLink"), "学习与 AI") else { return }
+        try checkDockEnd("学习与 AI", shotName: ("G07", "learning-ai"))
+        open("translationSettingsLink", pins: ["translation.provider": "directAPI"])
+        guard tap(element("aiModelsLink"), "第二层 AI 大模型") else { return }
+        try checkDockEnd("翻译与 AI / AI 大模型")
+    }
+
+    func testDockEndModelsBackupAndPrivacy() throws {
+        open("aiModelsSettingsLink")
+        try checkDockEnd("AI 大模型")
+        back()
+        guard tap(element("backupSettingsLink"), "备份与恢复") else { return }
+        try checkDockEnd("备份与恢复")
+        back()
+        guard tap(element("privacySettingsLink"), "数据与隐私") else { return }
+        try checkDockEnd("数据与隐私", shotName: ("G17", "privacy"))
+    }
+
+    func testDockEndGuide() throws {
+        open("guideSettingsLink")
+        try checkDockEnd("操作指南", shotName: ("G18", "guide"))
+    }
+
     func testHomeThemeAndFonts() {
         eachAppearance {
             open(nil)

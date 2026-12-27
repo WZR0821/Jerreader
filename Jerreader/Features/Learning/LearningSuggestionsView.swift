@@ -57,6 +57,7 @@ struct LearningSuggestionsView: View {
                 .listRowBackground(StoreGroupPanel(top: true, bottom: true)) }
         }
         .listStyle(.grouped)
+        .phoneDockListMargins()
         .padding(.horizontal, JerreaderTheme.pagePadding)
         .scrollContentBackground(.hidden)
         .background(JerreaderCanvasBackground())

@@ -82,8 +82,9 @@ struct AIModelsView: View {
             // A sheet inherits the environment; its own stack is not 设置's.
             AddProviderView(store: store) { notice = $0; error = nil }
                 .environment(\.inSettingsStack, false)
+                .environment(\.phoneDockInset, 0)
         }
-        .sheet(isPresented: $showHelp) { AIHelpView() }
+        .sheet(isPresented: $showHelp) { AIHelpView().environment(\.phoneDockInset, 0) }
         .task { await ChatGPTPlanActions.sync(store: store) }
     }
 

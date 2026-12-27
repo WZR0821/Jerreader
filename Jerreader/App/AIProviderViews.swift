@@ -411,9 +411,11 @@ struct ProviderDetailView: View {
         }
         .sheet(isPresented: $showCredentials) {
             ProviderCredentialsEditor(store: store, entryID: entryID) { notice = $0; error = nil }
+                .environment(\.phoneDockInset, 0)
         }
         .sheet(isPresented: $showAddModel) {
             AddModelView(store: store, entryID: entryID) { notice = $0; error = nil }
+                .environment(\.phoneDockInset, 0)
         }
     }
 

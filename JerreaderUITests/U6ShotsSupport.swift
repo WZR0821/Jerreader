@@ -39,6 +39,53 @@ class U6ShotsCase: XCTestCase {
         XCTAssertTrue(misses.isEmpty, note)
     }
 
+    /// Finish with a second drag that no longer moves the list. Inspect one
+    /// accessibility snapshot, including footers outside the final cell.
+    func checkDockEnd(_ page: String, shotName: (String, String)? = nil) throws {
+        Thread.sleep(forTimeInterval: 0.8)
+        let screen = app.frame
+        var moved = false
+        var reachedEnd = false
+        for _ in 0..<32 {
+            if !scroll(distance: 0.52) {
+                reachedEnd = true
+                break
+            }
+            moved = true
+        }
+        XCTAssertTrue(reachedEnd, page)
+        let bead = element("home-bead")
+        if bead.exists && bead.isHittable { bead.tap() }
+        Thread.sleep(forTimeInterval: 0.6)
+        let dock = app.primaryTabStrip
+        XCTAssertTrue(dock.waitForExistence(timeout: 3), page)
+        let dockTop = dock.frame.minY
+        var nodes = try app.windows.firstMatch.snapshot().children
+        var last: [(CGFloat, String)] = []
+        while let item = nodes.popLast() {
+            let id = item.identifier
+            if id == "home-tabs" || id == "home-bead" || id.hasPrefix("dock-")
+                || item.elementType == .navigationBar || item.elementType == .tabBar { continue }
+            nodes.append(contentsOf: item.children)
+            let box = item.frame
+            guard box.height > 0, box.intersects(screen),
+                  [.cell, .staticText, .link, .button, .switch, .slider, .textField].contains(item.elementType)
+            else { continue }
+            last.append((box.maxY, String(item.label.prefix(14)) + " " + id))
+        }
+        last.sort { $0.0 > $1.0 }
+        let end = try XCTUnwrap(last.first, page)
+        let bottom = screen.maxY - end.0
+        print("DOCKEND \(page) scrolled=\(moved) bottom=\(bottom) dockTop=\(dockTop) last=\(last.prefix(3))")
+        if let (id, name) = shotName { shot(id, name, "dock-end") }
+        XCTAssertGreaterThan(dockTop, screen.midY, page)
+        XCTAssertGreaterThanOrEqual(dockTop - end.0, 24, page)
+        XCTAssertGreaterThanOrEqual(bottom, 107, page)
+        // A short page may end higher. A grouped list may have a small
+        // internal footer inset beyond the last accessible line of text.
+        if moved { XCTAssertLessThanOrEqual(bottom, 132, page) }
+    }
+
     // MARK: Launch
 
     /// The body once in light and once in dark.

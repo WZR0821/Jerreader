@@ -166,6 +166,7 @@ struct GrammarNoteEditor: View {
             }
             .scrollContentBackground(.hidden)
             .background(JerreaderCanvasBackground())
+            .environment(\.phoneDockInset, 0)
             .navigationTitle("保存语法")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

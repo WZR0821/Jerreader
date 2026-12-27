@@ -52,6 +52,7 @@ struct AppSettingsView: View {
                 .onAppear { sample = ReaderAppearanceDefaults.current() }
                 .padding(.horizontal, margin)
                 .padding(.top, size.width < 600 ? 16 : 0)
+                .padding(.bottom, dockInset)
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
             }
@@ -76,7 +77,6 @@ struct AppSettingsView: View {
                     }
                 }
                 .settingsTopFade()
-                .contentMargins(.bottom, dockInset > 0 ? 25 : nil, for: .scrollContent)
             }
         }
         .environment(\.inSettingsStack, true)
@@ -112,7 +112,7 @@ struct AppSettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(StorePanel(kind: .hero))
         .sensoryFeedback(.selection, trigger: themeColorRawValue)
-        .stretch(20)
+        .stretch(dockInset > 0 ? .infinity : 20)
     }
 
     private func windowBook(_ choice: JerreaderThemeColorChoice) -> some View {
@@ -1440,6 +1440,7 @@ private enum TranslationConnectionTestState: Equatable {
 }
 
 private struct StoreFontLicenses: View {
+    @Environment(\.phoneDockInset) private var dockInset
     private let fonts = [
         ("霞鹜文楷", "lxgw"), ("思源黑体", "notosanssc"), ("思源宋体", "notoserifsc")
     ]
@@ -1452,7 +1453,9 @@ private struct StoreFontLicenses: View {
                         ScrollView {
                             if let url = Bundle.main.url(forResource: "OFL_" + file, withExtension: "txt", subdirectory: "Storefront"),
                                let license = try? String(contentsOf: url, encoding: .utf8) {
-                                Text(verbatim: license).textSelection(.enabled).padding()
+                                Text(verbatim: license).textSelection(.enabled)
+                                    .padding([.top, .horizontal])
+                                    .padding(.bottom, dockInset > 0 ? dockInset + 25 : JerreaderSpacing.md)
                             }
                         }
                         .background(JerreaderCanvasBackground())
@@ -1557,6 +1560,7 @@ struct StoreSettingsList<Content: View>: View {
         }
         .listStyle(.grouped)
         .listSectionSpacing(18)
+        .phoneDockListMargins()
         .padding(.horizontal, JerreaderTheme.pagePadding)
     }
 }
