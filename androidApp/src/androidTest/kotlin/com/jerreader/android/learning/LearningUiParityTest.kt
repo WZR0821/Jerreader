@@ -1403,7 +1403,8 @@ class LearningUiParityTest {
             waitFor("书架"); capture("android-library")
             waitFor("全部小说"); waitFor("全部漫画"); waitFor("把第一本书放进来")
             waitFor("本机保存，不会上传"); waitFor("从备份恢复")
-            tap("书架更多操作"); waitFor("排序方式"); waitFor("批量整理小说")
+            tap("书架更多操作")
+            for (option in listOf("最近", "书名", "作者", "批量整理小说", "批量整理漫画")) waitFor(option)
             tap("最近")
             // As on iOS, "+" first asks for a format; the system picker then
             // accepts only that type and greys the other files out.
@@ -1603,6 +1604,26 @@ class LearningUiParityTest {
     // MARK: 学习页 (2.7.0, SPEC §5). The seed is LearningUiFixtureSeed: the same data as iOS LearningUIFixture, whose
     // numbers these tests expect too: 开始复习 · 5, 到期 1 · 新 4, 词句本 8 · 已掌握 1, and 新词 2 / 学习中 1 / 熟悉 1 / 已掌握 1.
 
+    // Locate an action under the requested book. On a short window only the
+    // first book's row of actions is initially in the accessibility tree.
+    private fun todayBookAction(title: String, label: String): AccessibilityNodeInfo {
+        reveal(title)
+        repeat(5) {
+            val row = find(title)?.let(::boundsOf)
+            if (row != null) {
+                val nextBook = if (title == "中日阅读练习") find("漫画练习")?.let(::boundsOf)?.top else null
+                val limit = nextBook ?: Int.MAX_VALUE
+                findAll(label).firstOrNull {
+                    val box = boundsOf(it)
+                    it.isVisibleToUser && !box.isEmpty && box.top >= row.bottom && box.bottom <= limit
+                }?.let { return it }
+            }
+            drag(.68f, .54f)
+        }
+        capture("android-today-missing-book-action")
+        error("Missing $label under $title")
+    }
+
     @Test fun fourTabsOpenOnTodayWithItsNumbers() {
         launch().use {
             waitFor("开始复习 · 5")
@@ -1616,24 +1637,38 @@ class LearningUiParityTest {
             assertNull(find("生词本")); assertNull(find("历史"))
             waitFor("到期 1 · 新 4")
             waitFor("今天已复习 0 张，共 5 张")
-            waitFor("中日阅读练习"); waitFor("漫画练习")
-            waitFor("待复习 1 · 词句 6"); waitFor("待复习 0 · 词句 2")
-            assertEquals("继续读 and 练这本 on each of the two books", 2, findAll("继续读").size)
-            assertEquals(2, findAll("练这本").size)
-            waitFor("新收 4")
+            for ((title, counts) in listOf("中日阅读练习" to "待复习 1 · 词句 6", "漫画练习" to "待复习 0 · 词句 2")) {
+                reveal(title)
+                reveal(counts)
+                todayBookAction(title, "继续读")
+                todayBookAction(title, "练这本")
+            }
+            reveal("新收 4")
             assertTrue("nothing was looked up in two places yet", findAll("查过多次", partial = true).isEmpty())
-            waitFor("词句本 8 · 已掌握 1")
+            reveal("词句本 8 · 已掌握 1")
             assertNull("the two kind buttons moved to 练习", find("词语 1"))
             capture("android-today")
         }
     }
 
     @Test fun todayFitsOneScreen() {
+        // As on iPhone, the short guide fits; the review box and two books
+        // may scroll, with the last action resting above the dock.
+        launch(empty = true).use {
+            waitFor("去书架")
+            if (windowHeightDp() >= 850f) assertOneScreen("去书架", last = "学习设置")
+            capture("android-today-short")
+        }
         launch().use {
-            waitFor("开始复习 · 5"); waitFor("词句本 8 · 已掌握 1")
-            // A window of about 932 dp holds 今天 without scrolling; a shorter one may scroll.
-            if (windowHeightDp() >= 850f) assertOneScreen("开始复习 · 5", last = "词句本 8 · 已掌握 1")
-            capture("android-today-one-screen")
+            assertTrue(waitFor("开始复习 · 5").isVisibleToUser)
+            capture("android-today-long")
+            reveal("词句本 8 · 已掌握 1")
+            reveal("学习设置")
+            scrollForward()
+            val last = waitFor("学习设置")
+            val gap = boundsOf(checkNotNull(instrumentation.uiAutomation.rootInActiveWindow)).bottom - boundsOf(last).bottom
+            assertTrue("settings behind the dock: $gap px", last.isVisibleToUser && gap >= 108 * instrumentation.targetContext.interfaceDensity - 1)
+            capture("android-today-end")
         }
     }
 
@@ -1679,8 +1714,7 @@ class LearningUiParityTest {
     @Test fun practiceOnlyThisBookAndOpeningTheSource() {
         launch().use {
             waitFor("开始复习 · 5")
-            // The books are listed by when they were opened: the comic is the second row.
-            tapNode(findAll("练这本")[1])
+            tapNode(todayBookAction("漫画练习", "练这本"))
             waitFor("《漫画练习》")
             waitFor("ドキドキ")
             assertNull("only this book's cards", find("食べる"))
@@ -2373,8 +2407,14 @@ class LearningUiParityTest {
             waitFor("在书或漫画里点译，收藏词或句子就能开始复习。只想练习，也可以用翻译缓存。")
             waitFor("看演示")
             assertNull("no source materials available", find("出题"))
-            assertTrue("an empty page has no review button", findAll("开始复习", partial = true).isEmpty())
             capture("android-empty-today")
+            // The guide also contains “开始复习”. Reject a stand-alone label, a
+            // counted title, or an actionable node containing those words.
+            assertFalse("an empty page has no review button", findAll("开始复习", partial = true).any { node ->
+                sequenceOf(node.text, node.contentDescription).filterNotNull().any { label ->
+                    label.toString().lineSequence().any { it.trimStart().startsWith("开始复习") }
+                } || generateSequence(node) { it.parent }.take(3).any { it.isClickable }
+            })
             tap("词句本"); waitFor("词语还是空的"); capture("android-empty-notebook")
             tap("句子与台词"); waitFor("还没有收藏的句子")
             tap("语法"); waitFor("还没有语法点或收藏。")

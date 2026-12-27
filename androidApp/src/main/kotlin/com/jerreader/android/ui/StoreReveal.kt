@@ -43,7 +43,14 @@ internal fun StoreReveal(textured: Boolean, apply: (AppThemeChoice) -> Unit, con
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val size = LocalWindowInfo.current.containerSize
-    val tablet = with(LocalDensity.current) { size.width.toDp().value >= 600 }
+    val displayDensity = LocalDensity.current
+    val tablet = with(displayDensity) { size.width.toDp().value >= 600 }
+    // The nested layer's DrawScope may delegate density back to itself after
+    // drawContent(). Resolve all dp dimensions outside the recording scope.
+    val startRadius = with(displayDensity) { 20.dp.toPx() }
+    val petalDrift = with(displayDensity) { 53.dp.toPx() }
+    val petalOffset = with(displayDensity) { Offset(4.dp.toPx(), 8.dp.toPx()) }
+    val petalSize = with(displayDensity) { Size(9.dp.toPx(), 17.dp.toPx()) }
     val dark = jerreaderPalette.isDark
     val reduced = LocalJerreaderReduceMotion.current
     val change: (AppThemeChoice, Offset) -> Unit = { choice, point ->
@@ -81,19 +88,22 @@ internal fun StoreReveal(textured: Boolean, apply: (AppThemeChoice) -> Unit, con
                     if (reduced) drawImage(image, alpha = 1f - progress.value)
                     else {
                         val end = hypot(max(center.x, this.size.width - center.x), max(center.y, this.size.height - center.y))
-                        val radius = 20.dp.toPx() + progress.value * (end - 20.dp.toPx())
+                        val radius = startRadius + progress.value * (end - startRadius)
                         val hole = Path().apply { addOval(Rect(center, radius)) }
                         clipPath(hole, ClipOp.Difference) { drawImage(image) }
                     }
                 }
-                accent?.let { glint(it, center, after.value) }
+                accent?.let { glint(it, center, after.value, petalDrift, petalOffset, petalSize) }
             }
             drawLayer(layer)
         }) { content() }
     }
 }
 
-private fun DrawScope.glint(theme: StoreTheme, point: Offset, t: Float) {
+private fun DrawScope.glint(
+    theme: StoreTheme, point: Offset, t: Float,
+    petalDrift: Float, petalOffset: Offset, petalSize: Size
+) {
     val alpha = sin(t * PI.toFloat()).coerceIn(0f, 1f)
     val width = size.width
     val height = size.height
@@ -105,10 +115,9 @@ private fun DrawScope.glint(theme: StoreTheme, point: Offset, t: Float) {
         }
         StoreTheme.WISTERIA -> repeat(11) { i ->
             val f = ((t - .022f * i) * 1.28f).coerceIn(0f, 1f)
-            val p = Offset(width * ((i * 7 % 11 + 1) / 12f) + f * 53.dp.toPx(), height * f * .77f)
+            val p = Offset(width * ((i * 7 % 11 + 1) / 12f) + f * petalDrift, height * f * .77f)
             rotate(f * 360, p) {
-                drawOval(Color(0xffdfc1ff).copy(.85f * sin(f * PI.toFloat()).coerceIn(0f, 1f)),
-                    p - Offset(4.dp.toPx(), 8.dp.toPx()), Size(9.dp.toPx(), 17.dp.toPx()))
+                drawOval(Color(0xffdfc1ff).copy(.85f * sin(f * PI.toFloat()).coerceIn(0f, 1f)), p - petalOffset, petalSize)
             }
         }
         else -> {
