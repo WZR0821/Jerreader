@@ -466,17 +466,81 @@ def without_peer(processes, peer):
     return "\n".join(" ".join(row) for row in rows if not allowed(row))
 
 
-def foreign_reason(owned_group=None, owned_cache=None, owned_groups=None, peer=None, allow_external_compile=False, allow_screenreader=False):
+# A separately approved, mutually exclusive successor to the Screenreader lane.
+MOJI_PHONE = "257CA420-1205-4C44-AAA2-32AC82711D53"
+
+
+def moji_phone_test(args):
+    """Match the test input and its single destination, never a log path."""
+    if (not DEVICE_TEST_ACTION.search(args) or OTHER_XCODE_ACTION.search(args)
+            or "Jerreader" in args or str(ROOT) + "/" in args):
+        return False
+    if len(re.findall(r"(?:^|\s)-destination(?=\s|=|$)", args)) != 1:
+        return False
+    if not re.search(r"(?:^|\s)-destination\s+(?:platform=iOS Simulator,)?id=" + MOJI_PHONE + r"(?=\s|$)", args, re.I):
+        return False
+    sources = re.findall(r"(?:^|\s)-(?:project|workspace|xctestrun)\s+(\S+)", args)
+    return bool(sources) and all(re.fullmatch(
+        r"Moji(?:\.xc(?:odeproj|workspace)|(?:_[^/]*)?\.xctestrun)", Path(source).name
+    ) for source in sources)
+
+
+class MojiActivity:
+    """Match only the approved external guest. Never give it to cleanup."""
+    android = False
+
+    def filter(self, processes):
+        self.android = False
+        rows = [row.split(None, 4) for row in processes.splitlines()]
+        guests = []
+        tests = []
+        for row in rows:
+            if len(row) != 5:
+                continue
+            pid, parent, group, name, args = row
+            if name == "xcodebuild" and moji_phone_test(args):
+                tests.append(pid)
+            if not (name.startswith("qemu-system") or name == "emulator"):
+                continue
+            # Both flags must be unique. An alias or an alternate port must
+            # not turn an unrelated guest into an exception.
+            parts = args.split()
+            if (parts.count("-avd") == parts.count("-port") == 1
+                    and re.search(r"(?:^|\s)-avd Moji_API36(?=\s|$)", args)
+                    and re.search(r"(?:^|\s)-port 5590(?=\s|$)", args)
+                    and not any(x.startswith(("@", "-ports", "-port=", "-avd=")) for x in parts)):
+                guests.append(row)
+        if len(tests) + len(guests) != 1:
+            return processes
+        if guests:
+            self.android = True
+            pid, _, group, name, args = guests[0]
+            # The SDK can create a short-lived shutdown helper. Require
+            # the live parent, same group, exact SDK executable and PID.
+            sdk = re.match(r"^(/.+/emulator)/qemu/darwin-x86_64/qemu-system-x86_64(?:-headless)? ", args)
+            if sdk and name.startswith("qemu-system"):
+                watchdog = [pid, group, "emulator", f"{sdk[1]}/emulator -kill {pid} -sleep 20"]
+                rows = [r for r in rows if r[1:] != watchdog]
+        else:
+            pid = tests[0]
+        return "\n".join(" ".join(r) for r in rows if r and r[0] != pid)
+
+
+def foreign_reason(owned_group=None, owned_cache=None, owned_groups=None, peer=None,
+                   allow_external_compile=False, allow_screenreader=False, moji=None):
     processes = read(["/bin/ps", "-axo", PROCESS_COLUMNS])
+    if moji is not None:
+        processes = moji.filter(processes)
     return foreign_work(external_processes(without_peer(processes, peer), owned_group, owned_groups),
                         owned_group, owned_cache,
                         idle_daemon=gradle_daemon_idle, allow_external_compile=allow_external_compile,
                         allow_screenreader=allow_screenreader)
 
 
-def check_foreign(owned_group=None, owned_cache=None, peer=None, allow_external_compile=False, allow_screenreader=False):
+def check_foreign(owned_group=None, owned_cache=None, peer=None,
+                  allow_external_compile=False, allow_screenreader=False, moji=None):
     owned_groups = set()
-    reason = foreign_reason(owned_group, owned_cache, owned_groups, peer, allow_external_compile, allow_screenreader)
+    reason = foreign_reason(owned_group, owned_cache, owned_groups, peer, allow_external_compile, allow_screenreader, moji)
     if reason:
         raise SafetyError(reason)
     return owned_groups
@@ -876,6 +940,12 @@ def options(argv, env):
         raise SafetyError("JERREADER_ALLOW_SCREENREADER_SIMULATOR must be 0 or 1")
     if screenreader == "1" and (mode not in ("test", "ui-test", "android-test") or paired or external_exception == "1"):
         raise SafetyError("Screenreader exception is only allowed for unpaired, monitored device tests")
+    moji = env.get("JERREADER_ALLOW_MOJI_SIMULATOR", "0")
+    if moji not in ("0", "1"):
+        raise SafetyError("JERREADER_ALLOW_MOJI_SIMULATOR must be 0 or 1")
+    if moji == "1" and (mode not in ("test", "ui-test", "android-test") or paired
+                        or screenreader == "1" or external_exception == "1"):
+        raise SafetyError("Moji requires a monitored device test without pairing or other device exceptions")
     external_compile = env.get("JERREADER_ALLOW_EXTERNAL_COMPILE", "0")
     if external_compile not in ("0", "1"):
         raise SafetyError("JERREADER_ALLOW_EXTERNAL_COMPILE must be 0 or 1")
@@ -949,6 +1019,8 @@ def options(argv, env):
         if not match and (destination or not extra["preview"]):
             raise SafetyError("set exactly one simulator destination: platform=iOS Simulator,id=<UDID>")
         udid = match[1].upper() if match else None
+        if moji == "1" and udid == MOJI_PHONE:
+            raise SafetyError("the Moji phone cannot be a Jerreader destination")
         if env.get("JERREADER_TEST_FILTER"):
             selections = env["JERREADER_TEST_FILTER"].split(",")
             if len(selections) > 8 or any(not re.fullmatch(target + r"/[A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)?", s) for s in selections):
@@ -960,6 +1032,8 @@ def options(argv, env):
         if (destination or not extra["preview"]) and not re.fullmatch(
                 r"platform=Android,serial=emulator-5580,avd=[A-Za-z0-9_-]+", destination):
             raise SafetyError("set one Android destination: platform=Android,serial=emulator-5580,avd=<AVD>")
+        if moji == "1" and destination and destination != "platform=Android,serial=emulator-5580,avd=" + PAIRED_AVD:
+            raise SafetyError("Moji exception requires the dedicated Jerreader Android guest")
         if paired and (env.get("JERREADER_ANDROID_GUEST_CORES", "2") != "2" or
                        destination and destination != "platform=Android,serial=emulator-5580,avd=" + PAIRED_AVD):
             raise SafetyError("paired Android tests require two cores and " + PAIRED_AVD)
@@ -973,7 +1047,7 @@ def options(argv, env):
                 udid=udid, destination=destination, dry=env.get("JERREADER_DRY_RUN") == "1",
                 queue_timeout=int(queue_timeout), simulator_keep=int(simulator_keep), android_scope=android_scope, android_variant=android_variant, gradle_continue=gradle_continue == "1", android_release_smoke=release_smoke == "1",
                 allow_high_load=load_exception == "1",
-                allow_screenreader=screenreader == "1",
+                allow_screenreader=screenreader == "1", allow_moji=moji == "1",
                 allow_external_compile=external_compile == "1",
                 allow_external_activity=external_exception == "1")
 
@@ -991,6 +1065,7 @@ class Supervisor:
         self.left_booted = False
         self.latest = None
         self.next_inventory_check = 0
+        self.moji = MojiActivity() if opts["allow_moji"] else None
         self.owned_groups = set()
         self.build_stamp = None
         self.started = time.monotonic()
@@ -1055,6 +1130,9 @@ class Supervisor:
                 str(others[0].get("name", "")).startswith("Screenreader") and
                 others[0]["udid"].upper() != self.opts["udid"]):
             return []
+        if (self.moji is not None and not self.moji.android and len(others) == 1
+                and others[0]["udid"].upper() == MOJI_PHONE and others[0].get("name") == "iPhone 17 Pro"):
+            return []
         return others
 
     def validate_destination(self, devices):
@@ -1062,8 +1140,8 @@ class Supervisor:
             target = next((d for d in devices if d["udid"].upper() == self.opts["udid"]), None)
             if not target:
                 raise SafetyError("the selected simulator is missing/unavailable")
-            if self.opts["allow_screenreader"] and not str(target.get("name", "")).startswith("Jerreader "):
-                raise SafetyError("Screenreader exception requires a named Jerreader destination")
+            if (self.opts["allow_screenreader"] or self.moji is not None) and not str(target.get("name", "")).startswith("Jerreader "):
+                raise SafetyError("external device exception requires a named Jerreader destination")
             if self.opts["paired"] and target.get("name") not in PAIRED_IOS:
                 raise SafetyError("paired Apple target must be the approved Jerreader iPhone or iPad")
 
@@ -1138,7 +1216,9 @@ class Supervisor:
         drop_simulator_lease()  # Taken: the detached reaper sees it gone and exits.
         if lease is None or time.time() > lease["expires"] + SIMULATOR_KEEP_GRACE:
             return
-        if self.opts["allow_screenreader"]:
+        if self.moji is not None and lease["udid"].upper() == MOJI_PHONE:
+            return
+        if self.opts["allow_screenreader"] or self.moji is not None:
             # A stale lease is not proof of ownership of an external device.
             if not any(d["udid"].upper() == lease["udid"] and str(d.get("name", "")).startswith("Jerreader ")
                        for d in self.devices()):
@@ -1228,13 +1308,16 @@ class Supervisor:
         else:
             cache = str(self.data / "SafeDerivedData") if group and not self.paired_android else None
             self.owned_groups.update(check_foreign(group, cache, self.peer(), self.opts["allow_external_compile"],
-                                                  self.opts["allow_screenreader"]))
+                                                  self.opts["allow_screenreader"], self.moji))
         check_devices = self.opts["udid"] or not self.opts["allow_external_activity"]
-        if check_devices and self.logdir and time.monotonic() >= self.next_inventory_check:
+        # With Moji, compare the whole Apple inventory with this same
+        # process sample on every poll, including a switch between guests.
+        if check_devices and self.logdir and (self.moji is not None or time.monotonic() >= self.next_inventory_check):
             unexpected = self.unexpected_devices(self.devices())
             if unexpected:
                 raise SafetyError("another simulator became active during validation")
-            self.next_inventory_check = time.monotonic() + (5 if self.opts["allow_external_compile"] or self.opts["allow_screenreader"] else 15)
+            frequent = self.opts["allow_external_compile"] or self.opts["allow_screenreader"] or self.moji is not None
+            self.next_inventory_check = time.monotonic() + (5 if frequent else 15)
         return sample
 
     def preflight(self):
@@ -1263,7 +1346,7 @@ class Supervisor:
             return reason
         if not self.opts["allow_external_activity"]:
             reason = foreign_reason(peer=self.peer(), allow_external_compile=self.opts["allow_external_compile"],
-                                    allow_screenreader=self.opts["allow_screenreader"])
+                                    allow_screenreader=self.opts["allow_screenreader"], moji=self.moji)
             if reason:
                 return reason
         elif not self.opts["udid"]:
@@ -2004,6 +2087,9 @@ def main(argv):
         if opts["allow_screenreader"]:
             say("Single-command exception: one Screenreader simulator and identified Screenreader work only; "
                 "inventory every 5s; no Jerreader pairing")
+        if opts["allow_moji"]:
+            say("Single-command exception: Moji iPhone 17 Pro or Moji_API36 port 5590, never both; "
+                "inventory every poll; no Screenreader or Jerreader pairing")
         if opts["allow_external_compile"]:
             say("Apple test: other projects' Swift/Xcode compilation allowed for this command only; "
                 "Gradle, other emulators and unapproved external devices or tests remain conflicts (inventory every 5s)")
@@ -2151,6 +2237,7 @@ def main(argv):
                            allow_high_load=supervisor.opts["allow_high_load"],
                            allow_external_activity=supervisor.opts["allow_external_activity"],
                            allow_screenreader=supervisor.opts["allow_screenreader"],
+                           allow_moji=supervisor.opts["allow_moji"],
                            allow_external_compile=supervisor.opts["allow_external_compile"],
                            paired_devices=opts["paired"], lock="android-device" if supervisor.paired_android else "host",
                            jobs=supervisor.opts["jobs"],

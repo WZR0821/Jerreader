@@ -960,7 +960,7 @@ def main():
         (output / ("android-" + label + "-windows.txt")).write_text(windows)
         (output / ("android-" + label + "-events.txt")).write_text(events)
         verify_guest_startup(windows, events)
-    inventory = subprocess.check_output([str(adb), "devices"], text=True)
+    inventory = subprocess.check_output([str(adb), "-s", serial, "devices"], text=True)
     if serial in inventory: raise RuntimeError("Selected emulator is already active; nothing was changed")
     with (output / "emulator.log").open("w") as stream:
         process = subprocess.Popen([str(emulator), "-avd", avd, "-port", "5580", "-read-only",
