@@ -992,7 +992,13 @@ final class JerreaderLearningUITests: XCTestCase {
         for filter in filters { XCTAssertFalse(element(filter).isSelected) }
         XCTAssertTrue(shows("将从收藏发送 8 条材料"))
         let preview = element("quiz-preview")
-        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        // Resetting the material list can scroll the form back to its
+        // beginning. A prefetched disclosure row may still exist below the dock.
+        for _ in 0 ..< 3 {
+            if preview.exists && preview.isHittable && preview.frame.maxY < app.primaryTabStrip.frame.minY - 48 { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(preview.waitForExistence(timeout: 5) && preview.isHittable)
         preview.tap()
         XCTAssertTrue(shows("释义　"))
         capture("ios-quiz-materials")
