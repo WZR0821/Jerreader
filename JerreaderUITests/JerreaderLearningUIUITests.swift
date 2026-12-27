@@ -233,11 +233,21 @@ final class JerreaderLearningUIUITests: XCTestCase {
         hint.tap()
         let optionsAfter = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'quiz-option-'")).count
         XCTAssertEqual(optionsBefore - optionsAfter, 2, "看提示 takes two wrong options away")
-        XCTAssertFalse(hint.isEnabled, "one hint per question")
+        // A used hint stays readable. Tap its screen position again and
+        // verify that the same two choices remain, including the answer.
+        XCTAssertTrue(hint.wait(for: \.label, toEqual: "已看提示", timeout: 4))
+        let options = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'quiz-option-'"))
+        let remaining = options.allElementsBoundByIndex.map(\.identifier)
+        let point = hint.frame
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: point.midX, dy: point.midY)).tap()
+        XCTAssertEqual(options.allElementsBoundByIndex.map(\.identifier), remaining, "one hint per question")
+        XCTAssertEqual(hint.label, "已看提示")
         XCTAssertTrue(element("quiz-option-0").exists, "the right option stays")
         attach("learning-quiz-session__s02-hint__ios")
         element("quiz-option-0").tap()
         XCTAssertTrue(element("quiz-result").waitForExistence(timeout: 3))
+        XCTAssertEqual(element("quiz-result").label, "答对了（使用了提示）")
         element("quiz-next").tap()
         // 2 填空：故意答错，应出现“讲一下”，点后出讲解（Mock）。
         element("quiz-option-1").tap()
