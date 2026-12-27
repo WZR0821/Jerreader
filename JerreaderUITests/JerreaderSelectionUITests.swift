@@ -2837,10 +2837,16 @@ final class JerreaderOneScreenUITests: XCTestCase {
     // Account for the actual simulator. The 874 pt model also has a 3 pt
     // taller status bar than the 932 and 852 pt models.
     private func assertShorterPhoneGetsOneScreen(_ height: Int) {
-        let screen = Int(UIScreen.main.bounds.height.rounded())
+        // The test runner can have a different screen from the app.
+        launch()
+        let screen = Int(app.windows.firstMatch.frame.height.rounded())
         let shorter = screen - (screen == 956 ? 62 : 59) - height + (height == 874 ? 62 : 59)
-        guard shorter >= 0 else { return XCTFail("Need a phone tall enough for \(height) pt") }
-        launch(["--jerreader-fixture-shorter=\(shorter)"])
+        guard shorter >= 0 else { return XCTFail("Need a phone tall enough for \(height) pt, got \(screen)") }
+        if shorter > 0 {
+            app.terminate()
+            launch(["--jerreader-fixture-shorter=\(shorter)"])
+        }
+        XCTAssertEqual(app.windows.firstMatch.frame.height, CGFloat(screen), accuracy: 0.5)
         assertOneScreen("standalone-translation-page", last: translateLast, gap: 12...24,
                         shorter: CGFloat(shorter), "翻译 −\(shorter)")
         attach("one-screen-translate-shorter-\(shorter)")
