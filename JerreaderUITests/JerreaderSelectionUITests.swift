@@ -5870,8 +5870,8 @@ final class JerreaderComicPageTranslationUITests: XCTestCase {
 
 @MainActor
 extension XCUIApplication {
-    /// The growing title field is exposed as a text view on iOS 26.
-    /// Match its actual value so the single-line author cannot stand in for it.
+    /// A growing field can expose either kind of editor. Match its value
+    /// so the single-line author cannot stand in for the title.
     func bookTitleEditor(displaying title: String) -> XCUIElement {
         let matches = NSPredicate(format: "value == %@", title)
         let multiline = textViews.matching(matches).firstMatch

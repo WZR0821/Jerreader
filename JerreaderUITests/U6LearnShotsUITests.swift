@@ -386,13 +386,26 @@ final class U6LearnShotsUITests: U6ShotsCase {
                 shot("N04", "notebook-know-all")
                 cancel()
             }
+        }
+    }
+
+    // Start with the same unfiltered fixture. Keep the two appearances of
+    // the history confirmation together within the normal per-test limit.
+    func testNotebookHistoryFilter() {
+        eachAppearance {
+            open("词句本")
+            wait(element("notebook-filter-menu"), "notebook")
             if tap(element("notebook-filter-menu"), "filter menu"), tap(button("最近查过"), "最近查过") {
                 pause()
                 shot("N01", "notebook-filter", "filtered", darkToo: true)
                 if tap(element("notebook-filter-menu"), "filter menu"), tap(button("清空历史"), "清空历史") {
-                    pause()
+                    let confirmation = app.descendants(matching: .any).matching(
+                        NSPredicate(format: "label CONTAINS %@", "清空查词历史")
+                    ).firstMatch
+                    guard wait(confirmation, "清空查词历史确认框") else { return }
                     shot("N05", "notebook-clear-history")
                     cancel()
+                    XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
                 }
             }
             if !dark, tap(element("notebook-filter-menu"), "filter menu"), tap(button("已忽略"), "已忽略") {
