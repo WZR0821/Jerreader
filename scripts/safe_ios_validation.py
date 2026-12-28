@@ -402,6 +402,8 @@ def screenreader_swift(args, frontend=False):
                                 "ScreenTranslateUITests") and all(
             re.search(r"/ScreenTranslate\.build/[^/]+/" + re.escape(module) + r"\.build/", out)
             for out in outputs)
+        test_directories = {"ScreenTranslateTests": ("ScreenTranslateCoreTests", "iOSTests"),
+                            "ScreenTranslateUITests": ("UITests",)}.get(module, ())
         copy_root = None
         for source in sources:
             if screenreader_build_path(source):
@@ -410,9 +412,15 @@ def screenreader_swift(args, frontend=False):
             if not path.is_absolute() or ".." in path.parts or not source.endswith(".swift"):
                 return False
             directories = [d for d in path.parents if d.name == module or (shared_app and d.name == "ScreenTranslate")]
-            if not directories or (copy_root is not None and directories[-1].parent != copy_root):
+            if directories:
+                source_root = directories[-1].parent
+            elif shared_app and path.parent.name in test_directories and path.parent.parent.name == "Tests":
+                source_root = path.parent.parent.parent
+            else:
                 return False
-            copy_root = directories[-1].parent
+            if copy_root is not None and source_root != copy_root:
+                return False
+            copy_root = source_root
         return True
     # Preserve the original module-only match. Core, package and extension
     # names on their own never authorize a new exception.
