@@ -341,6 +341,44 @@ def external_compile_only(name, args):
 SCREENREADER_NAME = r"(?:ScreenTranslate|Screenreader)"
 SCREENREADER_DERIVED = re.compile(
     r"/(?:读屏翻译/sim|ScreenreaderBuilds|DerivedData/" + SCREENREADER_NAME + r"-[a-z0-9]+)(?:/|$)")
+SCREENREADER_ROOTS = (Path("/fixture/Builds/读屏翻译"), Path.home() / "Documents/ChatGPT/识屏翻译")
+SCREENREADER_MODULE = re.compile(
+    SCREENREADER_NAME + r"(?:UI)?(?:Tests)?|ScreenTranslateCore(?:Tests|Package(?:Discovered)?Tests)?|"
+    r"TranslateProvider|TranslateShare")
+
+
+def screenreader_build_path(value):
+    path = Path(value)
+    return (path.is_absolute() and ".." not in path.parts and
+            (any(root in path.parents for root in SCREENREADER_ROOTS) or bool(SCREENREADER_DERIVED.search(value))))
+
+
+def screenreader_swift(args):
+    # SwiftPM passes sources directly to the frontend, through a file list
+    # to swiftc, and sometimes only identifies the final link by its output.
+    # Search paths, diagnostics, index stores and logs are not build identity.
+    words = args.split()
+    sources, outputs, modules = [], [], []
+    for previous, value in zip(words, words[1:]):
+        if previous == "-module-name":
+            modules.append(value)
+        elif previous in ("-o", "-emit-module-path", "-output-file-map", "-supplementary-output-file-map"):
+            outputs.append(value)
+        elif previous in ("-primary-file", "-filelist", "-primary-filelist"):
+            sources.append(value)
+        elif value.startswith("@/"):
+            sources.append(value[1:])
+        elif value.endswith(".swift") and previous not in (
+                "-I", "-F", "-L", "-index-store-path", "-module-cache-path", "-serialize-diagnostics-path"):
+            sources.append(value)
+    if any(not SCREENREADER_MODULE.fullmatch(module) for module in modules):
+        return False
+    if sources:
+        return all(screenreader_build_path(path) for path in sources)
+    # Preserve the original module-only match. Core, package and extension
+    # names on their own never authorize a new exception.
+    return (any(screenreader_build_path(path) for path in outputs) or
+            any(re.fullmatch(SCREENREADER_NAME + r"(?:UI)?(?:Tests)?", name) for name in modules))
 
 
 def screenreader_worker(name, args):
@@ -350,18 +388,18 @@ def screenreader_worker(name, args):
     if str(ROOT) + "/" in args or re.search(r"(?:^|[/\s])Jerreader(?:[./\s]|Tests|UITests|$)", args):
         return False
     if name != "xcodebuild":
-        return (external_compile_only(name, args) and
-                (bool(SCREENREADER_DERIVED.search(args)) or
-                 bool(re.search(r"(?:^|\s)-module-name " + SCREENREADER_NAME + r"(?:UI)?(?:Tests)?(?:\s|$)", args))))
+        return external_compile_only(name, args) and screenreader_swift(args)
     if OTHER_XCODE_ACTION.search(args) or not (DEVICE_TEST_ACTION.search(args) or COMPILE_ACTION.search(args)):
         return False
     # An explicit unrelated project takes precedence over paths in the same invocation.
+    if any(not SCREENREADER_MODULE.fullmatch(scheme) for scheme in re.findall(r"(?:^|\s)-scheme\s+(\S+)", args)):
+        return False
     sources = re.findall(r"(?:^|\s)-(?:project|workspace|xctestrun)\s+(\S+)", args)
     if sources:
         return all(re.fullmatch(SCREENREADER_NAME + r"(?:\.xc(?:odeproj|workspace)|(?:_[^/]*)?\.xctestrun)",
                                 Path(value).name) or
-                   (value.endswith(".xctestrun") and SCREENREADER_DERIVED.search(value)) for value in sources)
-    return any(SCREENREADER_DERIVED.search(path)
+                   (value.endswith(".xctestrun") and screenreader_build_path(value)) for value in sources)
+    return any(screenreader_build_path(path)
                for path in re.findall(r"(?:^|\s)-derivedDataPath\s+(\S+)", args))
 
 

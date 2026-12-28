@@ -86,6 +86,78 @@ class ScreenreaderCoexistence(unittest.TestCase):
             with self.subTest(process=process), patch.object(guard, "read", return_value=WORK+"\n130 2 130 "+process):
                 self.assertIsNotNone(guard.foreign_reason(allow_screenreader=True))
 
+    def test_core_copy_workers_and_package_link_require_the_opt_in(self):
+        # The SwiftPM driver uses a response file, the frontend has primary
+        # files, and the final link has no Swift source on its command line.
+        root = "/fixture/Builds/读屏翻译/core-验收"
+        build = root + "/build/x86_64-apple-macosx/debug"
+        commands = (
+            f"swift-frontend -frontend -c -primary-file {root}/src/ScreenTranslate/Core/APIClient.swift "
+            f"{root}/src/ScreenTranslate/Core/Appearance.swift -module-name ScreenTranslateCore",
+            f"swift-frontend -frontend -c {root}/src/Tests/ScreenTranslateCoreTests/Audit55BlocksProbeTests.swift "
+            f"-primary-file {root}/src/Tests/ScreenTranslateCoreTests/AuditCodeLine.swift "
+            "-module-name ScreenTranslateCoreTests",
+            f"swiftc -module-name ScreenTranslateCore -emit-dependencies -emit-module "
+            f"-emit-module-path {build}/Modules/ScreenTranslateCore.swiftmodule "
+            f"-output-file-map {build}/ScreenTranslateCore.build/output-file-map.json "
+            f"-parse-as-library -incremental -c @{build}/ScreenTranslateCore.build/sources",
+            f"swiftc -L {build} -o {build}/ScreenTranslateCorePackageTests.xctest/Contents/MacOS/"
+            "ScreenTranslateCorePackageTests -module-name ScreenTranslateCorePackageTests",
+        )
+        for command in commands:
+            process = "12753 12729 12729 " + command.split()[0] + " " + command
+            with self.subTest(command=command), patch.object(guard, "read", return_value=process):
+                self.assertIsNotNone(guard.foreign_reason())
+                self.assertIsNone(guard.foreign_reason(allow_screenreader=True))
+
+    def test_build_inputs_in_reader_roots_include_independent_copies(self):
+        for root in (str(Path.home() / "Documents/ChatGPT/识屏翻译"),
+                     "/fixture/Builds/读屏翻译/独立复验/55"):
+            for command in (
+                f"swift-frontend -frontend -emit-module {root}/ScreenTranslate/Core/APIClient.swift",
+                f"swiftc -filelist {root}/Build/TranslateShare.SwiftFileList -module-name TranslateShare",
+                f"swiftc -c @{root}/core-旧55/build/ScreenTranslateCore.build/sources",
+                f"swiftc -output-file-map {root}/Build/TranslateProvider.build/map.json",
+                f"xcodebuild -scheme ScreenTranslate -derivedDataPath {root}/sim-验收 build-for-testing",
+                f"xcodebuild test-without-building -xctestrun {root}/sim-验收/Build/Products/QA.xctestrun",
+            ):
+                with self.subTest(command=command):
+                    self.assertTrue(guard.screenreader_worker(command.split()[0], command))
+
+    def test_paths_are_scoped_to_project_inputs_and_outputs_not_incidental_options(self):
+        root = "/fixture/Builds/读屏翻译"
+        for command in (
+            "swiftc -module-name ScreenTranslateCore -c /tmp/Elsewhere.swift",
+            "swift-frontend -c /tmp/读屏翻译/core-验收/Other.swift",
+            f"swift-frontend -c {root}副本/Other.swift",
+            f"swiftc -c {root}/../Other/Main.swift",
+            f"swiftc -I {root}/core-验收/build -c /other/File.swift",
+            f"swift-frontend -index-store-path {root}/core-验收/index -module-name ScreenTranslateCore",
+            f"swiftc -module-name Other -c /tmp/Other.swift -o {root}/out",
+            f"swiftc -enable-testing /tmp/Other.swift -o {root}/out",
+            f"swiftc -I {root}/core-验收/NotAnInput.swift",
+            f"swiftc -primary-file /other/Other.swift {root}/core-验收/Core.swift",
+            f"swiftc -repl -o {root}/core-验收/out",
+            f"swiftc -module-name JerreaderTests -emit-module-path {root}/test.swiftmodule",
+            f"swiftc -c {guard.ROOT}/Source.swift -o {root}/out",
+            f"xcodebuild -project Other.xcodeproj -derivedDataPath {root}/sim-验收 build",
+            f"xcodebuild -project Jerreader.xcodeproj -derivedDataPath {root}/sim-验收 test",
+            f"xcodebuild -scheme Other -derivedDataPath {root}/sim-验收 test",
+            f"xcodebuild -resultBundlePath {root}/sim-验收/QA.xcresult test",
+            f"xcodebuild -derivedDataPath {root}/sim-验收 archive",
+            f"java org.gradle.wrapper.GradleWrapperMain -p {root}/core-验收",
+            f"emulator -avd Other -datadir {root}/device",
+        ):
+            process = "987 9 987 " + command.split()[0] + " " + command
+            with self.subTest(command=command), patch.object(guard, "read", return_value=process):
+                self.assertIsNotNone(guard.foreign_reason(allow_screenreader=True))
+
+    def test_recognized_copy_does_not_hide_a_second_unrelated_build(self):
+        path = "/fixture/Builds/读屏翻译/core-验收/src/ScreenTranslate/Core/APIClient.swift"
+        copy = f"12753 12729 12729 swift-frontend swift-frontend -c -primary-file {path}\n"
+        with patch.object(guard, "read", return_value=copy + "202 2 202 swiftc swiftc -c /other/Main.swift"):
+            self.assertIn("pid 202", guard.foreign_reason(allow_screenreader=True))
+
     def test_never_select_or_claim_a_screenreader_device(self):
         run = device()
         bad = dict(EXTERNAL, udid=UDID)
