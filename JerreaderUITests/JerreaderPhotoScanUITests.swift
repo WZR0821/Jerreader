@@ -146,9 +146,16 @@ final class JerreaderPhotoScanUITests: XCTestCase {
             // A small XCUI adjustment near the midpoint can leave the thumb at
             // zero. Check an actual edit before relying on the outer undo stack.
             let original = brightness.normalizedSliderPosition
-            let thumb = brightness.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            let darker = brightness.coordinate(withNormalizedOffset: CGVector(dx: 0.36, dy: 0.5))
-            thumb.press(forDuration: 0.18, thenDragTo: darker, withVelocity: .slow, thenHoldForDuration: 0.1)
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                // In the iPad sheet the short centre drag can press the knob
+                // without moving it. Drive the slider itself, as in the tone test.
+                XCTAssertTrue(brightness.isHittable)
+                brightness.adjust(toNormalizedSliderPosition: 0.28)
+            } else {
+                let thumb = brightness.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                let darker = brightness.coordinate(withNormalizedOffset: CGVector(dx: 0.36, dy: 0.5))
+                thumb.press(forDuration: 0.18, thenDragTo: darker, withVelocity: .slow, thenHoldForDuration: 0.1)
+            }
             let changed = brightness.normalizedSliderPosition
             XCTAssertLessThan(changed, original - 0.04)
             XCTAssertGreaterThan(changed, 0.15)
