@@ -12,6 +12,7 @@ import com.jerreader.shared.translation.MangaPageTranslationFailure
 import com.jerreader.shared.translation.MangaPageTranslationInput
 import com.jerreader.shared.translation.MangaPageTranslationPlan
 import com.jerreader.shared.translation.MangaPageTranslationPolicy
+import com.jerreader.shared.translation.ProviderFailureDetails
 import com.jerreader.shared.translation.TranslationFailure
 import com.jerreader.shared.translation.TranslationProviderMode
 import com.jerreader.shared.translation.TranslationRequest
@@ -160,7 +161,10 @@ class PageTranslationServiceTest {
         val failure = runCatching {
             ConfiguredTranslationService(deepSeek(), NoDeviceTranslation(), refused).translatePage(page(listOf("あ")), null)
         }.exceptionOrNull()
-        assertEquals(TranslationFailure.ProviderRejected("翻译服务返回错误：Authentication Fails"), failure)
+        // Provider messages can echo user text or credentials. Only expose the status
+        // while preserving the structured cause for the page translation policy.
+        assertEquals(TranslationFailure.ProviderRejected("翻译服务返回 HTTP 401。"), failure)
+        assertEquals(401, (failure?.cause as? ProviderFailureDetails)?.statusCode)
         assertEquals("A refusal is not retried", 1, refused.calls.size)
         // A refused key stops continuous translation, as on iOS (2.5.0).
         assertTrue(MangaPageTranslationPolicy.stopsContinuousTranslation(failure!!))
@@ -172,6 +176,7 @@ class PageTranslationServiceTest {
             ConfiguredTranslationService(deepSeek(), NoDeviceTranslation(), down).translatePage(page(listOf("あ")), null)
         }.exceptionOrNull()
         assertEquals(TranslationFailure.ProviderRejected("翻译服务返回 HTTP 503。"), unavailable)
+        assertEquals(503, (unavailable?.cause as? ProviderFailureDetails)?.statusCode)
         assertEquals(2, down.calls.size)
         assertFalse(MangaPageTranslationPolicy.stopsContinuousTranslation(unavailable!!))
         assertEquals("unavailable", MangaPageTranslationPolicy.failureCategory(unavailable))
