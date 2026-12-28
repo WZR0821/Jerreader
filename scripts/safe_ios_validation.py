@@ -830,6 +830,37 @@ def reap_simulator(udid, expires):
     return 0
 
 
+def android_test_batches(env):
+    """A fixed list for one owned guest, validated before taking the device lock."""
+    batches = [env.get("JERREADER_ANDROID_TEST_CLASSES", "").split(",")]
+    followup = env.get("JERREADER_ANDROID_FOLLOWUP_BATCHES")
+    if followup is not None:
+        try:
+            extra = json.loads(followup)
+        except (ValueError, TypeError) as exc:
+            raise SafetyError("Android follow-up batches must be a JSON array of selector arrays") from exc
+        if not isinstance(extra, list) or not extra:
+            raise SafetyError("missing Android follow-up batch")
+        batches.extend(extra)
+    seen, whole, classes = set(), set(), set()
+    for batch in batches:
+        if not isinstance(batch, list) or not 1 <= len(batch) <= 12 or any(
+                not isinstance(item, str) or not re.fullmatch(r"[a-z]+\.[A-Za-z0-9_]+(?:#[A-Za-z0-9_]+)?", item)
+                for item in batch):
+            raise SafetyError("JERREADER_ANDROID_TEST_CLASSES must list at most 12 package.Class[#method] names for scope classes")
+        if followup is None:
+            continue
+        for item in batch:
+            cls = item.split("#", 1)[0]
+            if item in seen or cls in whole or (cls == item and cls in classes):
+                raise SafetyError("duplicate or overlapping Android batch selector: " + item)
+            seen.add(item)
+            classes.add(cls)
+            if cls == item:
+                whole.add(cls)
+    return batches
+
+
 def named_device_tests(opts, env):
     if opts["mode"] in ("test", "ui-test"):
         return [item.split(":", 1)[1] for item in opts["filters"] if "/" in item]
@@ -837,7 +868,7 @@ def named_device_tests(opts, env):
         from android_device_validation import u6_round
         return u6_round(env)
     if opts["mode"] == "android-test" and opts["android_scope"] == "classes":
-        return env["JERREADER_ANDROID_TEST_CLASSES"].split(",")
+        return [name for batch in android_test_batches(env) for name in batch]
     return []
 
 
@@ -1002,10 +1033,16 @@ def options(argv, env):
     # JERREADER_ANDROID_TEST_CLASSES=reader.ReaderWindowTest,learning.LearningUiParityTest#aiModelsProvidersAndModels
     # JERREADER_ANDROID_PARITY_DISPLAY=1 runs them on the parity display (1080 x 2340 at 440 dpi) instead of 1206 x 2622 / 480.
     test_classes = env.get("JERREADER_ANDROID_TEST_CLASSES", "")
+    if "JERREADER_ANDROID_FOLLOWUP_BATCHES" in env:
+        if (mode != "android-test" or android_scope != "classes" or config != "Debug" or
+                destination != "platform=Android,serial=emulator-5580,avd=" + PAIRED_AVD or
+                env.get("JERREADER_ANDROID_GUEST_CORES", "2") != "2" or
+                env.get("JERREADER_ANDROID_CONTINUE_ON_FAILURE") != "1" or
+                env.get("JERREADER_ANDROID_RELEASE_SMOKE") == "1" or env.get("JERREADER_ANDROID_UPGRADE_FROM") or
+                env.get("JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY") == "1"):
+            raise SafetyError("Android follow-up batches require monitored Debug classes on the two-core QA guest")
     if android_scope == "classes":
-        names = test_classes.split(",")
-        if len(names) > 12 or any(not re.fullmatch(r"[a-z]+\.[A-Za-z0-9_]+(?:#[A-Za-z0-9_]+)?", name) for name in names):
-            raise SafetyError("JERREADER_ANDROID_TEST_CLASSES must list at most 12 package.Class[#method] names for scope classes")
+        android_test_batches(env)
     elif test_classes:
         raise SafetyError("JERREADER_ANDROID_TEST_CLASSES only applies to scope classes")
     if env.get("JERREADER_ANDROID_PARITY_DISPLAY", "0") not in ("0", "1") or (
@@ -2177,7 +2214,7 @@ def main(argv):
                 if testing:
                     say("other targets and unselected methods are deferred; actual use requires explicit simulator approval")
             elif opts["mode"] == "android-test":
-                say("device selection: " + opts["android_scope"] + " " + env.get("JERREADER_ANDROID_TEST_CLASSES", ""))
+                say("device selection: " + opts["android_scope"] + " " + ",".join(checked))
                 say("unselected tasks are deferred; actual use requires explicit simulator approval")
             say("preview only; no build, tests or simulator started")
             return 0
@@ -2291,7 +2328,7 @@ def main(argv):
                            target=opts["destination"], configuration=opts["config"],
                            filters=opts["filters"] if opts["mode"] in ("test", "ui-test") else [],
                            android_scope=opts["android_scope"] if opts["mode"] == "android-test" else None,
-                           android_classes=env.get("JERREADER_ANDROID_TEST_CLASSES", "").split(",") if opts["android_scope"] == "classes" else [],
+                           android_classes=named_device_tests(opts, env) if opts["android_scope"] == "classes" else [],
                            fixture=env.get("JERREADER_DEVICE_FIXTURE"),
                            private_inputs=private_inputs(env, named_device_tests(opts, env)),
                            data_root=str(supervisor.data), capacity=supervisor.capacity,

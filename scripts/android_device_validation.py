@@ -561,6 +561,21 @@ def verify_offline_guest(command):
     if airplane != "1" or wifi != "0":
         raise RuntimeError("Offline guest preparation was not confirmed; tests were not launched")
 
+def prepare_followup_batch(command, process, check_startup, number):
+    """Reset only this run's two packages, keeping the owned guest and the same instrumentation APKs."""
+    if process.poll() is not None:
+        raise RuntimeError("The owned Android guest exited between batches")
+    issue = guard.unsafe(guard.health(), starting=True)
+    if issue:
+        raise RuntimeError(issue)
+    verify_offline_guest(command)
+    check_startup("batch-" + str(number))
+    for package in ("com.jerreader.android.test", "com.jerreader.android"):
+        if command(["shell", "pm", "clear", package]).strip() != "Success":
+            raise RuntimeError("Could not reset temporary Android batch data: " + package)
+    verify_offline_guest(command)
+
+
 def clean_temporary_test_apps(command):
     # Called only after creating our owned read-only guest. A base AVD can hold
     # a newer Jerreader; replacing its temporary overlay avoids downgrades and
@@ -886,6 +901,14 @@ def main():
     if output.parent != (guard.inputs.data_root(ROOT) / "SafeValidationLogs").resolve():
         raise RuntimeError("Unexpected report directory")
     serial, avd = match.groups()
+    batches = guard.android_test_batches(os.environ) if scope == "classes" else []
+    # Never take ownership of an already running guest. Group boundaries are
+    # offsets in the same ordered, uniquely numbered instrumentation reports.
+    boundaries = {}
+    offset = 0
+    for number, batch in enumerate(batches, 1):
+        boundaries[offset] = number
+        offset += len(batch)
     cores = guest_cores(os.environ)
     sdk = guard.inputs.device_tools(ROOT, os.environ)
     adb = sdk / "platform-tools/adb"
@@ -917,6 +940,8 @@ def main():
     if photo_folder and (scope != "classes" or not photo_folder.is_dir()):
         raise RuntimeError("The real photos need scope classes and an existing folder")
     def command(args, timeout=60):
+        if len(batches) > 1 and process.poll() is not None:
+            raise RuntimeError("The owned Android guest exited; refusing to address another process")
         kind = ("instrument" if args[:3] == ["shell", "am", "instrument"] else
                 "evidence" if args[:1] in (["pull"], ["exec-out"]) else
                 "installation" if args[:1] == ["install"] else
@@ -1117,7 +1142,7 @@ def main():
             # Scope "classes": the classes (or Class#method) named in JERREADER_ANDROID_TEST_CLASSES, in that order,
             # one process each as in "ui" (the entry already checked the names); a real book, when given, is pushed
             # once for all of them and removed at the end.
-            named = os.environ.get("JERREADER_ANDROID_TEST_CLASSES", "").split(",") if scope == "classes" else []
+            named = [name for batch in batches for name in batch]
             ui_classes = SCREEN_CLASSES if scope == "screens" else UI_CLASSES if scope in ("full", "ui") else named
             if scope == "u6":
                 ui_classes = u6_round(os.environ)
@@ -1138,6 +1163,13 @@ def main():
                 book_extra += ["-e", "jerreaderPhotoDir", PHOTO_DIR_DEVICE_PATH]
             try:
                 for index, test_class in enumerate(ui_classes):
+                    if len(batches) > 1 and index in boundaries:
+                        number = boundaries[index]
+                        if index:
+                            prepare_followup_batch(command, process, check_guest_startup, number)
+                        batch_started = time.monotonic()
+                        print("Android batch %d/%d, first task %d, owned guest pid %d" %
+                              (number, len(batches), index + 1, process.pid), flush=True)
                     font = "1.5" if test_class.endswith(LARGE_FONT_UI_CLASSES) else "1.0"
                     started = time.monotonic()
                     changed = prepare_font(command, font)
@@ -1157,6 +1189,9 @@ def main():
                         if continue_on_failure and class_results[-1][-1] != "ok":
                             raise RuntimeError("First screenshot task failed")
                         review_first_screenshots(output)
+                    if len(batches) > 1 and (index + 1 in boundaries or index + 1 == len(ui_classes)):
+                        timing("batch-complete", batch_started, batch=number, guest_pid=process.pid,
+                               last_task=index + 1, selectors=batches[number - 1])
             finally:
                 if named_book:
                     try: command(["shell", "rm", "-f", REAL_RUBY_DEVICE_PATH], timeout=30)

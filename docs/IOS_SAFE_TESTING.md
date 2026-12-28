@@ -8,6 +8,14 @@
 
 这台 Intel Mac 曾在“编译后立即启动 iOS 18.2 模拟器”时出现 134.94 的系统负载，并有 WindowServer watchdog 历史。降低并发、分开编译和运行能让机器保持可用；用户态监测拦不住显示驱动卡死，也不能用一次成功推算长期成功率。
 
+## 2026-12-28 安卓连续批次
+
+默认仍执行一批。获准连续跑时，首批用 `JERREADER_ANDROID_TEST_CLASSES`，后续批次在同一条命令传 `JERREADER_ANDROID_FOLLOWUP_BATCHES='[["reader.BookTest#second"],["reader.OtherTest"]]'`（示意名称）。开机前一次核对所有选择器和材料，每批 1–12 项，跨批不得重复或同时选择整类和该类的方法。
+
+- 仅支持 `android-test` 的 Debug `classes`、`JERREADER_ANDROID_CONTINUE_ON_FAILURE=1` 和两核 JerreaderQA_API35_20261007（5580）。不接受已开机的设备，不接受 Release、升级或外部活动豁免。各批共用同一组显示参数、材料和已检验的 APK。
+- 安全入口全程持锁并监测，只复用自己本次启动的只读虚拟机。换批前检查原进程、启动内存、离线状态与 ANR，只清除临时层内两个测试相关包的数据，再确认离线。需共享状态的步骤必须留在同一批。
+- 各项报告和截图按原顺序连续编号，`device-times.jsonl` 另记每批边界和进程号。单项和整个阶段时限不随批次增加，安全中止及最后一批结束仍走原清理流程。
+
 ## 2026-12-23 用户指定的单台苹果设备与安卓配对例外
 
 2026-12-24 起，无论是否配对，苹果设备 `test` 和 `ui-test` 都拒绝 `JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY=1`。单独允许外部编译时仍需等其他苹果模拟器关闭。读屏的单次例外见下文。排队、开机和运行中都要核对完整设备清单。下文曾给设备测试使用此开关的记录只供追溯。
