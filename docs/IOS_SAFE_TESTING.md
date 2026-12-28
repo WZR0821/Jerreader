@@ -8,6 +8,14 @@
 
 这台 Intel Mac 曾在“编译后立即启动 iOS 18.2 模拟器”时出现 134.94 的系统负载，并有 WindowServer watchdog 历史。降低并发、分开编译和运行能让机器保持可用；用户态监测拦不住显示驱动卡死，也不能用一次成功推算长期成功率。
 
+## 2026-12-28 读屏 251 复验期间的单次配对
+
+仅本轮读屏复验，用户允许读鼠的两台测试设备与指定读屏设备共存。每条获准命令同时传 `JERREADER_PAIRED_DEVICES=1` 和 `JERREADER_PAIRED_SCREENREADER_251=1`，默认关闭，复验结束即停用。旧的读屏单机开关仍不能与配对叠加。
+
+- 只限 `test`、`ui-test`、`android-test`。保留两把锁，读鼠只用原两核 5580 和指定的 15 Pro Max 或 iPad Pro 11 M1 之一。每次监测核实设备名称与完整 ID。外部仅限 Screenreader QA 251 New（510EFF90…）。读鼠不会获取、清理其设备或进程。
+- 只识别可确认来源的读屏工作，外部 Xcode 驱动最多一个，运行测试必须明确指定该设备。仍拦截其他工程、额外模拟器和外部 Gradle。两项编译上限、30 秒进程监测、内存与磁盘检查、时限、单独运行手势与性能项目、显示异常立即停机规则不变。
+- 报告中 `paired_screenreader` 单独记录这次选择。不得写入全局环境或当成后续版本的常规安排。
+
 ## 2026-12-28 安卓连续批次
 
 默认仍执行一批。获准连续跑时，首批用 `JERREADER_ANDROID_TEST_CLASSES`，后续批次在同一条命令传 `JERREADER_ANDROID_FOLLOWUP_BATCHES='[["reader.BookTest#second"],["reader.OtherTest"]]'`（示意名称）。开机前一次核对所有选择器和材料，每批 1–12 项，跨批不得重复或同时选择整类和该类的方法。

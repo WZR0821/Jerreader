@@ -28,6 +28,14 @@ MODES = {"doctor", "host-test", "android", "android-test"} | IOS_BUILDS
 PAIRED_APPLE = {"build", "analyze", "test", "ui-test", "host-test"}
 PAIRED_AVD = "JerreaderQA_API35_20261007"
 PAIRED_IOS = {"Jerreader iPhone 15 Pro Max", "Jerreader iPad Pro 11 M1"}
+# Only for the explicitly authorized Screenreader 251 verification. The
+# ordinary pairing and unpaired Screenreader switches remain mutually exclusive.
+QA_251 = "510EFF90-CD1C-4BA9-9522-01F43ADD0A8E"
+QA_251_NAME = "Screenreader QA 251 New"
+PAIR_251_TARGETS = {
+    "4C5E40DF-1E49-4D1C-BD46-DF574558AD28": "Jerreader iPhone 15 Pro Max",
+    "BA4C40FD-7232-4708-AA7A-631964BE030E": "Jerreader iPad Pro 11 M1",
+}
 POLL_SECONDS = 5
 COOL_SECONDS = 30
 COOL_TIMEOUT = 300
@@ -422,8 +430,18 @@ def screenreader_worker(name, args):
                for path in re.findall(r"(?:^|\s)-derivedDataPath\s+(\S+)", args))
 
 
-def foreign_work(processes, owned_group=None, owned_cache=None, idle_daemon=None, allow_external_compile=False, allow_screenreader=False):
+def qa251_destination(args):
+    # One explicit target. Never infer the test destination from the output,
+    # xctestrun name, or the absence of another booted simulator.
+    return (len(re.findall(r"(?:^|\s)-destination(?=\s|=|$)", args)) == 1
+            and bool(re.search(r"(?:^|\s)-destination\s+(?:platform=iOS Simulator,)?id=" +
+                               QA_251 + r"(?=\s|$)", args, re.I)))
+
+
+def foreign_work(processes, owned_group=None, owned_cache=None, idle_daemon=None,
+                 allow_external_compile=False, allow_screenreader=False, paired_screenreader=False):
     idle_daemon = idle_daemon or (lambda pid: False)
+    external_driver = False
     for line in processes.splitlines():
         fields = line.strip().split(None, 3)
         if len(fields) < 4:
@@ -438,7 +456,11 @@ def foreign_work(processes, owned_group=None, owned_cache=None, idle_daemon=None
             continue
         if name == "xcodebuild" and XCODEBUILD_QUERY.search(args) and not DEVICE_TEST_ACTION.search(args):
             continue
-        if allow_screenreader and screenreader_worker(name, args):
+        if (allow_screenreader or paired_screenreader) and screenreader_worker(name, args):
+            if paired_screenreader and name == "xcodebuild":
+                if external_driver or (DEVICE_TEST_ACTION.search(args) and not qa251_destination(args)):
+                    return "unapproved or additional Screenreader driver (pid " + pid + ")"
+                external_driver = True
             continue
         if allow_external_compile and external_compile_only(name, args):
             continue
@@ -602,22 +624,23 @@ def screenreader_exits(processes):
 
 
 def foreign_reason(owned_group=None, owned_cache=None, owned_groups=None, peer=None,
-                   allow_external_compile=False, allow_screenreader=False, moji=None):
+                   allow_external_compile=False, allow_screenreader=False, moji=None, paired_screenreader=False):
     processes = read(["/bin/ps", "-axo", PROCESS_COLUMNS])
-    if allow_screenreader:
+    if allow_screenreader or paired_screenreader:
         processes = screenreader_exits(processes)
     if moji is not None:
         processes = moji.filter(processes)
     return foreign_work(external_processes(without_peer(processes, peer), owned_group, owned_groups),
                         owned_group, owned_cache,
                         idle_daemon=gradle_daemon_idle, allow_external_compile=allow_external_compile,
-                        allow_screenreader=allow_screenreader)
+                        allow_screenreader=allow_screenreader, paired_screenreader=paired_screenreader)
 
 
 def check_foreign(owned_group=None, owned_cache=None, peer=None,
-                  allow_external_compile=False, allow_screenreader=False, moji=None):
+                  allow_external_compile=False, allow_screenreader=False, moji=None, paired_screenreader=False):
     owned_groups = set()
-    reason = foreign_reason(owned_group, owned_cache, owned_groups, peer, allow_external_compile, allow_screenreader, moji)
+    reason = foreign_reason(owned_group, owned_cache, owned_groups, peer, allow_external_compile,
+                            allow_screenreader, moji, paired_screenreader)
     if reason:
         raise SafetyError(reason)
     return owned_groups
@@ -1061,6 +1084,10 @@ def options(argv, env):
         raise SafetyError("external compilation is only allowed for unpaired, monitored Apple tests")
     if paired and (mode not in PAIRED_APPLE | {"android-test"} or external_exception == "1"):
         raise SafetyError("pair only monitored Apple work and Android device tests; no external activity exception")
+    qa251 = env.get("JERREADER_PAIRED_SCREENREADER_251", "0")
+    if qa251 not in ("0", "1") or (qa251 == "1" and
+            (not paired or mode not in ("test", "ui-test", "android-test") or load_exception != "0")):
+        raise SafetyError("Screenreader 251 requires explicitly paired, monitored device tests only")
     target = "JerreaderUITests" if mode == "ui-test" else "JerreaderTests"
     filters = ["-only-testing:" + target]
     destination = env.get("JERREADER_SIMULATOR_DESTINATION", "")
@@ -1133,6 +1160,8 @@ def options(argv, env):
         if not match and (destination or not extra["preview"]):
             raise SafetyError("set exactly one simulator destination: platform=iOS Simulator,id=<UDID>")
         udid = match[1].upper() if match else None
+        if qa251 == "1" and udid not in PAIR_251_TARGETS:
+            raise SafetyError("Screenreader 251 pairing requires a designated Jerreader Apple device")
         if moji == "1" and udid == MOJI_PHONE:
             raise SafetyError("the Moji phone cannot be a Jerreader destination")
         if env.get("JERREADER_TEST_FILTER"):
@@ -1161,7 +1190,7 @@ def options(argv, env):
                 udid=udid, destination=destination, dry=env.get("JERREADER_DRY_RUN") == "1",
                 queue_timeout=int(queue_timeout), simulator_keep=int(simulator_keep), android_scope=android_scope, android_variant=android_variant, gradle_continue=gradle_continue == "1", android_release_smoke=release_smoke == "1",
                 allow_high_load=load_exception == "1",
-                allow_screenreader=screenreader == "1", allow_moji=moji == "1",
+                allow_screenreader=screenreader == "1", paired_screenreader=qa251 == "1", allow_moji=moji == "1",
                 allow_external_compile=external_compile == "1",
                 allow_external_activity=external_exception == "1")
 
@@ -1239,6 +1268,15 @@ class Supervisor:
                 if lease and lease.get("pair_root") == str(ROOT) and time.time() <= lease["expires"] + SIMULATOR_KEEP_GRACE:
                     allowed = lease["udid"]
         # Never filter the Apple inventory down to just the destination.
+        if self.opts["paired_screenreader"]:
+            if allowed and allowed not in PAIR_251_TARGETS:
+                raise SafetyError("invalid Jerreader paired device identity")
+            active = [d for d in devices if d["state"] != "Shutdown"]
+            if len({d["udid"].upper() for d in active}) != len(active):
+                raise SafetyError("duplicate active simulator identity")
+            return [d for d in active if not (
+                (d["udid"].upper() == allowed and d.get("name") == PAIR_251_TARGETS.get(allowed)) or
+                (d["udid"].upper() == QA_251 and d.get("name") == QA_251_NAME))]
         others = [d for d in devices if d["state"] != "Shutdown" and d["udid"].upper() != allowed]
         if (self.opts["allow_screenreader"] and len(others) == 1 and
                 str(others[0].get("name", "")).startswith("Screenreader") and
@@ -1254,6 +1292,8 @@ class Supervisor:
             target = next((d for d in devices if d["udid"].upper() == self.opts["udid"]), None)
             if not target:
                 raise SafetyError("the selected simulator is missing/unavailable")
+            if self.opts["paired_screenreader"] and target.get("name") != PAIR_251_TARGETS.get(self.opts["udid"]):
+                raise SafetyError("Screenreader 251 pairing requires matching Jerreader name and ID")
             if (self.opts["allow_screenreader"] or self.moji is not None) and not str(target.get("name", "")).startswith("Jerreader "):
                 raise SafetyError("external device exception requires a named Jerreader destination")
             if self.opts["paired"] and target.get("name") not in PAIRED_IOS:
@@ -1327,6 +1367,13 @@ class Supervisor:
         if self.paired_android:
             return  # Only the host lock owner may claim or stop an Apple guest.
         lease = read_simulator_lease()
+        if self.opts["paired_screenreader"] and lease:
+            # Even a stale or forged lease must not make the external guest ours.
+            identifier = lease["udid"].upper()
+            if identifier not in PAIR_251_TARGETS or not any(
+                    d["udid"].upper() == identifier and d.get("name") == PAIR_251_TARGETS[identifier]
+                    for d in self.devices()):
+                return
         drop_simulator_lease()  # Taken: the detached reaper sees it gone and exits.
         if lease is None or time.time() > lease["expires"] + SIMULATOR_KEEP_GRACE:
             return
@@ -1422,11 +1469,13 @@ class Supervisor:
         else:
             cache = str(self.data / "SafeDerivedData") if group and not self.paired_android else None
             self.owned_groups.update(check_foreign(group, cache, self.peer(), self.opts["allow_external_compile"],
-                                                  self.opts["allow_screenreader"], self.moji))
+                                                  self.opts["allow_screenreader"], self.moji,
+                                                  paired_screenreader=self.opts["paired_screenreader"]))
         check_devices = self.opts["udid"] or not self.opts["allow_external_activity"]
         # With Moji, compare the whole Apple inventory with this same
         # process sample on every poll, including a switch between guests.
-        if check_devices and self.logdir and (self.moji is not None or time.monotonic() >= self.next_inventory_check):
+        if check_devices and self.logdir and (self.moji is not None or self.opts["paired_screenreader"]
+                                              or time.monotonic() >= self.next_inventory_check):
             unexpected = self.unexpected_devices(self.devices())
             if unexpected:
                 raise SafetyError("another simulator became active during validation")
@@ -1460,7 +1509,8 @@ class Supervisor:
             return reason
         if not self.opts["allow_external_activity"]:
             reason = foreign_reason(peer=self.peer(), allow_external_compile=self.opts["allow_external_compile"],
-                                    allow_screenreader=self.opts["allow_screenreader"], moji=self.moji)
+                                    allow_screenreader=self.opts["allow_screenreader"], moji=self.moji,
+                                    paired_screenreader=self.opts["paired_screenreader"])
             if reason:
                 return reason
         elif not self.opts["udid"]:
@@ -2195,7 +2245,10 @@ def main(argv):
     try:
         opts = options(argv, os.environ)
         if opts["paired"]:
-            say("paired devices: monitored Jerreader Apple lane + two-core Android 5580 only")
+            say("paired devices: monitored Jerreader Apple lane + two-core Android 5580")
+        if opts["paired_screenreader"]:
+            say("Single-command exception: also allow one exact Screenreader QA 251 New; "
+                "verify name, ID and complete inventory at every poll")
         if opts["allow_high_load"]:
             say("explicit session exception: the settle wait between simulator/emulator phases ignores load; serial lock and other checks remain active")
         if opts["allow_screenreader"]:
@@ -2351,6 +2404,7 @@ def main(argv):
                            allow_high_load=supervisor.opts["allow_high_load"],
                            allow_external_activity=supervisor.opts["allow_external_activity"],
                            allow_screenreader=supervisor.opts["allow_screenreader"],
+                           paired_screenreader=supervisor.opts["paired_screenreader"],
                            allow_moji=supervisor.opts["allow_moji"],
                            allow_external_compile=supervisor.opts["allow_external_compile"],
                            paired_devices=opts["paired"], lock="android-device" if supervisor.paired_android else "host",
