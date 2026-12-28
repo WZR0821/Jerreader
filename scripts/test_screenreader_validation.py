@@ -196,6 +196,23 @@ class ScreenreaderCoexistence(unittest.TestCase):
             with self.subTest(proc=proc), patch.object(guard, "read", return_value=proc):
                 self.assertIsNotNone(guard.foreign_reason(allow_screenreader=True))
 
+    def test_extensions_share_the_app_sources_only_in_matching_xcode_target(self):
+        root = "/fixture/Builds/读屏翻译/verification/ios/Build/Intermediates.noindex"
+        for module in ("TranslateShare", "TranslateProvider"):
+            path = f"{root}/ScreenTranslate.build/Debug-iphonesimulator/{module}.build/Objects-normal/x86_64"
+            args = (f"swift-frontend -frontend -c /tmp/qa/ScreenTranslate/Core/APIClient.swift "
+                    f"-primary-file /tmp/qa/{module}/Entry.swift -module-name {module} "
+                    f"-supplementary-output-file-map {path}/supplementaryOutputs-14 -o {path}/StageWords.o")
+            for sample in (args, args.replace(f"/{module}/Entry.swift", "/ScreenTranslate/Core/StageWords.swift")):
+                self.assertTrue(guard.screenreader_worker("swift-frontend", sample))
+            for bad in (args.replace("/qa/ScreenTranslate/", "/qa/Other/"),
+                        args.replace("/qa/ScreenTranslate/", "/other/ScreenTranslate/"),
+                        args.replace("ScreenTranslate.build", "Other.build"),
+                        args.replace(module + ".build", "Other.build"),
+                        args.replace("-module-name " + module, "-module-name Other"),
+                        args + " /tmp/Other/Injected.swift", args + " -o /tmp/unrelated.o"):
+                self.assertFalse(guard.screenreader_worker("swift-frontend", bad), bad)
+
     def test_official_swiftpm_copy_needs_consistent_live_ancestry(self):
         # Shape of the independently staged 251 build. The process locale can
         # show an exited worker as <defunct> rather than (swift-frontend).

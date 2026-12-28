@@ -395,12 +395,24 @@ def screenreader_swift(args, frontend=False):
         # directory in every copied source as well as a dedicated output root.
         if len(modules) != 1 or not outputs or not all(map(screenreader_build_path, outputs)):
             return False
+        # The sharing/provider extensions compile the app's shared sources.
+        # Require Xcode's matching extension output within ScreenTranslate.build.
+        module = modules[0]
+        shared_app = module in ("TranslateShare", "TranslateProvider", "ScreenTranslateTests",
+                                "ScreenTranslateUITests") and all(
+            re.search(r"/ScreenTranslate\.build/[^/]+/" + re.escape(module) + r"\.build/", out)
+            for out in outputs)
+        copy_root = None
         for source in sources:
+            if screenreader_build_path(source):
+                continue
             path = Path(source)
-            if not screenreader_build_path(source) and not (
-                    path.is_absolute() and ".." not in path.parts and modules[0] in path.parts[:-1]
-                    and source.endswith(".swift")):
+            if not path.is_absolute() or ".." in path.parts or not source.endswith(".swift"):
                 return False
+            directories = [d for d in path.parents if d.name == module or (shared_app and d.name == "ScreenTranslate")]
+            if not directories or (copy_root is not None and directories[-1].parent != copy_root):
+                return False
+            copy_root = directories[-1].parent
         return True
     # Preserve the original module-only match. Core, package and extension
     # names on their own never authorize a new exception.
