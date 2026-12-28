@@ -175,6 +175,12 @@ final class JerreaderWindowUITests: XCTestCase {
 
     // MARK: Opening windows
 
+    // The iPad long-press test saves a highlight at the first text point.
+    // Keep its note in the library, but tap plain text for the window checks.
+    private var unmarkedPadSample: [String] {
+        UIDevice.current.userInterfaceIdiom == .pad ? ["--jerreader-unmarked-sample"] : []
+    }
+
     /// Points on the first page's text, in the upper half and away from the
     /// page-turn edges. One can fall between lines; several are tried.
     private static let textPoints: [(CGFloat, CGFloat)] = [
@@ -331,7 +337,7 @@ final class JerreaderWindowUITests: XCTestCase {
 
     func testWordWindowMeaningsSelectPartOfThemselves() {
         executionTimeAllowance = 180
-        launch(quickTranslation: false)
+        launch(quickTranslation: false, extra: unmarkedPadSample)
         tapWord()
         let meanings = element("word-window-meanings")
         XCTAssertTrue(meanings.waitForExistence(timeout: 5), "the word has a local meaning")
@@ -744,7 +750,7 @@ final class JerreaderWindowUITests: XCTestCase {
         executionTimeAllowance = 300
         continueAfterFailure = false
         for word in [false, true] {
-            launch(quickTranslation: !word)
+            launch(quickTranslation: !word, extra: unmarkedPadSample)
             if word { tapWord() } else { translateASentence() }
             let card = element(word ? "word-window" : "translation-card-diagnostic")
             XCTAssertTrue(card.waitForExistence(timeout: 10))
@@ -847,7 +853,7 @@ final class JerreaderWindowUITests: XCTestCase {
 
     func testOpacityInMoreIsTheSliderOfTheReadingSettings() {
         executionTimeAllowance = 180
-        launch(quickTranslation: true, extra: ["--jerreader-paper-comparison", "--jerreader-trace-opening"])
+        launch(quickTranslation: true, extra: ["--jerreader-paper-comparison", "--jerreader-trace-opening"] + unmarkedPadSample)
         translateASentence()
         recordOpening("u5-opening-trace")
         let more = app.buttons["更多翻译操作"]
