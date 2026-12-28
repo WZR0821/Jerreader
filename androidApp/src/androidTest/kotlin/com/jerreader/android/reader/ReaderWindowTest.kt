@@ -1101,6 +1101,15 @@ class ReaderWindowTest {
                     assertTrue(findNode { it.says("加入生词本") } == null)
                     click(activity, "详细")
                     waitUntil("unknown word detail", activity) { activity.contextualLookupOpenForTesting }
+                    // The offline lookup shows a separate alert above the detail sheet.
+                    val unavailable = checkNotNull(com.jerreader.shared.lexical.LexicalLookupFailure.ServiceUnavailable.message)
+                    waitForNode("offline lookup alert", activity) { it.says("无法完成查词") }
+                    waitForNode("offline lookup reason", activity) { it.says(unavailable) }
+                    capture("word-location-unavailable")
+                    click(activity, "好")
+                    waitForNode("detail retained after alert", activity) { it.says("语境查词") }
+                    waitForNode("unknown query retained", activity) { it.isEditable && it.says(word) }
+                    assertTrue(findNode { it.says("无法完成查词") } == null)
                     capture("word-location-detail")
                     back()
                     waitUntil("detail dismissed", activity) { !activity.contextualLookupOpenForTesting }
