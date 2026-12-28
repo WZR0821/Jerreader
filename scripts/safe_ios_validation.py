@@ -461,7 +461,7 @@ def qa251_destination(args):
 def foreign_work(processes, owned_group=None, owned_cache=None, idle_daemon=None,
                  allow_external_compile=False, allow_screenreader=False, paired_screenreader=False):
     idle_daemon = idle_daemon or (lambda pid: False)
-    external_driver = False
+    reader_build = reader_test = False
     for line in processes.splitlines():
         fields = line.strip().split(None, 3)
         if len(fields) < 4:
@@ -478,9 +478,16 @@ def foreign_work(processes, owned_group=None, owned_cache=None, idle_daemon=None
             continue
         if (allow_screenreader or paired_screenreader) and screenreader_worker(name, args):
             if paired_screenreader and name == "xcodebuild":
-                if external_driver or (DEVICE_TEST_ACTION.search(args) and not qa251_destination(args)):
-                    return "unapproved or additional Screenreader driver (pid " + pid + ")"
-                external_driver = True
+                # An existing xctestrun can be running on 251 while another
+                # copy is compiled. Plain 'test' occupies both slots.
+                if DEVICE_TEST_ACTION.search(args):
+                    if reader_test or not qa251_destination(args):
+                        return "unapproved or additional Screenreader test (pid " + pid + ")"
+                    reader_test = True
+                if COMPILE_ACTION.search(args) or re.search(r"(?:^|\s)test(?=\s|$)", args):
+                    if reader_build:
+                        return "another compiler/build is running (pid " + pid + ")"
+                    reader_build = True
             continue
         if allow_external_compile and external_compile_only(name, args):
             continue

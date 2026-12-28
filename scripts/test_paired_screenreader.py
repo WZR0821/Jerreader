@@ -120,16 +120,19 @@ class PairedScreenreaderVerification(unittest.TestCase):
                     with self.assertRaises(guard.SafetyError):
                         run.unexpected_devices([QA])
 
-    def test_single_known_driver_and_precise_test_target(self):
+    def test_single_known_build_and_precise_separate_test_target(self):
         build = "62 1 62 xcodebuild xcodebuild -project ScreenTranslate.xcodeproj build-for-testing"
         worker = "63 62 63 swift-frontend swift-frontend -c /tmp/读屏翻译/sim/Source.swift"
-        for good in (CONTROLLER, CONTROLLER.replace("-destination id=", "-destination platform=iOS Simulator,id="),
-                     build + "\n" + worker, worker):
+        existing = CONTROLLER.replace("-destination id=", "-destination platform=iOS Simulator,id=")
+        for good in (CONTROLLER, existing, build + "\n" + worker, worker,
+                     build + "\n" + worker + "\n" + existing, existing + "\n" + build):
             with patch.object(guard, "read", return_value=good):
                 self.assertIsNone(guard.foreign_reason(paired_screenreader=True))
         for bad in (CONTROLLER.split(" -destination")[0], CONTROLLER + " -destination id=" + PHONE,
                     CONTROLLER + " -destination=id=" + PHONE, CONTROLLER.replace(guard.QA_251, PHONE),
-                    CONTROLLER.replace("ScreenTranslate", "Other"), CONTROLLER + "\n" + build,
+                    CONTROLLER.replace("ScreenTranslate", "Other"), CONTROLLER + "\n" + existing,
+                    existing.replace("test-without-building", "test") + "\n" + build,
+                    build + "\n" + existing + " build", build + "\n" + existing + "\n" + CONTROLLER,
                     build + "\n" + build.replace("62", "64"), build + "\n71 1 71 java GradleWrapperMain",
                     build + "\n72 1 72 swiftc swiftc -c /other/Main.swift", build + "\n73 1 73 emulator emulator -port 5590",
                     worker + "\n80 1 80 xcodebuild xcodebuild -scheme Jerreader build"):
