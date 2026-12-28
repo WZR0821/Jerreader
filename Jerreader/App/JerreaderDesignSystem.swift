@@ -358,6 +358,34 @@ private struct SegmentPan: UIGestureRecognizerRepresentable {
     }
 }
 
+/// A single native target for a segment inside a page that is still loading.
+/// Keep control tracking and the parent's pan recognizer in UIKit. A pan
+/// cancels the press, and a normal release sends just one primary action.
+private struct SegmentControl: UIViewRepresentable {
+    let title: String
+    let selected: Bool
+    let choose: () -> Void
+
+    final class Control: UIButton {
+        var choose: (() -> Void)?
+        @objc func didChooseSegment() { choose?() }
+    }
+
+    func makeUIView(context: Context) -> Control {
+        let button = Control(frame: .zero)
+        button.isAccessibilityElement = true
+        button.addTarget(button, action: #selector(Control.didChooseSegment), for: .primaryActionTriggered)
+        return button
+    }
+
+    func updateUIView(_ button: Control, context: Context) {
+        button.accessibilityLabel = title
+        button.isSelected = selected
+        button.isEnabled = context.environment.isEnabled
+        button.choose = choose
+    }
+}
+
 /// A glass lens sliding behind the native, individually labelled buttons.
 struct JerreaderPillPicker<Value: Hashable>: View {
     struct Option: Identifiable {
@@ -386,6 +414,7 @@ struct JerreaderPillPicker<Value: Hashable>: View {
     var minHeight: CGFloat = 36
     var glassTrack = false
     var surface = JerreaderSurfacePolicy()
+    var tracksTapsWithControl = false
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -439,19 +468,29 @@ struct JerreaderPillPicker<Value: Hashable>: View {
         return options[min(max(0, i), options.count - 1)].value
     }
 
+    @ViewBuilder
     private func optionButton(_ option: Option) -> some View {
         let selected = option.value == selection
-        return Button {
-            if !selected { selection = option.value }
-        } label: {
-            label(for: option, selected: previewed == option.value)
-                .foregroundStyle(dragX != nil && previewed == option.value ? JerreaderTheme.accent : JerreaderTheme.text)
-                .frame(maxWidth: .infinity, minHeight: minHeight)
-                .contentShape(Rectangle())
+        let face = label(for: option, selected: previewed == option.value)
+            .foregroundStyle(dragX != nil && previewed == option.value ? JerreaderTheme.accent : JerreaderTheme.text)
+            .frame(maxWidth: .infinity, minHeight: minHeight)
+            .contentShape(Rectangle())
+        if tracksTapsWithControl {
+            face.allowsHitTesting(false).accessibilityHidden(true)
+                .overlay {
+                    SegmentControl(title: option.title, selected: selected) {
+                        if selection != option.value { selection = option.value }
+                    }
+                    .jerreaderIdentifier(option.identifier)
+                }
+        } else {
+            Button {
+                if !selected { selection = option.value }
+            } label: { face }
+            .buttonStyle(.plain)
+            .jerreaderIdentifier(option.identifier)
+            .accessibilityAddTraits(selected ? .isSelected : [])
         }
-        .buttonStyle(.plain)
-        .jerreaderIdentifier(option.identifier)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder

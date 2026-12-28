@@ -791,9 +791,14 @@ final class U6LearnShotsUITests: U6ShotsCase {
     func testColdPracticePadLandscape06To10() throws { try coldPractice(.pad, .landscapeLeft, 6...10) }
     func testColdPracticePhone01To05() throws { try coldPractice(.phone, .portrait, 1...5) }
     func testColdPracticePhone06To10() throws { try coldPractice(.phone, .portrait, 6...10) }
+    // The missed first tap occurred with the illustrated learning page on
+    // both form factors. Keep the original native-theme runs intact.
+    func testColdPracticeOceanPhone() throws { try coldPractice(.phone, .portrait, 1...5, theme: "ocean") }
+    func testColdPracticeOceanPadPortrait() throws { try coldPractice(.pad, .portrait, 1...5, theme: "ocean") }
+    func testColdPracticeOceanPadLandscape() throws { try coldPractice(.pad, .landscapeLeft, 1...5, theme: "ocean") }
 
     private func coldPractice(
-        _ idiom: UIUserInterfaceIdiom, _ orientation: UIDeviceOrientation, _ attempts: ClosedRange<Int>
+        _ idiom: UIUserInterfaceIdiom, _ orientation: UIDeviceOrientation, _ attempts: ClosedRange<Int>, theme: String = "native"
     ) throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == idiom)
         let device = idiom == .phone ? "phone" : (orientation.isLandscape ? "pad-landscape" : "pad-portrait")
@@ -801,8 +806,8 @@ final class U6LearnShotsUITests: U6ShotsCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         for index in attempts {
             // launch terminates the previous process. Never make a second attempt in that process.
-            launch(Self.learning, pins: ["appearance.theme-color": "native"])
-            let sample = "E8-\(device)-\(index)"
+            launch(Self.learning, pins: ["appearance.theme-color": theme])
+            let sample = theme == "native" ? "E8-\(device)-\(index)" : "E8-\(theme)-\(device)-\(index)"
             let today = button("今天")
             let practice = button("练习")
             let words = element("practice-words")

@@ -136,7 +136,8 @@ struct LearningHubView: View {
             selection: sectionSelection,
             layout: .inline,
             minHeight: 36,
-            glassTrack: glass
+            glassTrack: glass,
+            tracksTapsWithControl: true
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("切换今天、词句本、练习或翻译")
