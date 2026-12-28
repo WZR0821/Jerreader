@@ -78,6 +78,7 @@ final class U6SettingsShotsUITests: U6ShotsCase {
             .matching(NSPredicate(format: label, title))
         let screen = app.frame
         let height = screen.height
+        var previousHeadingY: CGFloat?
         for step in 0..<8 {
             let slider = element("readerDefaultsVerticalMargins")
             let y: CGFloat
@@ -89,8 +90,19 @@ final class U6SettingsShotsUITests: U6ShotsCase {
                     add(sample)
                 }
                 y = slider.exists ? slider.frame.midY / height - 0.43 : 1
+            } else if let heading = matches.allElementsBoundByIndex.first {
+                let frame = heading.frame
+                y = frame.midY / height
+                // The last sections cannot always reach the upper third. A drag
+                // that settles on the same visible heading has reached the end.
+                if let previousHeadingY, abs(frame.midY - previousHeadingY) < 2,
+                   y > 0.36, frame.maxY < height * 0.86, heading.isHittable {
+                    return true
+                }
+                previousHeadingY = frame.midY
             } else {
-                y = (matches.allElementsBoundByIndex.first?.frame.midY ?? height) / height
+                previousHeadingY = nil
+                y = 1
             }
             if (0.14...0.36).contains(y) { return true }
             // A fast flick can skip a complete group when automatic backup is enabled.
