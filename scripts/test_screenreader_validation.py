@@ -196,6 +196,46 @@ class ScreenreaderCoexistence(unittest.TestCase):
             with self.subTest(proc=proc), patch.object(guard, "read", return_value=proc):
                 self.assertIsNotNone(guard.foreign_reason(allow_screenreader=True))
 
+    def test_official_swiftpm_copy_needs_consistent_live_ancestry(self):
+        # Shape of the independently staged 251 build. The process locale can
+        # show an exited worker as <defunct> rather than (swift-frontend).
+        root = "/tmp/verification/work"
+        scratch = root + "/core/x86_64-apple-macosx/debug"
+        test = f"92642 92600 92642 swift-package /tools/swift-test --jobs 4 --scratch-path {root}/core\n"
+        for module, directory in (("ScreenTranslateCore", "ScreenTranslate/Core"),
+                                  ("ScreenTranslateCoreTests", "Tests/ScreenTranslateCoreTests")):
+            driver = (f"92733 92642 92733 swift-driver /tools/swift-driver --driver-mode=swiftc -module-name {module} "
+                      f"-emit-module-path {scratch}/Modules/{module}.swiftmodule "
+                      f"-output-file-map {scratch}/{module}.build/output-file-map.json "
+                      f"-c @{scratch}/{module}.build/sources -package-name official\n")
+            worker = (f"92736 92733 92736 swift-frontend /tools/swift-frontend -frontend -c "
+                      f"-primary-file {root}/official/{directory}/Example.swift -module-name {module} "
+                      f"-supplementary-output-file-map /tmp/TemporaryDirectory.qPIqO1/supplementaryOutputs-2 "
+                      f"-o {scratch}/{module}.build/Example.swift.o -package-name official")
+            exited = "92736 92733 92736 swift-frontend <defunct>"
+            for row in (worker, exited, exited.replace("<defunct>", "(swift-frontend)")):
+                with patch.object(guard, "read", return_value=test + driver + row):
+                    self.assertIsNotNone(guard.foreign_reason())
+                    self.assertIsNone(guard.foreign_reason(allow_screenreader=True))
+                    self.assertIsNone(guard.foreign_reason(paired_screenreader=True))
+            for bad in (
+                    driver + worker, test + exited, test + driver.replace("92733 92642", "92733 123") + exited,
+                    test + driver + worker.replace("92736 92733", "92736 123"),
+                    test + driver + worker.replace("/official/", "/unrelated/"),
+                    test + driver + worker.replace("Example.swift ", "../Example.swift "),
+                    test + driver + worker.replace("-o " + scratch, "-o /other"),
+                    test + driver + worker + " /tmp/other/Another.swift",
+                    test + driver + worker + " -filelist /tmp/other/inputs",
+                    test + driver + worker + " -interpret",
+                    test + driver + worker.replace(module, "Other"),
+                    test.replace("/core", "/other") + driver + exited,
+                    test + driver.replace("/sources", "/other") + exited,
+                    test + driver.replace("official", "unrelated") + exited,
+                    test + driver + exited + "\n800 1 800 swiftc swiftc -c /other/Else.swift"):
+                with self.subTest(module=module, command=bad[-130:]), patch.object(guard, "read", return_value=bad):
+                    self.assertIsNotNone(guard.foreign_reason(allow_screenreader=True))
+                    self.assertIsNotNone(guard.foreign_reason(paired_screenreader=True))
+
     def test_recognized_copy_does_not_hide_a_second_unrelated_build(self):
         path = "/fixture/Builds/读屏翻译/core-验收/src/ScreenTranslate/Core/APIClient.swift"
         copy = f"12753 12729 12729 swift-frontend swift-frontend -c -primary-file {path}\n"

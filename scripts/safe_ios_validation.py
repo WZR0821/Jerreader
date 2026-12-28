@@ -605,29 +605,83 @@ class MojiActivity:
         return "\n".join(" ".join(r) for r in rows if r and r[0] != pid)
 
 
-def screenreader_exits(processes):
-    """Drop only a parameterless exiting worker with a proven live parent chain."""
-    if "(swift-frontend)" not in processes:
+def screenreader_package_child(worker, driver, package):
+    """Resolve SwiftPM's independent copy using the live test → driver → frontend chain."""
+    if (not driver or not package or driver[3] != "swift-driver" or
+            package[3] not in ("swift-package", "swift-test")):
+        return False
+    if any(str(ROOT) + "/" in cmd or "Jerreader" in cmd for cmd in (worker, driver[4], package[4])):
+        return False
+    test, build = package[4].split(), driver[4].split()
+
+    def values(words, key):
+        return [val for flag, val in zip(words, words[1:]) if flag == key]
+
+    scratch = values(test, "--scratch-path")
+    modules = values(build, "-module-name")
+    maps = values(build, "-output-file-map")
+    if (Path(test[0]).name != "swift-test" or len(scratch) != 1 or
+            Path(build[0]).name != "swift-driver" or "--driver-mode=swiftc" not in build or
+            values(build, "-package-name") != ["official"] or len(maps) != 1 or len(modules) != 1 or
+            not re.fullmatch(r"ScreenTranslateCore(?:Tests|Package(?:Discovered)?Tests)?", modules[0])):
+        return False
+    module = modules[0]
+    root = Path(scratch[0])
+    obj = Path(maps[0]).parent
+    output = obj.parent
+    if (not root.is_absolute() or ".." in root.parts or root.name != "core" or
+            output.parent.parent != root or output.name not in ("debug", "release") or
+            output.parent.name not in ("x86_64-apple-macosx", "arm64-apple-macosx") or
+            obj.name != module + ".build" or Path(maps[0]).name != "output-file-map.json" or
+            [s for s in build if s.startswith("@")] != ["@" + str(obj / "sources")] or
+            values(build, "-emit-module-path") != [str(output / "Modules" / (module + ".swiftmodule"))]):
+        return False
+    if worker in ("<defunct>", "(swift-frontend)"):
+        return True
+    words = worker.split()
+    if (not external_compile_only("swift-frontend", worker) or "-frontend" not in words or
+            values(words, "-module-name") != modules or values(words, "-package-name") != ["official"] or
+            any(w.startswith("@") or w in ("-filelist", "-primary-filelist") for w in words)):
+        return False
+    sources = [Path(s) for s in words if s.endswith(".swift")] + [Path(s) for s in values(words, "-primary-file")]
+    project = root.parent / "official"
+    source_root = {"ScreenTranslateCore": project / "ScreenTranslate/Core",
+                   "ScreenTranslateCoreTests": project / "Tests/ScreenTranslateCoreTests"}.get(
+                       module, output / (module + ".derived"))
+    artifacts = [Path(s) for key in ("-o", "-emit-module-path") for s in values(words, key)]
+    return bool(sources and artifacts and
+                all(".." not in s.parts and source_root in s.parents for s in sources) and
+                all(".." not in s.parts and (s.parent == obj or
+                    s == output / "Modules" / (module + ".swiftmodule")) for s in artifacts))
+
+
+def screenreader_children(processes):
+    """Only filter confirmed reader workers from conflict checks. Never claim their groups."""
+    if "swift-frontend" not in processes:
         return processes
     rows = [line.split(None, 4) for line in processes.splitlines()]
     parents = {row[0]: row for row in rows if len(row) == 5}
 
-    def exiting(row):
-        if len(row) != 5 or Path(row[3]).name != "swift-frontend" or row[4] != "(swift-frontend)":
+    def recognized(row):
+        if len(row) != 5 or Path(row[3]).name != "swift-frontend":
             return False
         parent = parents.get(row[1])
+        if parent and screenreader_package_child(row[4], parent, parents.get(parent[1])):
+            return True
+        if row[4] not in ("(swift-frontend)", "<defunct>"):
+            return False
         if parent and Path(parent[3]).name in ("SWBBuildService", "XCBBuildService"):
             parent = parents.get(parent[1])
         return bool(parent and screenreader_worker(Path(parent[3]).name, parent[4]))
 
-    return "\n".join(line for line, row in zip(processes.splitlines(), rows) if not exiting(row))
+    return "\n".join(line for line, row in zip(processes.splitlines(), rows) if not recognized(row))
 
 
 def foreign_reason(owned_group=None, owned_cache=None, owned_groups=None, peer=None,
                    allow_external_compile=False, allow_screenreader=False, moji=None, paired_screenreader=False):
     processes = read(["/bin/ps", "-axo", PROCESS_COLUMNS])
     if allow_screenreader or paired_screenreader:
-        processes = screenreader_exits(processes)
+        processes = screenreader_children(processes)
     if moji is not None:
         processes = moji.filter(processes)
     return foreign_work(external_processes(without_peer(processes, peer), owned_group, owned_groups),
