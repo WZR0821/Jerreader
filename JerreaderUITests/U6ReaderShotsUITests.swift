@@ -150,7 +150,23 @@ final class U6ReaderShotsUITests: U6ShotsCase {
     private func closeCard() { press(button("关闭翻译"), "close window") }
 
     @discardableResult
-    private func more() -> Bool { press(element("translation-card-more"), "更多") }
+    private func more() -> Bool {
+        // The card exposes its button while the opening transform is still scaling
+        // the 44 pt hit area. XCTest cannot resolve a hit point during that transition.
+        let target = card
+        let deadline = ProcessInfo.processInfo.systemUptime + 8
+        repeat {
+            if target.exists {
+                let frame = target.frame
+                if abs(frame.width - 44) < 1, abs(frame.height - 44) < 1 {
+                    return press(target, "更多", timeout: max(0, deadline - ProcessInfo.processInfo.systemUptime))
+                }
+            }
+            pause(0.1)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        miss("更多", "translation card did not reach its full hit area")
+        return false
+    }
 
     @discardableResult
     private func otherActions() -> Bool { press(element("translation-menu-other"), "其他操作") }
