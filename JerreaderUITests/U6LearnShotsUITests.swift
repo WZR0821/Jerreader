@@ -1164,13 +1164,22 @@ final class U6LearnShotsUITests: U6ShotsCase {
             shot("T02", "translate", "word-result", darkToo: true)
             // Only the output scrolls. A page-wide return swipe starts in the input field.
             if !dark && needsShot("T02", "translate", "scroll-2") {
-                let results = app.scrollViews.containing(.button, identifier: "standalone-translation-add").firstMatch
-                guard wait(results, "词语翻译结果滚动区") else { return }
+                // The outer OneScreenPage and the dictionary are both scroll views.
+                // Keep a screen point in the output, even after its text moves offscreen.
+                let frame = element("standalone-translation-result").frame
+                guard !frame.isEmpty, app.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) else {
+                    miss("词语翻译结果", "no visible result to scroll")
+                    return
+                }
+                let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
+                    CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY)
+                )
+                let end = start.withOffset(CGVector(dx: 0, dy: app.frame.maxY - frame.midY - 60))
                 pages("T02", "translate", most: 3)
                 for _ in 0..<2 {
                     let add = element("standalone-translation-add")
                     if add.exists && add.isHittable { break }
-                    results.swipeDown(velocity: .fast)
+                    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.3)
                 }
             }
             if tap(element("standalone-translation-add"), "加入生词本"), wait(button("已加入生词本"), "已加入生词本") {
