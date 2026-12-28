@@ -11,7 +11,6 @@ import com.jerreader.shared.scan.Plane
 import com.jerreader.shared.scan.PhotoScanRules
 import com.jerreader.shared.scan.TextObservation
 import com.jerreader.shared.scan.TextRecognizer
-import com.jerreader.shared.scan.clampByte
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
@@ -29,22 +28,24 @@ import kotlinx.coroutines.suspendCancellableCoroutine
  * horizontal line from the restacked pass for the same text.
  */
 internal class MlKitTextRecognizer : TextRecognizer, AutoCloseable {
+    private val reads = OrientationReadCache()
     private val client: MlKitClient by lazy {
         TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
     }
 
-    override suspend fun read(page: Plane): List<TextObservation> {
-        val bitmap = grayBitmap(page)
-        try {
-            val text = client.process(InputImage.fromBitmap(bitmap, 0)).await()
-            return observations(text)
-        } catch (error: kotlinx.coroutines.CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            return emptyList()
-        } finally {
-            bitmap.recycle()
+    override suspend fun read(page: Plane): List<TextObservation> = try {
+        reads.read(page) { gray ->
+            val bitmap = grayBitmap(page.width, page.height, gray)
+            try {
+                observations(client.process(InputImage.fromBitmap(bitmap, 0)).await())
+            } finally {
+                bitmap.recycle()
+            }
         }
+    } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        emptyList()
     }
 
     private fun observations(text: Text): List<TextObservation> = text.textBlocks.flatMap { it.lines }.mapNotNull { line ->
@@ -64,19 +65,18 @@ internal class MlKitTextRecognizer : TextRecognizer, AutoCloseable {
         return if (abs(component) >= 0.5) component else 0.0
     }
 
-    private fun grayBitmap(page: Plane): Bitmap {
-        val n = page.width * page.height
-        val px = IntArray(n)
-        for (i in 0 until n) {
-            val v = clampByte(page.data[i])
-            px[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+    private fun grayBitmap(width: Int, height: Int, gray: ByteArray): Bitmap {
+        val px = IntArray(gray.size) { i ->
+            val v = gray[i].toInt() and 0xff
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
         }
-        val bitmap = Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888)
-        bitmap.setPixels(px, 0, page.width, 0, 0, page.width, page.height)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap.setPixels(px, 0, width, 0, 0, width, height)
         return bitmap
     }
 
     override fun close() {
+        reads.clear()
         runCatching { client.close() }
     }
 
