@@ -182,6 +182,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -250,6 +251,7 @@ class ReaderActivity : AppCompatActivity() {
         turn: SpineTurn? = null
     ): Boolean {
         val epub = navigator ?: return pdfNavigator?.go(target, animated = false) ?: false
+        lateSearch?.cancel()
         val resource = target.href.toString().substringBefore('#')
         val previous = epub.currentLocator.value.href.toString().substringBefore('#')
         pendingChapterTarget = target
@@ -558,6 +560,13 @@ class ReaderActivity : AppCompatActivity() {
     private var searchNext: kotlinx.coroutines.channels.Channel<Unit>? = null
     private var lastHit: String? = null
     private var searchFlash: Job? = null
+    private var lateSearch: Job? = null
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        // A late chapter must never move the page after the reader has taken over.
+        lateSearch?.cancel()
+    }
     private var foldedChapters by mutableStateOf(emptySet<String>())
     private var lastChapterJump: String? = null
     internal val visibleSearchCount get() = searchResults.size
@@ -860,6 +869,9 @@ class ReaderActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         val rotated = viewportOrientation != newConfig.orientation
         viewportOrientation = newConfig.orientation
+        if (rotated && frameListener == null && isReaderWindowOpen()) {
+            pageContainer?.preservePositionOnRotation()
+        }
         super.onConfigurationChanged(newConfig)
         paperTurn?.forget()
         // A configuration update for night mode or the keyboard must not
@@ -2070,10 +2082,11 @@ class ReaderActivity : AppCompatActivity() {
     private var rotatingPage by mutableStateOf(false)
     private var loadingChapter by mutableStateOf(false)
     private var frameListener: ViewTreeObserver.OnPreDrawListener? = null
-    private var chapterFrame: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
-    private val frameDeadline = Runnable { finishFrameWait() }
+    private enum class ChapterFrame { PAINTED, REPLACED, TIMED_OUT }
+    private var chapterFrame: kotlinx.coroutines.CompletableDeferred<ChapterFrame>? = null
+    private val frameDeadline = Runnable { finishFrameWait(ChapterFrame.TIMED_OUT) }
 
-    private fun finishFrameWait(painted: Boolean = false) {
+    private fun finishFrameWait(result: ChapterFrame = ChapterFrame.REPLACED) {
         val listener = frameListener ?: return
         frameListener = null
         readerContainerView?.apply {
@@ -2085,7 +2098,7 @@ class ReaderActivity : AppCompatActivity() {
         chapterPaper.visibility = View.GONE
         val completion = chapterFrame
         chapterFrame = null
-        completion?.complete(painted)
+        completion?.complete(result)
     }
 
     /** Only the central WebView for the requested resource may end the wait.
@@ -2100,6 +2113,7 @@ class ReaderActivity : AppCompatActivity() {
         restoringLayout: Boolean = false,
         turn: SpineTurn? = null
     ) {
+        lateSearch?.cancel()
         finishFrameWait()
         val loading = findViewById<View>(R.id.reader_loading) ?: return
         val container = readerContainerView ?: return
@@ -2142,7 +2156,7 @@ class ReaderActivity : AppCompatActivity() {
                             if (frameListener === owner && current()) {
                                 page.postVisualStateCallback(1L, object : android.webkit.WebView.VisualStateCallback() {
                                     override fun onComplete(requestId: Long) {
-                                        if (frameListener === owner && current()) finishFrameWait(painted = true)
+                                        if (frameListener === owner && current()) finishFrameWait(ChapterFrame.PAINTED)
                                     }
                                 })
                             }
@@ -2161,7 +2175,7 @@ class ReaderActivity : AppCompatActivity() {
                                 if (pages != null && page === verticalPage()) {
                                     previousChapterEnd = null
                                     pages.revealProgress(if (turn.landOnLast) 1.0 else 0.0, ::settled)
-                                } else finishFrameWait(painted = true)
+                                } else finishFrameWait(ChapterFrame.PAINTED)
                             }
                         } else if (rotating && pages != null && page === verticalPage()) {
                             pages.alignNow(::settled)
@@ -2170,13 +2184,13 @@ class ReaderActivity : AppCompatActivity() {
                                 quote.before.orEmpty(), quote.highlight.orEmpty(), quote.after.orEmpty(), currentAppearance.scroll
                             )
                             page.evaluateJavascript(script) { settled() }
-                        } else if (pages == null || page !== verticalPage()) finishFrameWait(painted = true)
+                        } else if (pages == null || page !== verticalPage()) finishFrameWait(ChapterFrame.PAINTED)
                         else if (outlineFragment != null) pages.revealFragment(outlineFragment, ::settled)
                         else if (seekProgression != null) pages.revealProgress(seekProgression, ::settled)
                         else if (quote != null) pages.revealQuote(
                             quote.before.orEmpty(), quote.highlight.orEmpty(), quote.after.orEmpty(), ::settled
                         )
-                        else finishFrameWait(painted = true)
+                        else finishFrameWait(ChapterFrame.PAINTED)
                     }
                 })
                 return true
@@ -3031,8 +3045,25 @@ class ReaderActivity : AppCompatActivity() {
                             if (navigateToLocator(locator)) {
                                 val destination = chapterFrame
                                 searchFlash = lifecycleScope.launch {
-                                    if (destination?.await() == false || navigator !== epub) return@launch
-                                    if (destination == null) pageContainer?.revealQuote(
+                                    val frame = destination?.await()
+                                    if (frame == ChapterFrame.REPLACED || navigator !== epub) return@launch
+                                    if (frame == ChapterFrame.TIMED_OUT) {
+                                        // The progress cover expires independently of Readium's locator.
+                                        // Realign only the requested resource, never an adjacent preload.
+                                        if (!publicationWritingModeIsVertical || currentAppearance.scroll) return@launch
+                                        val href = locator.href.toString().substringBefore('#')
+                                        val path = href.toUri().path?.trimStart('/')?.takeIf { it.isNotBlank() } ?: return@launch
+                                        val job = coroutineContext[Job]
+                                        lateSearch = job
+                                        try {
+                                            epub.currentLocator.first { it.href.toString().substringBefore('#') == href }
+                                        } finally {
+                                            if (lateSearch === job) lateSearch = null
+                                        }
+                                        val actual = verticalPage()?.url?.toUri()?.path?.trimStart('/') ?: return@launch
+                                        if (navigator !== epub || actual != path && !actual.endsWith("/$path")) return@launch
+                                    }
+                                    if (frame != ChapterFrame.PAINTED) pageContainer?.revealQuote(
                                         locator.text.before.orEmpty(),
                                         locator.text.highlight.orEmpty(),
                                         locator.text.after.orEmpty()

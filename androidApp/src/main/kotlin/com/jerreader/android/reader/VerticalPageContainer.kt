@@ -36,12 +36,22 @@ internal class VerticalPageContainer(
     private var viewportHeight = 0
     private var consumed = false
     private var landOnLast = false
+    private data class Cut(val url: String, val fraction: Double)
+    private var lastCut: Cut? = null
+    private var rotatingCut: Cut? = null
+
+    /** Readium may restore the old pixel offset after the first resized frame. */
+    fun preservePositionOnRotation() {
+        rotatingCut = lastCut?.takeIf { !dragging && it.url == page()?.url }
+    }
+
     var dragging = false
         private set
     /** 仿真翻页 (3.0.0 §9.5), asked first about every touch. */
     var paperTurn: ReaderPaperTurn? = null
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) rotatingCut = null
         val paperTook = paperTurn?.touch(e) {
             val stop = MotionEvent.obtain(e)
             stop.action = MotionEvent.ACTION_CANCEL
@@ -113,6 +123,8 @@ internal class VerticalPageContainer(
 
     fun reset() {
         revision++
+        rotatingCut = null
+        lastCut = null
         landOnLast = false
         release()
         removeCallbacks(align)
@@ -224,7 +236,9 @@ internal class VerticalPageContainer(
     ) {
         val ticket = ++revision
         val resource = web.url
-        web.evaluateJavascript(script(action, id, delta.toDouble(), navigation, destination)) { value ->
+        if (action != "align") rotatingCut = null
+        val rotation = rotatingCut?.takeIf { it.url == resource }?.fraction
+        web.evaluateJavascript(script(action, id, delta.toDouble(), navigation, destination, rotation)) { value ->
             try {
                 if (ticket != revision || dragging || page() !== web || resource != web.url) return@evaluateJavascript
                 val result = runCatching { JSONArray(value) }.getOrNull() ?: return@evaluateJavascript
@@ -235,7 +249,10 @@ internal class VerticalPageContainer(
                 web.clipBounds = if (left >= 0 && right <= 1 && right > left && (left > 0 || right < 1))
                     Rect((web.width * left).roundToInt(), 0, (web.width * right).roundToInt(), web.height) else null
                 if (edge != 0 && edge == delta) boundary(edge)
-                else result.optDouble(5).takeIf { it in 0.0..1.0 }?.let { onAligned(web, it) }
+                else result.optDouble(5).takeIf { it in 0.0..1.0 }?.let { fraction ->
+                    if (resource != null) lastCut = Cut(resource, fraction)
+                    onAligned(web, fraction)
+                }
             } finally {
                 settled?.invoke()
             }
@@ -349,7 +366,10 @@ internal class VerticalPageContainer(
             if(!r.width || !r.height) return null;
         """.trimIndent()
 
-        private fun script(action: String, id: Int, delta: Double, navigation: Int, destination: String? = null) = """
+        private fun script(
+            action: String, id: Int, delta: Double, navigation: Int,
+            destination: String? = null, rotation: Double? = null
+        ) = """
             (() => {
               const body=document.body, root=document.scrollingElement;
               if (!body || !root || !innerWidth || document.readyState==='loading') return null;
@@ -364,7 +384,8 @@ internal class VerticalPageContainer(
               // The old pixel offset can become the very end of the chapter
               // on rotation. A live Range follows the same character through
               // layout, without selecting or modifying any publication text.
-              const reflow=action==='align' && p?.navigation===navigation && p.key!==key;
+              const rotation=$rotation;
+              const reflow=action==='align' && p?.navigation===navigation && (p.key!==key || rotation!==null);
               const priorOffset=reflow ? p.quoteOffset : null;
               let anchor=reflow && p.anchor?.startContainer.isConnected ? p.anchor : null;
               // Search decorations can replace text nodes, collapsing a live
@@ -493,6 +514,12 @@ internal class VerticalPageContainer(
                   index=pageOf(r);
                   restored=true;
                 }
+              }
+              // Keep a real search character ahead of the approximate cut.
+              // Page zero is exact even if closing a selection replaced its text node.
+              if(rotation!==null && (!restored || (rotation===0 && !Number.isInteger(priorOffset)))) {
+                index=p.nearest(root.scrollWidth*rotation);
+                restored=false;
               }
               const edge=index<0?-1:index>=p.cuts.length?1:0;
               index=Math.max(0,Math.min(p.cuts.length-1,index));
