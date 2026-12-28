@@ -1099,6 +1099,17 @@ final class U6LearnShotsUITests: U6ShotsCase {
     }
 
     func testTranslateSentence() {
+        sentenceShots(includeGrammarEditor: true)
+    }
+
+    /// The grammar editor has its own colour check. Keep the sentence menus,
+    /// keyboard, result and analysis independently capturable.
+    func testRetakeSentenceScreens() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["JERREADER_U6_COMPLETED"] != nil)
+        sentenceShots(includeGrammarEditor: false)
+    }
+
+    private func sentenceShots(includeGrammarEditor: Bool) {
         eachAppearance {
             open("翻译", pins: Self.proxy, environment: ["JERREADER_U6_PROXY": "1"])
             mode("句子")
@@ -1118,7 +1129,7 @@ final class U6LearnShotsUITests: U6ShotsCase {
                wait(element("standalone-translation-analysis"), "analysis") {
                 reveal(element("standalone-translation-save-grammar"), "save grammar")
                 shot("T02", "translate", "analysis", darkToo: true)
-                if tap(element("standalone-translation-save-grammar"), "保存到语法知识库") {
+                if includeGrammarEditor, tap(element("standalone-translation-save-grammar"), "保存到语法知识库") {
                     wait(button("保存"), "grammar editor")
                     shot("N08", "save-grammar")
                 }

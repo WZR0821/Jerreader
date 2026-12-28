@@ -756,10 +756,20 @@ final class U6ReaderShotsUITests: U6ShotsCase {
     }
 
     func testNavigationSearch() {
+        searchShots(includeResults: true)
+    }
+
+    func testRetakeSearchScreens() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["JERREADER_U6_COMPLETED"] != nil)
+        searchShots(includeResults: false)
+    }
+
+    private func searchShots(includeResults: Bool) {
         eachAppearance {
             open(.text)
             guard openNavigation(), selectSearch() else { return }
             shot("D11", "nav-search")
+            if dark && !includeResults { return }
             let field = element("reader-search-query")
             if press(field, "search field") {
                 field.typeText(fixture().words.known)
@@ -767,7 +777,7 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                 shot("D11", "nav-search", "keyboard")
                 press(element("reader-search-submit"), "submit")
                 pause(3)
-                shot("D11", "nav-search", "results", darkToo: true)
+                if includeResults { shot("D11", "nav-search", "results", darkToo: true) }
             }
             if !dark, press(button("清除搜索"), "清除搜索"), press(field, "search field") {
                 field.typeText("zzzz")
@@ -939,12 +949,21 @@ final class U6ReaderShotsUITests: U6ShotsCase {
     }
 
     func testComicWindow() {
+        comicShots(includeVision: true)
+    }
+
+    func testRetakeComicActions() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["JERREADER_U6_COMPLETED"] != nil)
+        comicShots(includeVision: false)
+    }
+
+    private func comicShots(includeVision: Bool) {
         eachAppearance {
-            if !dark || needsShot("D30", "comic-vision") {
+            if !includeVision || !dark || needsShot("D30", "comic-vision") {
                 open(.comic, keyless: true)
                 if tapBalloon() {
                     shot("D28", "comic-card")
-                    if more(), comicMenuRow(element("translation-menu-other"), "其他操作") {
+                    if includeVision, more(), comicMenuRow(element("translation-menu-other"), "其他操作") {
                         shot("D28", "comic-card", "other")
                         if comicMenuRow(button("让 AI 看图"), "让 AI 看图") {
                             pause(1)
