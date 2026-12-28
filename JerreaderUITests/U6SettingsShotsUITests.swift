@@ -71,8 +71,13 @@ final class U6SettingsShotsUITests: U6ShotsCase {
         // The lazy list can coalesce 间距 with its first row. Its fourth slider
         // is always addressable and lies about 400 pt below the section title.
         let spacing = title == "间距"
-        let matches = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title))
-        let height = app.frame.height
+        // A backup list header can include the count and size. Its restore heading
+        // shares a label with each row's button, so only use the heading there.
+        let label = title == "当前文件夹中的备份" ? "label BEGINSWITH %@" : "label == %@"
+        let matches = app.descendants(matching: title == "恢复" ? .staticText : .any)
+            .matching(NSPredicate(format: label, title))
+        let screen = app.frame
+        let height = screen.height
         for step in 0..<8 {
             let slider = element("readerDefaultsVerticalMargins")
             let y: CGFloat
@@ -91,8 +96,10 @@ final class U6SettingsShotsUITests: U6ShotsCase {
             // A fast flick can skip a complete group when automatic backup is enabled.
             // Drag by its measured offset, hold to stop deceleration, then recheck.
             let distance = min(0.32, max(-0.32, y - 0.23))
-            // Keep the initial touch off the font and spacing sliders.
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: spacing ? 0.5 : 0.04, dy: distance < 0 ? 0.31 : 0.71))
+            // StoreSettingsList is inset 20 pt. Drag in its row padding, inside
+            // the list and to the left of the font slider (which starts at 36 pt).
+            let x = spacing ? 0.5 : 28 / screen.width
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: distance < 0 ? 0.31 : 0.71))
             let end = start.withOffset(CGVector(dx: 0, dy: -height * distance))
             start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.55)
             Thread.sleep(forTimeInterval: 0.4)
@@ -261,7 +268,7 @@ final class U6SettingsShotsUITests: U6ShotsCase {
             wait(button("立即备份"), "backup page")
             shot("G12", "backup")
             if !dark {
-                for (title, state) in [("恢复", "restore"), ("当前文件夹中的备份", "list")] where needsShot("G12", "backup", state) && section(title) {
+                for (title, state) in [("恢复", "restore"), ("当前文件夹中的备份", "list")] where needsShot("G12", "backup", state) && frameGroup(title) {
                     shot("G12", "backup", state)
                 }
             }
