@@ -514,10 +514,17 @@ class ReaderTapTranslationTest {
             waitFor("阅读与翻译")
             waitFor("界面布局")
             waitFor("隐藏状态栏")
+            // On shorter screens the bottom bar label is already in the tree
+            // while its slider is still below the viewport. Reveal the whole
+            // group, just as for the second sheet screenshot above.
+            val progressAction = android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id
+            if (find("底部栏透明度", progressAction)?.isVisibleToUser != true ||
+                find("日语注音")?.isVisibleToUser != true) dragSheet()
             for ((label, value) in listOf("顶部栏透明度" to .35f, "底部栏透明度" to .75f)) {
-                val slider = waitFor(label, android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id)
+                val slider = waitFor(label, progressAction)
+                check(slider.isVisibleToUser) { "Slider is outside the sheet: $label" }
                 val arguments = android.os.Bundle().apply { putFloat(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, value) }
-                check(slider.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, arguments))
+                check(slider.performAction(progressAction, arguments))
             }
             waitFor("日语注音")
             val loaded = com.jerreader.android.settings.AndroidAppSettingsStore(instrumentation.targetContext).preferences.value

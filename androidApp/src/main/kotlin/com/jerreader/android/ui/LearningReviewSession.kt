@@ -21,11 +21,16 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Velocity
 import com.jerreader.shared.learning.LearningLoop
 import com.jerreader.shared.ui.LocalJerreaderBackdropGlow
 import com.jerreader.shared.ui.LocalJerreaderReduceMotion
@@ -830,6 +835,19 @@ private fun ReviewDeck(
     }
     LaunchedEffect(saveFailures) { if (saveFailures > 0) tracking = false }
     val scroll = rememberScrollState()
+    // A long card owns the whole vertical gesture, including any travel
+    // left at its edge. Short cards still let a compact page scroll.
+    val cardScroll = remember(scroll) {
+        object : NestedScrollConnection {
+            private val overflows get() = scroll.canScrollForward || scroll.canScrollBackward
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+                if (overflows) Offset(0f, available.y) else Offset.Zero
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                if (overflows) Velocity(0f, available.y) else Velocity.Zero
+        }
+    }
     val screen = LocalConfiguration.current
     val controls = if (screen.fontScale >= 1.3f) 450 else 370
     val height = (screen.screenHeightDp - controls).coerceIn(240, 460).dp
@@ -859,7 +877,7 @@ private fun ReviewDeck(
                     drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(
                         listOf(paper.homePaper.copy(alpha = 0f), paper.homePaper), top, size.height))
                 }
-            }.verticalScroll(scroll, enabled = !saving).padding(20.dp),
+            }.nestedScroll(cardScroll).verticalScroll(scroll, enabled = !saving).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
         }
         if (tracking && kotlin.math.abs(drag) > 80f && forecast != null && !saving) {

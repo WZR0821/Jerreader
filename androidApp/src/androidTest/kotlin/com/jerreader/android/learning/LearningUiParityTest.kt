@@ -1158,19 +1158,22 @@ class LearningUiParityTest {
                 val position = "本组已完成 " + i + " / 20"
                 waitFor(position)
                 tap(if (kind == "line") "显示译文" else "显示释义")
-                waitFor("认识")
+                val gradeBounds = boundsOf(waitFor("认识"))
+                val progressBounds = boundsOf(waitFor(position))
+                fun assertFixedControls() {
+                    assertEquals("Progress moved on $kind card $i", progressBounds, boundsOf(waitFor(position)))
+                    assertEquals("Rating moved on $kind card $i", gradeBounds, boundsOf(waitFor("认识")))
+                }
                 val x = screen.widthPixels * .5f
-                val y = boundsOf(waitFor(position)).bottom + 146f * screen.density
+                val y = progressBounds.bottom + 146f * screen.density
                 val side = if (i % 2 == 0) 1 else -1
                 val distance = 73f * screen.density
                 if (i == 0) capture("u4-stress-" + kind + "-before")
                 drag(x, y + distance, x, y - distance)
-                waitFor(position)
-                waitFor("认识")
+                assertFixedControls()
                 if (i == 0) capture("u4-stress-" + kind + "-inside")
                 drag(x, y - distance, x, y + distance)
-                waitFor(position)
-                waitFor("认识")
+                assertFixedControls()
                 if (i == 0) capture("u4-stress-" + kind + "-returned")
                 drag(x, y, x + 124f * screen.density * side, y)
             }
@@ -1349,8 +1352,15 @@ class LearningUiParityTest {
                     waitFor("返回书架")
                     scrollForward()
                     capture(name + "all")
+                    // The first drag records a scrolled grid. Search is revealed
+                    // by pulling down at its top, not by scrolling further down.
+                    scrollBackward()
+                    if (find("搜索书名、作者、系列、文件夹或标签")?.isVisibleToUser != true) {
+                        scrollBackward()
+                    }
                     setInput("银河")
                     waitFor("清除搜索")
+                    waitFor("银河铁道之夜")
                     capture(name + "search")
                 }
             }

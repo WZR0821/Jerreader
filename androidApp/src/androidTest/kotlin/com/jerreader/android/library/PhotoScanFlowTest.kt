@@ -900,7 +900,21 @@ class PhotoScanFlowTest {
             waitFor("从相册选择")
             val hasCamera = context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)
             assertEquals("拍照 is offered only with a camera", hasCamera, node("拍照") != null)
-            waitForPart("照片在本机处理，生成漫画后即删")
+            // On shorter displays the privacy note is below both source buttons.
+            // Scroll the import sheet itself, leaving the shelf behind it untouched.
+            val local = "照片在本机处理，生成漫画后即删"
+            val cloud = "自动找边拿不准的照片才会发缩小图给你配置的看图模型"
+            if (nodeMentioning(local)?.isVisibleToUser != true) {
+                val album = waitFor("从相册选择")
+                val sheet = generateSequence(album) { it.parent }.firstOrNull { it.isVisibleToUser && it.isScrollable }
+                if (sheet?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) != true) {
+                    driver.fail("Cannot scroll the import sheet to its privacy note")
+                }
+            }
+            waitUntil("visible local processing and cloud assistance disclosure", 20) {
+                nodeMentioning(local)?.takeIf { it.isVisibleToUser && with(driver) { it.mentions(cloud) } }
+            }
+            instrumentation.waitForIdleSync()
             shot("library-import-sheet", "photo-scan")
             // The other choices still show theirs.
             tap("只选 截图或图片")

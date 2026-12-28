@@ -27,14 +27,13 @@ internal suspend fun checkReaderCorners(kind: String, frame: suspend () -> RectF
         }
         error("$kind window lost its frame")
     }
-    // [wait] false: the next touch keeps its own time however late the app sees this one.
-    fun finger(x: Float, y: Float, dx: Float = 0f, dy: Float = 0f, wait: Boolean = true) {
+    fun finger(x: Float, y: Float, dx: Float = 0f, dy: Float = 0f) {
         val start = SystemClock.uptimeMillis()
         fun send(action: Int, part: Float) {
             val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action,
                 x + part * dx, y + part * dy, 0)
             event.source = InputDevice.SOURCE_TOUCHSCREEN
-            try { check(runner.uiAutomation.injectInputEvent(event, wait)) } finally { event.recycle() }
+            try { check(runner.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
         }
         send(MotionEvent.ACTION_DOWN, 0f)
         if (dx != 0f || dy != 0f) for (i in 1..12) {
@@ -43,6 +42,26 @@ internal suspend fun checkReaderCorners(kind: String, frame: suspend () -> RectF
         }
         SystemClock.sleep(32)
         send(MotionEvent.ACTION_UP, 1f)
+    }
+    // Replay both taps on one input timeline, like ReaderWindowTest.drag.
+    // The binder trip for UP must not lengthen the gap before the second DOWN.
+    fun doubleTap(x: Float, y: Float): List<Long> {
+        val start = SystemClock.uptimeMillis()
+        val delivered = mutableListOf<Long>()
+        fun send(action: Int, down: Long, time: Long) {
+            val remaining = time - SystemClock.uptimeMillis()
+            if (remaining > 0) SystemClock.sleep(remaining)
+            val event = MotionEvent.obtain(down, time, action, x, y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { check(runner.uiAutomation.injectInputEvent(event, false)) } finally { event.recycle() }
+            delivered.add(SystemClock.uptimeMillis() - start)
+        }
+        val second = start + 32 + 74
+        send(MotionEvent.ACTION_DOWN, start, start)
+        send(MotionEvent.ACTION_UP, start, start + 32)
+        send(MotionEvent.ACTION_DOWN, second, second)
+        send(MotionEvent.ACTION_UP, second, second + 32)
+        return delivered
     }
     suspend fun tapButton(label: String) {
         val button = with(ui) { waitForNode(label) { it.says(label) } }
@@ -107,11 +126,15 @@ internal suspend fun checkReaderCorners(kind: String, frame: suspend () -> RectF
         }
         val endX = outside(changed)
         val endY = bottom(changed)
-        finger(endX, endY, wait = false)
-        SystemClock.sleep(74)
-        finger(endX, endY, wait = false)
+        val injected = doubleTap(endX, endY)
         delay(1200)
         val reset = settled()
+        val side = if (left) "left" else "right"
+        runner.sendStatus(2, android.os.Bundle().apply {
+            putString("jerreaderReset", "$kind $side at ($endX,$endY) inputMs=[0,32,106,138] " +
+                "injectionReturnedMs=$injected initial=$initial resized=$changed reset=$reset")
+        })
+        ui.capture("u5-$kind-reset-$side")
         check(near(reset.width(), initial.width()) && near(reset.height(), initial.height()) &&
             near(reset.left, initial.left) && near(reset.top, initial.top)) { "$kind reset $initial -> $reset" }
     }
