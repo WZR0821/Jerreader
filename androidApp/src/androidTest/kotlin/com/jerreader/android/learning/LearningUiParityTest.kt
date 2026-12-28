@@ -2176,8 +2176,15 @@ class LearningUiParityTest {
             tap("删除", last = true)
             waitGone("删除这条语法收藏？")
             waitGone(title)
-            waitFor("还没有语法点或收藏。")
+            // Deleting a result keeps the active search, as on iOS.
+            waitFor("tagxyz")
+            waitFor("没有找到匹配的语法。")
             capture("android-grammar-deleted")
+            setInput("")
+            waitGone("tagxyz")
+            waitFor("还没有语法点或收藏。")
+            check(find(title) == null)
+            capture("android-grammar-empty")
         }
     }
 
