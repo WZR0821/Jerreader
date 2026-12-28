@@ -42,7 +42,11 @@ class U6SettingsShotsTest : U6ShotsCase() {
         openLearningAI()
         dockEnd("G07", "learning-ai")
         open("翻译与 AI") { translationSettings.updateProviderMode(TranslationProviderMode.DIRECT_API) }
-        if (tap("AI 大模型") && waitFor("换模型")) dockEnd("M01", "models-from-translation")
+        // The service picker above the navigation row also says “AI 大模型”.
+        val provider = graph.translationSettings.aiProviders.value.active
+        if (tap("${provider.displayName} · ${provider.model.trim()}") && waitFor("换模型")) {
+            dockEnd("M01", "models-from-translation")
+        }
     }
 
     @Test
