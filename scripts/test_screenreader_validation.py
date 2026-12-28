@@ -152,6 +152,50 @@ class ScreenreaderCoexistence(unittest.TestCase):
             with self.subTest(command=command), patch.object(guard, "read", return_value=process):
                 self.assertIsNotNone(guard.foreign_reason(allow_screenreader=True))
 
+    def test_explicit_sdk_modules_require_the_actual_reader_output(self):
+        root = "/fixture/Builds/读屏翻译/independent/ios"
+        for action, name in (("-emit-pcm", "simd"), ("-compile-module-from-interface", "Foundation")):
+            cmd = f"swift-frontend -frontend {action} -module-name {name} -o {root}/Modules/{name}"
+            proc = "991 99 991 swift-frontend " + cmd
+            with self.subTest(action=action), patch.object(guard, "read", return_value=proc):
+                self.assertIsNotNone(guard.foreign_reason())
+                self.assertIsNone(guard.foreign_reason(allow_screenreader=True))
+            for bad in (cmd.replace("-o ", "-I "), cmd.replace("-o ", "-module-cache-path "),
+                        cmd.replace(root, "/tmp/Elsewhere"), cmd.replace(root, root + "/../.."),
+                        cmd + " -o /tmp/other", cmd + " -primary-file /other/Test.swift",
+                        cmd + " -module-name Other", cmd + " -c", cmd + " -interpret"):
+                with self.subTest(command=bad):
+                    self.assertFalse(guard.screenreader_worker("swift-frontend", bad))
+            self.assertFalse(guard.screenreader_worker("swiftc", cmd))
+
+    def test_independent_xcode_source_needs_matching_directory_and_all_outputs(self):
+        root = "/fixture/Builds/读屏翻译/independent/ios"
+        source = "/tmp/iostest/ScreenTranslate/Core/App.swift"
+        cmd = (f"swift-frontend -frontend -c -primary-file {source} {root}/DerivedSources/Generated.swift "
+               f"-module-name ScreenTranslate -o {root}/ScreenTranslate/App.o")
+        self.assertTrue(guard.screenreader_worker("swift-frontend", cmd))
+        for bad in (cmd.replace("ScreenTranslate/Core", "ScreenTranslateOther/Core"),
+                    cmd.replace("ScreenTranslate/Core", "ScreenTranslate/../Core"),
+                    cmd.replace("-module-name ScreenTranslate", "-module-name Other"),
+                    cmd.replace("-o ", "-I "), cmd + " -o /tmp/App.o", cmd + " /other/Other.swift"):
+            with self.subTest(command=bad):
+                self.assertFalse(guard.screenreader_worker("swift-frontend", bad))
+
+    def test_exiting_compiler_requires_positive_direct_or_build_service_parent(self):
+        project = "70 1 70 xcodebuild xcodebuild -project ScreenTranslate.xcodeproj build-for-testing\n"
+        service = "71 70 71 SWBBuildService /tools/SWBBuildService\n"
+        worker = "72 71 72 swift-frontend (swift-frontend)"
+        for proc in (project + service + worker, project + worker.replace("72 71", "72 70")):
+            with patch.object(guard, "read", return_value=proc) as read:
+                self.assertIsNone(guard.foreign_reason(allow_screenreader=True))
+                read.assert_called_once()
+                self.assertIsNotNone(guard.foreign_reason())
+        for proc in (worker, service + worker, project + worker, project + service + worker + " -c",
+                     project + service.replace("SWBBuildService", "Other") + worker,
+                     project + service + worker + "\n73 1 73 swift-frontend (swift-frontend)"):
+            with self.subTest(proc=proc), patch.object(guard, "read", return_value=proc):
+                self.assertIsNotNone(guard.foreign_reason(allow_screenreader=True))
+
     def test_recognized_copy_does_not_hide_a_second_unrelated_build(self):
         path = "/fixture/Builds/读屏翻译/core-验收/src/ScreenTranslate/Core/APIClient.swift"
         copy = f"12753 12729 12729 swift-frontend swift-frontend -c -primary-file {path}\n"

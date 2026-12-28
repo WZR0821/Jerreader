@@ -353,7 +353,7 @@ def screenreader_build_path(value):
             (any(root in path.parents for root in SCREENREADER_ROOTS) or bool(SCREENREADER_DERIVED.search(value))))
 
 
-def screenreader_swift(args):
+def screenreader_swift(args, frontend=False):
     # SwiftPM passes sources directly to the frontend, through a file list
     # to swiftc, and sometimes only identifies the final link by its output.
     # Search paths, diagnostics, index stores and logs are not build identity.
@@ -371,10 +371,29 @@ def screenreader_swift(args):
         elif value.endswith(".swift") and previous not in (
                 "-I", "-F", "-L", "-index-store-path", "-module-cache-path", "-serialize-diagnostics-path"):
             sources.append(value)
+    # Explicit modules can be system modules (e.g. simd or Foundation). Only
+    # the frontend's actual output, never a search/cache flag, proves ownership.
+    explicit = [flag for flag in ("-emit-pcm", "-compile-module-from-interface") if flag in words]
+    if explicit:
+        return (frontend and len(explicit) == 1 and "-frontend" in words and "-c" not in words
+                and not sources and words.count("-o") == 1 and words[-1] != "-o"
+                and len(modules) == 1 and bool(outputs) and all(map(screenreader_build_path, outputs)))
     if any(not SCREENREADER_MODULE.fullmatch(module) for module in modules):
         return False
     if sources:
-        return all(screenreader_build_path(path) for path in sources)
+        if all(map(screenreader_build_path, sources)):
+            return True
+        # Xcode may compile an independent copy. Require the exact target
+        # directory in every copied source as well as a dedicated output root.
+        if len(modules) != 1 or not outputs or not all(map(screenreader_build_path, outputs)):
+            return False
+        for source in sources:
+            path = Path(source)
+            if not screenreader_build_path(source) and not (
+                    path.is_absolute() and ".." not in path.parts and modules[0] in path.parts[:-1]
+                    and source.endswith(".swift")):
+                return False
+        return True
     # Preserve the original module-only match. Core, package and extension
     # names on their own never authorize a new exception.
     return (any(screenreader_build_path(path) for path in outputs) or
@@ -388,7 +407,7 @@ def screenreader_worker(name, args):
     if str(ROOT) + "/" in args or re.search(r"(?:^|[/\s])Jerreader(?:[./\s]|Tests|UITests|$)", args):
         return False
     if name != "xcodebuild":
-        return external_compile_only(name, args) and screenreader_swift(args)
+        return external_compile_only(name, args) and screenreader_swift(args, frontend=name == "swift-frontend")
     if OTHER_XCODE_ACTION.search(args) or not (DEVICE_TEST_ACTION.search(args) or COMPILE_ACTION.search(args)):
         return False
     # An explicit unrelated project takes precedence over paths in the same invocation.
@@ -564,9 +583,29 @@ class MojiActivity:
         return "\n".join(" ".join(r) for r in rows if r and r[0] != pid)
 
 
+def screenreader_exits(processes):
+    """Drop only a parameterless exiting worker with a proven live parent chain."""
+    if "(swift-frontend)" not in processes:
+        return processes
+    rows = [line.split(None, 4) for line in processes.splitlines()]
+    parents = {row[0]: row for row in rows if len(row) == 5}
+
+    def exiting(row):
+        if len(row) != 5 or Path(row[3]).name != "swift-frontend" or row[4] != "(swift-frontend)":
+            return False
+        parent = parents.get(row[1])
+        if parent and Path(parent[3]).name in ("SWBBuildService", "XCBBuildService"):
+            parent = parents.get(parent[1])
+        return bool(parent and screenreader_worker(Path(parent[3]).name, parent[4]))
+
+    return "\n".join(line for line, row in zip(processes.splitlines(), rows) if not exiting(row))
+
+
 def foreign_reason(owned_group=None, owned_cache=None, owned_groups=None, peer=None,
                    allow_external_compile=False, allow_screenreader=False, moji=None):
     processes = read(["/bin/ps", "-axo", PROCESS_COLUMNS])
+    if allow_screenreader:
+        processes = screenreader_exits(processes)
     if moji is not None:
         processes = moji.filter(processes)
     return foreign_work(external_processes(without_peer(processes, peer), owned_group, owned_groups),
