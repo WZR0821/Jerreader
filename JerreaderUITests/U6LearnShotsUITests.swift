@@ -1162,13 +1162,15 @@ final class U6LearnShotsUITests: U6ShotsCase {
         if wait(element("standalone-translation-result"), "word result") {
             reveal(element("standalone-translation-add"), "加入生词本")
             shot("T02", "translate", "word-result", darkToo: true)
-            // Scrolling through details can remove the row from the lazy view hierarchy.
+            // Only the output scrolls. A page-wide return swipe starts in the input field.
             if !dark && needsShot("T02", "translate", "scroll-2") {
+                let results = app.scrollViews.containing(.button, identifier: "standalone-translation-add").firstMatch
+                guard wait(results, "词语翻译结果滚动区") else { return }
                 pages("T02", "translate", most: 3)
                 for _ in 0..<2 {
                     let add = element("standalone-translation-add")
                     if add.exists && add.isHittable { break }
-                    if !scroll(down: false) { break }
+                    results.swipeDown(velocity: .fast)
                 }
             }
             if tap(element("standalone-translation-add"), "加入生词本"), wait(button("已加入生词本"), "已加入生词本") {
