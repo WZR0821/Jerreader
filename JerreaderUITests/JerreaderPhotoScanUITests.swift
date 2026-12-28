@@ -147,10 +147,16 @@ final class JerreaderPhotoScanUITests: XCTestCase {
             // zero. Check an actual edit before relying on the outer undo stack.
             let original = brightness.normalizedSliderPosition
             if UIDevice.current.userInterfaceIdiom == .pad {
-                // In the iPad sheet the short centre drag can press the knob
-                // without moving it. Drive the slider itself, as in the tone test.
+                // On the wide sheet a quick XCUI adjustment can move the
+                // thumb only a few points. Keep one continuous drag so that
+                // exactly one undo still has to restore the original value.
                 XCTAssertTrue(brightness.isHittable)
-                brightness.adjust(toNormalizedSliderPosition: 0.28)
+                let track = brightness.frame
+                XCTAssertGreaterThan(track.width, 0)
+                let thumb = brightness.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                let darker = thumb.withOffset(CGVector(dx: -track.width * 0.25, dy: 0))
+                thumb.press(forDuration: 0.35, thenDragTo: darker,
+                            withVelocity: XCUIGestureVelocity(rawValue: 40), thenHoldForDuration: 0.5)
             } else {
                 let thumb = brightness.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 let darker = brightness.coordinate(withNormalizedOffset: CGVector(dx: 0.36, dy: 0.5))
