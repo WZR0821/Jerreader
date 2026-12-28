@@ -1157,7 +1157,18 @@ final class U6LearnShotsUITests: U6ShotsCase {
         open("翻译")
         mode("词语")
         shot("T02", "translate", "word", darkToo: true)
-        enter("serendipity")
+        let word = "serendipity"
+        let field = element("standalone-translation-input")
+        guard tap(field, "translation input") else { return }
+        // Let the keyboard finish moving before typing into the focused field.
+        // Re-resolving the multiline field during that transition can stall XCTest.
+        pause(0.6)
+        app.typeText(word)
+        pause()
+        guard field.value as? String == word else {
+            miss("词语翻译输入", "typed word missing from the translation field")
+            return
+        }
         tap(element("standalone-translate-button"), "翻译")
         if wait(element("standalone-translation-result"), "word result") {
             reveal(element("standalone-translation-add"), "加入生词本")
