@@ -505,10 +505,19 @@ class U6HomeShotsTest : U6ShotsCase() {
         }
         scroll()
         shot("S03", "confirm-pages", "bottom")
-        if (!tap("生成")) return@eachAppearance
-        // Three pages are written in a moment: the card may be gone before the frame is taken.
-        if (soon(3) { find("正在生成漫画") } != null) snap("S02", "working")
-        else miss("S02 生成中", "finished before it could be taken")
+        // The normal tap waits 600 ms and then for the main queue to idle.
+        // The three real pages can be written and the reader opened in that gap.
+        var generate = reveal("生成") ?: return@eachAppearance
+        while (!generate.isClickable) {
+            generate = generate.parent ?: return@eachAppearance miss("生成", "no clickable parent")
+        }
+        if (!generate.isEnabled || !generate.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return@eachAppearance miss("生成", "could not tap")
+        }
+        if (soon(3) { find("正在生成漫画") } == null) {
+            return@eachAppearance miss("S02 生成中", "finished before it could be taken")
+        }
+        snap("S02", "working")
     }
 
     /** 放到哪里 is asked only when a screenshot comic is on the shelf already: one is made of iOS's drawn pictures. */
@@ -602,7 +611,7 @@ class U6HomeShotsTest : U6ShotsCase() {
     private fun snap(id: String, name: String, state: String = "default") {
         if (!requested(id, name, state)) return
         if (dark && state != "default") return
-        val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return
+        val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return miss(id, "screenshot unavailable")
         val output = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }
         File(output, "$id-${name}__$state${if (dark) "-dark" else ""}__android.png")
             .outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
