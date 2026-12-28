@@ -1639,9 +1639,14 @@ final class JerreaderSelectionUITests: XCTestCase {
         XCTAssertTrue(choose.isHittable)
         checkSheet("导入小说", "S01-import")
 
+        // The current book is open on the desk. Its cover and long-press
+        // menu are in the full collection, even when it is the only novel.
+        tap("全部小说")
+        XCTAssertTrue(app.buttons["排序方式"].firstMatch.waitForExistence(timeout: 8))
         let cover = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "中日阅读练习，作者 Jerreader")).firstMatch
         XCTAssertTrue(cover.waitForExistence(timeout: 8))
         if !cover.isHittable { app.swipeUp() }
+        XCTAssertTrue(cover.isHittable)
         cover.press(forDuration: 1.1)
         tap("编辑书籍信息")
         checkSheet("管理书籍", "S03-book")
