@@ -153,7 +153,8 @@ class U6ShotsCase: XCTestCase {
 
     @discardableResult
     func wait(_ target: XCUIElement, _ what: String, timeout: TimeInterval = 8) -> Bool {
-        if target.waitForExistence(timeout: timeout) { return true }
+        // XCTest delays its first poll even when the element is already on screen.
+        if target.exists || target.waitForExistence(timeout: timeout) { return true }
         miss(what, "not found")
         return false
     }
@@ -176,12 +177,13 @@ class U6ShotsCase: XCTestCase {
 
     @discardableResult
     func reveal(_ target: XCUIElement, _ what: String, swipes: Int = 14) -> Bool {
-        _ = target.waitForExistence(timeout: 4)
+        var present = target.exists || target.waitForExistence(timeout: 4)
         for _ in 0..<swipes {
-            if target.exists && target.isHittable { return true }
+            if present && target.isHittable { return true }
             // Above the screen: go back up; otherwise on down.
-            if target.exists && target.frame.midY < app.frame.height * 0.2 { if !scroll(down: false) { break } }
+            if present && target.frame.midY < app.frame.height * 0.2 { if !scroll(down: false) { break } }
             else if !scroll(down: true) { break }
+            present = target.exists
         }
         if target.exists && target.isHittable { return true }
         miss(what, "not reachable")
