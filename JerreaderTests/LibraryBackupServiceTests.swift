@@ -527,6 +527,27 @@ final class LibraryBackupServiceTests: XCTestCase {
         )
         try targetContext.save()
         XCTAssertTrue(second.isEmpty)
+
+        // The same locator under pre-normalization keys and another book ID
+        // must still refer to these records, including a newer local edit.
+        let localMark = try XCTUnwrap(targetContext.fetch(FetchDescriptor<ReadingBookmarkRecord>()).first)
+        let localNote = try XCTUnwrap(targetContext.fetch(FetchDescriptor<ReadingAnnotationRecord>()).first)
+        localMark.bookmarkKey = "pre-normalization-mark"
+        localNote.annotationKey = "pre-normalization-note"
+        localNote.noteText = "本机后来补写的内容"
+        try targetContext.save()
+        let third = try LibraryBackupService.merge(
+            records: snapshot.records,
+            scopes: [.reading, .learning],
+            into: targetContext
+        )
+        try targetContext.save()
+        XCTAssertTrue(third.isEmpty)
+        let check = ModelContext(targetContext.container)
+        XCTAssertEqual(try check.fetch(FetchDescriptor<ReadingBookmarkRecord>()).map(\.id), [localMark.id])
+        let notes = try check.fetch(FetchDescriptor<ReadingAnnotationRecord>())
+        XCTAssertEqual(notes.map(\.id), [localNote.id])
+        XCTAssertEqual(notes.first?.noteText, "本机后来补写的内容")
     }
 
     func testRestoreRepairsMissingEPUBAndBrokenComicKeepingNewerLocalMarks() async throws {

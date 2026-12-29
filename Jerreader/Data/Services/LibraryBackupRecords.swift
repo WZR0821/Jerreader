@@ -652,13 +652,18 @@ extension LibraryBackupService {
         }
         restored.books = restoredBookIDs.count
 
-        var usedBookmarkIDs = Set(
-            try context.fetch(FetchDescriptor<ReadingBookmarkRecord>()).map(\.id)
-        )
-        var bookmarkKeys = Set(
-            try context.fetch(FetchDescriptor<ReadingBookmarkRecord>())
-                .map(\.bookmarkKey)
-        )
+        // Recompute identities for the books being merged, just as for the
+        // incoming rows. Old builds can store a different key for the same
+        // locator. Keep the existing IDs and text without rewriting local rows.
+        let localBookmarks = try context.fetch(FetchDescriptor<ReadingBookmarkRecord>())
+        var usedBookmarkIDs = Set(localBookmarks.map(\.id))
+        var bookmarkKeys = Set(localBookmarks.map(\.bookmarkKey))
+        let bookmarkedBooks = Set(records.bookmarks.compactMap { bookIDMap[$0.bookID] })
+        for mark in localBookmarks where bookmarkedBooks.contains(mark.bookID) {
+            if let locator = try? Locator(jsonString: mark.locatorJSON) {
+                bookmarkKeys.insert(ReadingBookmarkStore.key(bookID: mark.bookID, locator: locator))
+            }
+        }
         for item in records.bookmarks {
             guard let bookID = bookIDMap[item.bookID],
                   let locator = try? Locator(jsonString: item.locatorJSON)
@@ -681,13 +686,15 @@ extension LibraryBackupService {
             restored.bookmarks += 1
         }
 
-        var usedAnnotationIDs = Set(
-            try context.fetch(FetchDescriptor<ReadingAnnotationRecord>()).map(\.id)
-        )
-        var annotationKeys = Set(
-            try context.fetch(FetchDescriptor<ReadingAnnotationRecord>())
-                .map(\.annotationKey)
-        )
+        let localAnnotations = try context.fetch(FetchDescriptor<ReadingAnnotationRecord>())
+        var usedAnnotationIDs = Set(localAnnotations.map(\.id))
+        var annotationKeys = Set(localAnnotations.map(\.annotationKey))
+        let annotatedBooks = Set(records.annotations.compactMap { bookIDMap[$0.bookID] })
+        for note in localAnnotations where annotatedBooks.contains(note.bookID) {
+            annotationKeys.insert(ReadingAnnotationStore.key(
+                bookID: note.bookID, locatorJSON: note.locatorJSON, selectedText: note.selectedText
+            ))
+        }
         for item in records.annotations {
             guard let bookID = bookIDMap[item.bookID] else { continue }
             let key = ReadingAnnotationStore.key(
