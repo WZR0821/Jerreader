@@ -679,6 +679,17 @@ final class LibraryTests: XCTestCase {
                         XCTAssertTrue(model.isWindowOpen)
                         opened.removeAll()
                         selected.removeAll()
+                        // The preceding case dismisses its last card directly.
+                        // Do not start another case in that dismissal's guard.
+                        // Keep both taps and the real turn below unmodified.
+                        let guardMs = ReaderTapArbitration.windowCloseProtectionMs
+                        let previous: Double? = host.millisecondsSinceWindowClosed?()
+                        if let previous, previous < guardMs {
+                            try await Task.sleep(for: .milliseconds(Int((guardMs - previous).rounded(.up))))
+                        }
+                        let ready: Double? = host.millisecondsSinceWindowClosed?()
+                        if let ready { XCTAssertGreaterThanOrEqual(ready, guardMs) }
+                        print("PAGE-SETUP word=\(word) markFirst=\(markFirst) dx=\(offset) previousMs=\(Int(previous ?? -1)) readyMs=\(Int(ready ?? -1))")
                         let before = await service.calls
                         try await hit(current, at: a, marked: markFirst)
                         for _ in 0..<40 where model.isWindowOpen { try await Task.sleep(for: .milliseconds(20)) }
