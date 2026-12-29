@@ -362,14 +362,14 @@ private fun LearningContent(
                 }
             }
         } else {
+            // Only consume insets actually applied here. The notebook has no bottom
+            // spacer, so it must receive the full IME height, including the navigation bar.
+            val applied = androidx.compose.foundation.layout.PaddingValues(
+                top = padding.calculateTopPadding(),
+                bottom = if (tab == LearningTab.TRANSLATE) padding.calculateBottomPadding() else 0.dp
+            )
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = padding.calculateTopPadding(),
-                        bottom = if (tab == LearningTab.TRANSLATE) padding.calculateBottomPadding() else 0.dp)
-                    // The translate page pads itself for the keyboard only by what
-                    // the tab bar does not already cover.
-                    .consumeWindowInsets(padding)
+                modifier = Modifier.fillMaxSize().padding(applied).consumeWindowInsets(applied)
             ) {
                 LearningSectionBar(
                     selected = tab,

@@ -85,18 +85,18 @@ internal class ReaderPanelArea(val card: RectF, val panel: RectF?, val onTop: Bo
 @Composable
 internal fun rememberPanelArea(
     open: Boolean, layout: ReaderWindowLayoutState, width: Float, top: Float, bottom: Float,
-    selection: RectF?
+    selection: RectF?, extraHeightDp: Int = 0
 ): ReaderPanelArea {
     val d = LocalDensity.current.density
     // Snapshot the free side when opening. Slider updates must not move it.
-    return remember(open, layout, width, top, bottom, d, selection) {
+    return remember(open, layout, width, top, bottom, d, selection, extraHeightDp) {
         val safe = RectF(0f, top, width, bottom)
         if (!open || bottom <= top) return@remember ReaderPanelArea(safe, null)
         // iOS `ReaderWindowLayout`'s compact menu: 248 wide, 10 from the window.
         val margin = 8 * d
         val gap = 10 * d
         val panelWidth = minOf(248 * d, width - 2 * margin).coerceAtLeast(1f)
-        var panelHeight = minOf(96 * d, (bottom - top - 108 * d - gap)).coerceAtLeast(1f)
+        var panelHeight = minOf((96 + extraHeightDp) * d, (bottom - top - 108 * d - gap)).coerceAtLeast(1f)
         val midX = layout.placedX + layout.placedWidthPx / 2f
         val midY = layout.placedY + layout.placedHeightPx / 2f
         var onTop = false
@@ -136,7 +136,8 @@ internal fun rememberPanelArea(
 internal fun ReaderWindowOpacityPanel(
     state: ReaderPaperState,
     area: ReaderPanelArea,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    actions: @Composable (androidx.compose.ui.unit.Dp) -> Unit = {}
 ) {
     val panel = area.panel ?: return
     val density = LocalDensity.current
@@ -166,6 +167,7 @@ internal fun ReaderWindowOpacityPanel(
             ) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     ReaderPaperControls(state, true)
+                    actions(with(density) { panel.width().toDp() })
                 }
             }
         }

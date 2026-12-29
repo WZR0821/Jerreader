@@ -171,6 +171,8 @@ import com.jerreader.shared.ui.TranslationLanguagePair
 import com.jerreader.shared.ui.CardBodyText
 import com.jerreader.shared.ui.translationLineHeightPx
 import com.jerreader.shared.ui.ReaderWordWindowCard
+import com.jerreader.shared.ui.ReaderWordWindowFooter
+import com.jerreader.shared.ui.WordWindowFooter
 import com.jerreader.shared.ui.ReaderWordWindowContent
 import com.jerreader.shared.ui.ReaderWordWindowLedger
 import com.jerreader.shared.ui.ReaderWordWindowPhase
@@ -412,6 +414,9 @@ class ReaderActivity : AppCompatActivity() {
         saveAnnotation(target, note, target.color)
         annotationDialog?.dismiss()
     }
+
+    internal val annotationEditorVisibleForTesting: Boolean
+        get() = annotationDialog?.let { it.isShowing && it.window?.decorView?.isShown == true } == true
 
     internal fun dismissAnnotationEditorForTesting() {
         annotationDialog?.dismiss()
@@ -3537,16 +3542,23 @@ class ReaderActivity : AppCompatActivity() {
         override fun onDecorationActivated(
             event: DecorableNavigator.OnActivatedEvent
         ): Boolean {
-            val gate = readerTapGate ?: return openSavedAnnotation(event.decoration.id)
-            val view = navigator?.publicationView ?: return false
-            val d = view.resources.displayMetrics.density.coerceAtLeast(1f)
-            val settings = graph.translationSettings.preferences.value
-            val x = event.point?.x ?: event.rect?.centerX() ?: (view.width * 0.5f)
-            val action = gate.handle((x / d).toDouble(), (view.width / d).toDouble(),
-                settings.quickTranslationEnabled, settings.disablesTapPageTurnsDuringQuickTranslation,
-                openAnnotation = { openSavedAnnotation(event.decoration.id) })
-            return action != com.jerreader.shared.library.ReaderTapArbitration.Action.TRANSLATE &&
-                action != com.jerreader.shared.library.ReaderTapArbitration.Action.LOOKUP_WORD
+            // Readium 3.4 forwards this from the WebView JavaScript bridge. Consume our
+            // decoration synchronously so the same click cannot fall through to onTap.
+            // Keep the gate, the card dismissal and the dialog on the UI thread together.
+            val id = event.decoration.id
+            val hitX = event.point?.x ?: event.rect?.centerX()
+            lifecycleScope.launch {
+                val view = navigator?.publicationView ?: return@launch
+                val gate = readerTapGate ?: return@launch
+                if (isFinishing || !view.isAttachedToWindow || annotationDialog?.isShowing == true) return@launch
+                val d = view.resources.displayMetrics.density.coerceAtLeast(1f)
+                val settings = graph.translationSettings.preferences.value
+                val x = hitX ?: (view.width * 0.5f)
+                gate.handle((x / d).toDouble(), (view.width / d).toDouble(),
+                    settings.quickTranslationEnabled, settings.disablesTapPageTurnsDuringQuickTranslation,
+                    openAnnotation = { openSavedAnnotation(id) })
+            }
+            return true
         }
     }
 
@@ -3803,8 +3815,10 @@ class ReaderActivity : AppCompatActivity() {
             val offersActionRow = translation != null &&
                 ReaderWindowActionRowMetrics.isOffered(windowTrigger ?: ReaderWindowTrigger.TAP)
             // The word window's own fixed row (发音 / 加入生词本 / 详细), once the dictionary has answered (R1-窗口-4).
-            val offersWordFooter = lookup != null &&
-                com.jerreader.shared.ui.ReaderWordWindowFooter.isOffered(com.jerreader.shared.ui.ReaderWordWindowPhase.of(lookup))
+            val offersWordFooter = lookup != null && ReaderWordWindowFooter.isOffered(ReaderWordWindowPhase.of(lookup))
+            // A 44 dp header and footer would leave only 20 dp under the 22 dp fade.
+            val actionsInMenu = offersWordFooter &&
+                userWindow.shown?.let { it.height < (44 + ReaderWordWindowFooter.HEIGHT_DP + 44).dp } == true
             val safeTopPx = with(density) { safeTop.toPx() }
             val safeBottomPx = with(density) { safeBottom.toPx() }
             val layerWidthPx = constraints.maxWidth.toFloat()
@@ -3830,7 +3844,8 @@ class ReaderActivity : AppCompatActivity() {
             }
             val panelArea = rememberPanelArea(
                 wordMenuOpen, windowLayout, layerWidthPx, safeTopPx, safeBottomPx,
-                selectionFrame.takeIf { hasSelectionAnchor }
+                selectionFrame.takeIf { hasSelectionAnchor },
+                extraHeightDp = if (actionsInMenu) ReaderWordWindowFooter.HEIGHT_DP else 0
             )
             val cardModifier = Modifier.readerWindowPlacement(
                 state = windowLayout,
@@ -3847,9 +3862,9 @@ class ReaderActivity : AppCompatActivity() {
                         kind = if (translation != null) com.jerreader.shared.library.ReaderWindowPlacement.Kind.TRANSLATION
                             else com.jerreader.shared.library.ReaderWindowPlacement.Kind.WORD,
                         // The header (44) and the body's top padding (2), and the action row under the text.
-                        fixedHeightDp = 46.0 + if (offersWordFooter) com.jerreader.shared.ui.ReaderWordWindowFooter.HEIGHT_DP else 0,
+                        fixedHeightDp = 46.0 + if (offersWordFooter && !actionsInMenu) ReaderWordWindowFooter.HEIGHT_DP else 0,
                         // The word window's row raises the cap by its height: the body keeps the lines it had.
-                        footerDp = if (offersWordFooter) com.jerreader.shared.ui.ReaderWordWindowFooter.HEIGHT_DP.toDouble() else 0.0,
+                        footerDp = if (offersWordFooter && !actionsInMenu) ReaderWordWindowFooter.HEIGHT_DP.toDouble() else 0.0,
                         lineHeightDp = bodyLineHeightDp,
                         // A word window is a little wider: its three buttons sit in one row.
                         contentWidthDp = if (translation != null) 240.0 else 272.0,
@@ -4120,13 +4135,15 @@ class ReaderActivity : AppCompatActivity() {
             } else if (lookup != null) {
                 // 2.10.0: a tap on a word opens this window, not the full sheet; 详细 opens the sheet.
                 val spokenWord = (lookup as? WordLookupCardState.Success)?.let(::wordWindowSpokenText)
+                val saved = wordWindowInVocabulary || lookupWordTally?.inVocabulary == true
+                val speaking = spokenWord != null && graph.speechService.isSpeaking.collectAsState().value &&
+                    graph.speechService.speakingText.collectAsState().value == spokenWord
                 FloatingSurface(cardModifier, paperState.opacity, windowLayout, dragging = floatingCardDragging) {
                     ReaderWordWindowCard(
                         state = lookup,
-                        isInVocabulary = wordWindowInVocabulary || lookupWordTally?.inVocabulary == true,
-                        isSpeaking = spokenWord != null &&
-                            graph.speechService.isSpeaking.collectAsState().value &&
-                            graph.speechService.speakingText.collectAsState().value == spokenWord,
+                        actionsInMenu = actionsInMenu,
+                        isInVocabulary = saved,
+                        isSpeaking = speaking,
                         onDismiss = ::dismissWordLookup,
                         onSpeak = (lookup as? WordLookupCardState.Success)?.let { success ->
                             { toggleSpeakWordWindow(success) }
@@ -4143,12 +4160,25 @@ class ReaderActivity : AppCompatActivity() {
                         scrollProbe = scrollProbe
                     )
                 }
-                // The word window's 更多 is the slider alone, clear of the window and the word.
                 if (wordMenuOpen) {
                     ReaderWindowOpacityPanel(
                         state = paperState, area = panelArea,
                         onDismiss = { wordMenuOpen = false }
-                    )
+                    ) { width ->
+                        if (actionsInMenu) {
+                            WordWindowFooter(
+                                phase = ReaderWordWindowPhase.of(lookup),
+                                isInVocabulary = saved,
+                                isSpeaking = speaking,
+                                onSpeak = (lookup as? WordLookupCardState.Success)?.let { success ->
+                                    { wordMenuOpen = false; toggleSpeakWordWindow(success) }
+                                },
+                                onAddToVocabulary = { wordMenuOpen = false; addWordWindowToVocabulary(lookup) },
+                                onDetail = { wordMenuOpen = false; openWordWindowDetail(lookup) },
+                                menuWidth = width
+                            )
+                        }
+                    }
                 }
             }
         }

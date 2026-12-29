@@ -155,7 +155,8 @@ fun ReaderWordWindowCard(
     /** 本句里：… , one line from the AI after about a second; null draws nothing. */
     senseLine: String? = null,
     /** 中日同形异义: the word's 整理 item says so. */
-    isHomograph: Boolean = false
+    isHomograph: Boolean = false,
+    actionsInMenu: Boolean = false
 ) {
     val phase = ReaderWordWindowPhase.of(state)
     // A size of the reader's own (SPEC 9.8): the card fills it and the meanings scroll in what is left.
@@ -213,7 +214,7 @@ fun ReaderWordWindowCard(
             // 2.10.0 R2 (R1-窗口-4): the actions are a fixed row under the body, 44 high, as the translation
             // window's footer: a long meaning scrolls above them and 详细 is never pushed below the fold.
             // While the dictionary is still asked there is nothing to act on, so no row.
-            if (ReaderWordWindowFooter.isOffered(phase)) {
+            if (ReaderWordWindowFooter.isOffered(phase) && !actionsInMenu) {
                 Box(Modifier.fillMaxWidth().readerWindowRow(2)) { WordWindowFooter(
                     phase = phase,
                     isInVocabulary = isInVocabulary,
@@ -429,20 +430,21 @@ object ReaderWordWindowFooter {
  * to a second line.
  */
 @Composable
-private fun WordWindowFooter(
+fun WordWindowFooter(
     phase: ReaderWordWindowPhase,
     isInVocabulary: Boolean,
     isSpeaking: Boolean,
     onSpeak: (() -> Unit)?,
     onAddToVocabulary: () -> Unit,
     onDetail: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    menuWidth: Dp? = null
 ) {
     var compact by remember { mutableStateOf(false) }
     // A size of the reader's own (SPEC 9.8): icons alone when the row with its words does not fit.
     // 200, the narrowest, always holds the three.
     val addTitle = if (isInVocabulary) "已加入" else "加入生词本"
-    val wordsFit = wordFooterWordsFit(LocalReaderWindowSized.current?.width, addTitle, onSpeak != null)
+    val wordsFit = wordFooterWordsFit(menuWidth ?: LocalReaderWindowSized.current?.width, addTitle, onSpeak != null)
     val iconOnly = phase == ReaderWordWindowPhase.LOADED && !wordsFit
     // Measuring only notes that the buttons do not fit; the state is written after the pass (onGloballyPositioned),
     // never inside it: a composition requested while the card is being measured, in the pass of a window that

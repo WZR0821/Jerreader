@@ -559,6 +559,8 @@ class U6LearnShotsTest : U6ShotsCase() {
             check(waitUntil(6) { imeBottom() == 0 })
             measureList("$kind-closed", keyboard = false)
         }
+        // Make the first review long even when a pre-existing due word precedes the new entries.
+        seed.rows("words").forEach { it.put("meaning", "例句和释义。".repeat(80)) }
         open("练习")
         check(tap("词语复习"))
         check(waitUntil(15) { find("开始复习")?.let(::clickable)?.isEnabled == true })
@@ -584,6 +586,36 @@ class U6LearnShotsTest : U6ShotsCase() {
         return bottom
     }
 
+    private fun scrollLongReviewToEnd(list: SemanticsNode) {
+        fun body(parent: SemanticsNode): SemanticsNode? {
+            for (item in parent.children) {
+                if (item.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange) != null)
+                    return item
+                body(item)?.let { return it }
+            }
+            return null
+        }
+        var actual = -1f
+        var max = 0f
+        val page = checkNotNull(scenario)
+        page.onActivity {
+            val content = checkNotNull(body(list)) { "No scrollable review face" }
+            val axis = checkNotNull(content.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))
+            check(axis.maxValue() > 0f)
+            val scroll = checkNotNull(content.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.ScrollBy)?.action)
+            check(scroll(0f, axis.maxValue()))
+        }
+        check(waitUntil(6) {
+            page.onActivity {
+                val axis = checkNotNull(body(list)?.config?.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))
+                actual = axis.value()
+                max = axis.maxValue()
+            }
+            max > 0f && actual >= max - 1
+        }) { "Inner review at $actual of $max" }
+        instrumentation.sendStatus(2, Bundle().apply { putString("jerreaderReviewScroll", "$actual/$max") })
+    }
+
     private fun measureList(label: String, keyboard: Boolean) {
         var node: SemanticsNode? = null
         fun visit(item: SemanticsNode) {
@@ -603,6 +635,7 @@ class U6LearnShotsTest : U6ShotsCase() {
             }
         }
         pause()
+        if (label == "review") scrollLongReviewToEnd(target)
         val ime = imeBottom()
         check((ime > 0) == keyboard) { "$label ime=$ime" }
         var result = ""
@@ -615,8 +648,14 @@ class U6LearnShotsTest : U6ShotsCase() {
             val bottom = target.boundsInWindow.top + last.offset + last.size - layout.viewportStartOffset
             val gap = (screen - bottom - ime) / density
             val endInset = layout.afterContentPadding / density
-            result = "$label screen=$screen ime=$ime density=$density last=$bottom gapDp=$gap padDp=$endInset scroll=${list.canScrollBackward}"
-            check(if (keyboard) endInset == 0f else endInset in 107f..114f) { result }
+            val navigation = activity.window.decorView.rootWindowInsets
+                .getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+            // HomeNavigation is 62 high plus at least 21 below it. A three-button
+            // system navigation bar can be taller; DockPage adds 25 above, once.
+            val expected = if (keyboard) 0f else 62f + maxOf(21f, navigation / density) + 25f
+            result = "$label screen=$screen ime=$ime nav=$navigation density=$density last=$bottom " +
+                "gapDp=$gap padDp=$endInset expected=$expected scroll=${list.canScrollBackward}"
+            check(kotlin.math.abs(endInset - expected) <= 1f) { result }
             // A short result card stays top-aligned. Only a scrollable page has a fixed end gap.
             if (list.canScrollBackward) check(kotlin.math.abs(gap - endInset) < 3f) { result }
             else check(gap >= endInset - 2f) { result }

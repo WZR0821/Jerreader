@@ -74,6 +74,9 @@ internal suspend fun checkMarkedTap(
                 if (prior != "none") check(!checkNotNull(activity.translationCardFrameForTesting).contains(target.x, target.y))
             }
             val before = service.calls.get()
+            withContext(Dispatchers.Main) {
+                check(!activity.annotationEditorVisibleForTesting && activity.annotationEditorForTesting == null)
+            }
             tap(target)
             withTimeout(5000) {
                 while (!withContext(Dispatchers.Main) { if (close) !activity.isReaderWindowOpen() else activity.annotationEditorForTesting != null })
@@ -81,11 +84,17 @@ internal suspend fun checkMarkedTap(
             }
             delay(850)
             withContext(Dispatchers.Main) {
+                check(activity.annotationEditorVisibleForTesting == !close) { "$label $prior: dialog visibility" }
                 val opened = activity.annotationEditorForTesting?.second
                 check(if (close) opened == null else opened == id) { "$label $prior: $opened != $id" }
                 check(!activity.isReaderWindowOpen()) { "$label $prior: card under note" }
                 check(service.calls.get() == before) { "$label $prior: translated a saved note" }
                 if (!close) activity.dismissAnnotationEditorForTesting()
+            }
+            withTimeout(5_000) {
+                while (withContext(Dispatchers.Main) {
+                    activity.annotationEditorVisibleForTesting || activity.annotationEditorForTesting != null
+                }) delay(80)
             }
             InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
                 putString("markedTap", "$label prior=$prior expected=$id editor=${!close} card=false requests=$before->${service.calls.get()}")

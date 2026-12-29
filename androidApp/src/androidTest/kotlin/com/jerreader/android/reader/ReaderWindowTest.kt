@@ -500,6 +500,8 @@ class ReaderWindowTest {
             tap(target())
             waitForTranslation(activity)
             check(service.calls.get() == 1)
+            instrumentation.sendStatus(2, Bundle().apply { putString("markedTap", "epub plain requests=0->1") })
+            capture("audit-epub-plain-after-removing-mark")
         }
     }
 
@@ -559,9 +561,32 @@ class ReaderWindowTest {
                 }
                 check(settledFrame(activity) == resized)
             }
+            if (kind == "word") {
+                if (largeHeight) {
+                    waitForNode("fixed word actions", activity) { it.says("详细") }
+                } else {
+                    check(findNode { it.says("详细") } == null)
+                    click(activity, "更多操作")
+                    waitForNode("transparency", activity) { it.rangeInfo != null }
+                    val adjusted = settledFrame(activity)
+                    for (label in listOf("发音", "加入生词本", "详细")) {
+                        val node = waitForNode(label, activity) { it.says(label) }
+                        val bounds = Rect().also(node::getBoundsInScreen)
+                        check(node.isVisibleToUser && !bounds.isEmpty && !RectF.intersects(RectF(bounds), adjusted))
+                    }
+                    capture("audit-selection-$id-more")
+                    back()
+                    waitForNode("word retained", activity) { it.says("关闭查词") }
+                    check(settledFrame(activity) == resized)
+                }
+            }
             selectAndCopy(activity, id, resized)
             check(settledFrame(activity) == resized) { "$id selection moved the window" }
-            assertEquals(before, locatorProgress(activity), 0.0001)
+            val after = locatorProgress(activity)
+            assertEquals(before, after, 0.0001)
+            instrumentation.sendStatus(2, Bundle().apply {
+                putString("jerreaderPosition", "$id after=$resized progress=$before->$after")
+            })
         }
     }
 
