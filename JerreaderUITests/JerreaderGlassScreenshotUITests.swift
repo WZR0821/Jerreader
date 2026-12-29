@@ -63,7 +63,7 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         app.terminate()
     }
 
-    func testOneTapOnASavedHighlightOpensOnlyItsNote() {
+    private func saveFirstHighlight(holdClick: Bool = false) {
         executionTimeAllowance = 180
         app = XCUIApplication()
         app.launchArguments = [
@@ -74,6 +74,9 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
             "-translation.quickSentenceEnabled", "YES",
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"
         ]
+        if holdClick {
+            app.launchArguments += ["--jerreader-hold-annotation-click", "-reader.window.outsideTap", "closeOnly"]
+        }
         app.launch()
         XCTAssertTrue(readerSettings.waitForExistence(timeout: 60))
         let attempts = cardElement("reader-card-service-attempts")
@@ -91,6 +94,41 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         waitUntilGone(editor, timeout: 5, "save the highlight")
         if app.buttons["关闭翻译"].waitForExistence(timeout: 2) { closeTranslation() }
         XCTAssertEqual(attempts.value as? String, "1")
+    }
+
+    func testDelayedHighlightAtNextPhysicalTouch() {
+        saveFirstHighlight(holdClick: true)
+        func tapParagraph(_ prefix: String) {
+            let text = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+            XCTAssertTrue(text.waitForExistence(timeout: 5), prefix)
+            text.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: 12)).tap()
+        }
+        let attempts = cardElement("reader-card-service-attempts")
+        tapParagraph("図書館の扉")
+        XCTAssertTrue(mockTranslation.waitForExistence(timeout: 10))
+        XCTAssertEqual(attempts.value as? String, "2")
+        tapFirstSentence()
+        waitUntilGone(mockTranslation, timeout: 5, "the first touch closes the translation")
+        XCTAssertFalse(app.navigationBars["划线与笔记"].exists)
+        XCTAssertEqual(attempts.value as? String, "2")
+        let delivered = cardElement("reader-delivered-on-next-touch")
+        XCTAssertFalse(delivered.exists)
+        tapParagraph("机の上")
+        XCTAssertTrue(delivered.waitForExistence(timeout: 5), "the second finger down released the original WebKit event")
+        let elapsed = try? XCTUnwrap(Int(delivered.value as? String ?? ""))
+        XCTAssertGreaterThan(elapsed ?? 0, 250)
+        XCTAssertTrue(mockTranslation.waitForExistence(timeout: 10))
+        XCTAssertEqual(attempts.value as? String, "3")
+        XCTAssertFalse(app.navigationBars["划线与笔记"].exists)
+        print("PHYSICAL-QA first=2->2 second=2->3 delayMs=\(elapsed ?? 0)")
+        attach("second-tap-after-delayed-highlight")
+        app.terminate()
+    }
+
+    func testOneTapOnASavedHighlightOpensOnlyItsNote() {
+        saveFirstHighlight()
+        let attempts = cardElement("reader-card-service-attempts")
+        let editor = app.navigationBars["划线与笔记"]
         tapFirstSentence()
         XCTAssertTrue(editor.waitForExistence(timeout: 8))
         attach("saved-highlight-only-note")

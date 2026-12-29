@@ -409,12 +409,21 @@ final class LibraryTests: XCTestCase {
     }
 
     func testOneMarkedEPUBTouchIsOnlyANoteInEitherCallbackOrder() async throws {
+        try await exerciseMarkedEPUB(overlapping: false)
+    }
+
+    func testClosedEPUBTouchCannotStealNextWordOrAnnotation() async throws {
+        try await exerciseMarkedEPUB(overlapping: true)
+    }
+
+    private func exerciseMarkedEPUB(overlapping: Bool) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("朝.txt")
         let line = "ミナは小さく頭を下げて、窓際の席に座った。"
-        try ("第一章　朝\n\n" + line + "\n\n次の段落を読んだ。").write(to: url, atomically: true, encoding: .utf8)
+        let rest = overlapping ? "風が止んだ。\n\n雨が降った。\n\n日が昇る。\n\n空は青い。" : "次の段落を読んだ。"
+        try ("第一章　朝\n\n" + line + "\n\n" + rest).write(to: url, atomically: true, encoding: .utf8)
         let item = try await EPUBImportService(rootDirectoryURL: root)
             .importBook(from: url, existingFingerprints: [])
         let book = BookRecord(
@@ -490,6 +499,20 @@ final class LibraryTests: XCTestCase {
         document.elementFromPoint(\(center[0]), \(center[1])).dispatchEvent(
           new MouseEvent('click', {bubbles:true, clientX:\(center[0]), clientY:\(center[1])}))
         """
+        if overlapping {
+            let other = location.copy(text: {
+                $0 = Locator.Text(after: "の席に座った。", before: "下げて、", highlight: "窓際")
+            })
+            let second = ReadingAnnotationRecord(
+                annotationKey: "other-tap", bookID: book.id, bookTitle: book.title,
+                locatorJSON: try XCTUnwrap(other.readerJSONString), anchorJSON: nil,
+                selectedText: "窓際", chapterTitle: "", progress: 0
+            )
+            host.applyAnnotations([ReaderAnnotationPresentation(note), ReaderAnnotationPresentation(second)])
+            try await checkConsecutiveTouches(host, web: web, book: book, root: root, first: note, second: second,
+                                             start: point, firstClick: click)
+            return
+        }
         var notes: [UUID] = []
         var requests = 0
         var blanks = 0
@@ -533,6 +556,138 @@ final class LibraryTests: XCTestCase {
         host.navigator(host.navigator, didTapAt: point)
         for _ in 0 ..< 100 where requests == 0 { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(requests, 1)
+    }
+
+    private func checkConsecutiveTouches(
+        _ host: EPUBReaderViewController, web: WKWebView, book: BookRecord, root: URL,
+        first: ReadingAnnotationRecord, second: ReadingAnnotationRecord, start: CGPoint, firstClick: String
+    ) async throws {
+        let suite = "ConsecutiveTaps." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = try ModelContainer(
+            for: BookRecord.self, TranslationCacheRecord.self, TranslationFavoriteRecord.self,
+            ReadingBookmarkRecord.self, ReadingAnnotationRecord.self, WordLookupRecord.self, WordEncounterRecord.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let db = store.mainContext
+        db.insert(book)
+        db.insert(first)
+        db.insert(second)
+        try db.save()
+        let service = MarkedTapService()
+        let settings = TranslationSettingsStore(defaults: defaults)
+        settings.provider = .backendProxy
+        settings.backendEndpoint = "https://test.invalid/local"
+        settings.targetLanguage = .simplifiedChinese
+        let model = EPUBReaderViewModel(book: book, modelContext: db,
+            lexicalLookupService: MockLexicalLookupService(), translationSettings: settings,
+            publicationService: EPUBPublicationService(rootDirectoryURL: root),
+            backendTranslationServiceFactory: { _ in service })
+        await model.load()
+        defer { model.close() }
+        let wired = try XCTUnwrap(model.controller)
+        model.wireWindowTapGate(on: host)
+        host.windowOutsideTapSetting = { .closeOnly }
+        var opened: [UUID] = []
+        var selected: [String] = []
+        var blanks = 0
+        host.onAnnotationActivated = { id in opened.append(id); wired.onAnnotationActivated?(id) }
+        host.onSelectedText = { item in selected.append(item.text); wired.onSelectedText?(item) }
+        host.onContentTap = { blanks += 1 }
+        var plainIndex = 0
+        for word in [false, true] {
+            for anotherNote in [false, true] {
+                for delay in [300, 800] {
+                    let target = anotherNote ? "窓際" : ["風が止んだ", "雨が降った", "日が昇る", "空は青い"][plainIndex]
+                    if !anotherNote { plainIndex += 1 }
+                    let probe = """
+                    (() => {
+                      const group = window.readium.getDecorations('\(EPUBReaderViewController.annotationDecorationGroup)');
+                      const item = group.items.find(t => t.decoration.id === '\(second.id.uuidString)');
+                      if (!item?.clickableElements?.length) return [];
+                      let r = item.clickableElements[0].getBoundingClientRect();
+                      if (!\(anotherNote)) {
+                        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                        while (walker.nextNode()) {
+                          const node = walker.currentNode, i = node.data.indexOf('\(target)');
+                          if (i < 0) continue;
+                          const range = document.createRange();
+                          range.setStart(node, i); range.setEnd(node, i + 1); r = range.getBoundingClientRect(); break;
+                        }
+                      }
+                      return [r.x + r.width / 2, r.y + r.height / 2];
+                    })()
+                    """
+                    let xy = try await web.evaluateJavaScript(probe) as? [Double] ?? []
+                    guard xy.count == 2 else { return XCTFail("Missing second decoration") }
+                    let zero = EPUBSelectionBridge.domViewportPoint(.zero, in: web)
+                    let next = web.convert(CGPoint(x: xy[0] - zero.x, y: xy[1] - zero.y), to: host.navigator.view)
+                    XCTAssertTrue(host.navigator.view.bounds.contains(next))
+                    XCTAssertGreaterThan(hypot(next.x - start.x, next.y - start.y), 10)
+                    host.setQuickSentenceTranslationEnabled(!word)
+                    if word {
+                        model.requestWordLookup(for: ReaderSelectionPayload(text: "shop", locatorJSON: nil, frame: nil))
+                        XCTAssertNotNil(model.wordWindow)
+                    } else {
+                        model.requestTranslation(for: ReaderSelectionPayload(
+                            text: "Initial \(target) \(delay)", locatorJSON: nil, frame: nil))
+                        for _ in 0 ..< 80 {
+                            if case .success = model.translationState { break }
+                            try await Task.sleep(for: .milliseconds(40))
+                        }
+                        guard case .success = model.translationState else { return XCTFail("Initial card missing") }
+                    }
+                    XCTAssertTrue(model.isWindowOpen)
+                    opened.removeAll()
+                    selected.removeAll()
+                    let before = await service.calls
+                    host.readerTouchBegan(at: start)
+                    host.navigator(host.navigator, didTapAt: start)
+                    XCTAssertFalse(model.isWindowOpen)
+                    host.readerTouchBegan(at: next)
+                    // A arrives between B's down and up, or after B has
+                    // already opened a new card / a different note.
+                    try await Task.sleep(for: .milliseconds(300))
+                    if delay == 300 {
+                        _ = try await web.evaluateJavaScript(firstClick)
+                        XCTAssertTrue(opened.isEmpty && selected.isEmpty)
+                        let now = await service.calls
+                        XCTAssertEqual(now, before)
+                    }
+                    host.navigator(host.navigator, didTapAt: next)
+                    if anotherNote {
+                        _ = try await web.evaluateJavaScript("""
+                        document.elementFromPoint(\(xy[0]), \(xy[1])).dispatchEvent(
+                          new MouseEvent('click', {bubbles:true, clientX:\(xy[0]), clientY:\(xy[1])}))
+                        """)
+                    }
+                    if delay == 800 {
+                        try await Task.sleep(for: .milliseconds(500))
+                        _ = try await web.evaluateJavaScript(firstClick)
+                    }
+                    for _ in 0 ..< 80 {
+                        if anotherNote ? !opened.isEmpty : model.isWindowOpen { break }
+                        try await Task.sleep(for: .milliseconds(40))
+                    }
+                    try await Task.sleep(for: .milliseconds(300))
+                    let after = await service.calls
+                    XCTAssertEqual(opened, anotherNote ? [second.id] : [])
+                    XCTAssertEqual(model.presentedAnnotationEditor?.annotationID, anotherNote ? second.id : nil)
+                    XCTAssertEqual(selected.count, anotherNote ? 0 : 1)
+                    if !anotherNote {
+                        XCTAssertTrue(selected.first?.contains(String(target.prefix(1))) == true, "\(selected)")
+                        XCTAssertEqual(model.wordWindow != nil, word)
+                    }
+                    XCTAssertEqual(model.isWindowOpen, !anotherNote)
+                    XCTAssertEqual(blanks, 0)
+                    XCTAssertEqual(after - before, anotherNote || word ? 0 : 1)
+                    print("OVERLAP-QA word=\(word) anotherNote=\(anotherNote) delay=\(delay) firstNotes=\(opened.filter { $0 == first.id }.count) secondNotes=\(opened.filter { $0 == second.id }.count) selections=\(selected.count) calls=\(before)->\(after) window=\(model.isWindowOpen)")
+                    model.presentedAnnotationEditor = nil
+                    model.dismissTranslation()
+                    try await Task.sleep(for: .milliseconds(300))
+                }
+            }
+        }
     }
 
     func testCalibreRootStyleDoesNotDuplicateReadiumStyleInXHTML() throws {

@@ -74,9 +74,13 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     private var nativeSelectionCallbackSequence = 0
     private var hasAnnotationDecorations = false
     private enum TapSource { case page, decoration }
-    // Readium reports one activation twice, without a shared timestamp. Keep
-    // its owner until the complementary callback or the next physical touch.
-    private var closingTap: TapSource?
+    // Readium drops the pointer ID on both callbacks. Record each down
+    // separately, then use their shared navigator coordinates to pair them.
+    private struct ReaderTouch {
+        let down: CGPoint
+        var close: (source: TapSource, point: CGPoint)?
+    }
+    private var readerTouches: [ReaderTouch] = []
     private var quickSentenceTask: Task<Void, Never>?
     private var quickSentenceRequestID: UUID?
     private var quickSentenceHighlightToken: String?
@@ -95,6 +99,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         NSMapTable<UIScrollView, ReaderScrollViewObservations>.weakToStrongObjects()
     static let annotationDecorationGroup = "jerreader-reading-annotations"
 #if DEBUG
+    private var heldDecoration: (id: UUID, at: CGPoint, since: TimeInterval)?
     private var selectionUITestTargetView: UIView?
     private var selectionUITestDiagnosticView: UIView?
     /// Debug UI tests: how far `prepareSelectionUITestTarget` got, read by a
@@ -236,11 +241,17 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             // Apply the same gesture and close-only rules in both orders.
             guard !selectionGestureGate.shouldSuppressTap(at: ProcessInfo.processInfo.systemUptime) else { return }
             let point = event.point ?? CGPoint(x: event.rect?.midX ?? navigator.view.bounds.midX, y: 0)
-            guard !consumeWindowTap(at: point, source: .decoration) else { return }
-            // Readium's click is the sole source of note presentations.
-            // Its independent pointer callback checks the same rendered hit
-            // regions before dispatching any lookup, in either delivery order.
-            onAnnotationActivated?(id)
+#if DEBUG
+            // Make page-first delivery deterministic in the two-touch UI
+            // test. Keep the genuine WebKit event until the next UIKit down.
+            if ProcessInfo.processInfo.arguments.contains("--jerreader-hold-annotation-click"),
+               isWindowOpen?() == true, windowOutsideTapSetting?() == .closeOnly {
+                self.navigator(self.navigator, didTapAt: point)
+                heldDecoration = (id, point, ProcessInfo.processInfo.systemUptime)
+                return
+            }
+#endif
+            activateDecoration(id, at: point)
         }
         navigationAdapter.bind(to: navigator)
         if !isFixedLayout { paperTurn = ReaderPaperTurn(host: self) }
@@ -1006,6 +1017,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             )
         }
         hasAnnotationDecorations = !decorations.isEmpty
+        if !hasAnnotationDecorations { readerTouches.removeAll() }
         navigator.apply(
             decorations: decorations,
             in: Self.annotationDecorationGroup
@@ -1208,17 +1220,46 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         startQuickHit(at: point, granularity: isQuickSentenceTranslationEnabled ? .translationUnit : .word)
     }
 
+    private func activateDecoration(_ id: UUID, at point: CGPoint) {
+        guard !consumeWindowTap(at: point, source: .decoration) else { return }
+        onAnnotationActivated?(id)
+    }
+
+    func readerTouchBegan(at point: CGPoint) {
+        guard hasAnnotationDecorations else { return }
+        // A spread can emit just one of the two callbacks. Bound the
+        // outstanding records by touch count, not a delivery timeout.
+        if readerTouches.count >= 8 { readerTouches.removeFirst() }
+        readerTouches.append(ReaderTouch(down: point))
+    }
+
     private func consumeWindowTap(at point: CGPoint, source: TapSource) -> Bool {
-        if let owner = closingTap {
-            closingTap = nil
-            if source != owner { return true }
+        func distance(_ other: CGPoint) -> CGFloat {
+            max(abs(point.x - other.x), abs(point.y - other.y))
+        }
+        // Click coordinates are integral CSS pixels, pointer coordinates
+        // can be fractional. Never spend A's close on an unrelated B.
+        let pairs = readerTouches.indices.compactMap { i -> (index: Int, distance: CGFloat)? in
+            guard let close = readerTouches[i].close, close.source != source else { return nil }
+            return (i, distance(close.point))
+        }
+        if let pair = pairs.min(by: { $0.distance < $1.distance }), pair.distance <= 2 {
+            readerTouches.remove(at: pair.index)
+            return true
         }
         guard source == .decoration || isWindowOpen?() == true || millisecondsSinceWindowClosed?() != nil else {
             return false
         }
         switch windowTapAction(at: point) {
         case .closeWindow:
-            closingTap = source
+            if hasAnnotationDecorations {
+                // Keyboard and accessibility activations may have no UITouch.
+                let unseen = readerTouches.indices.reversed().filter { readerTouches[$0].close == nil }
+                let touch = unseen.min { distance(readerTouches[$0].down) < distance(readerTouches[$1].down) }
+                if touch == nil { readerTouchBegan(at: point) }
+                let index = touch ?? (readerTouches.count - 1)
+                readerTouches[index].close = (source, point)
+            }
             onOutsideTapClose?()
             return true
         case .none:
@@ -1785,7 +1826,21 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         // This recognizer sees touch-down even for a short tap that never
         // becomes a long press. A second tap at exactly the same point is new.
-        if gestureRecognizer === nativeSelectionFallbackGesture { closingTap = nil }
+        if gestureRecognizer === nativeSelectionFallbackGesture {
+            readerTouchBegan(at: touch.location(in: navigator.view))
+#if DEBUG
+            if let held = heldDecoration {
+                heldDecoration = nil
+                activateDecoration(held.id, at: held.at)
+                let marker = UIView(frame: CGRect(x: 16, y: 80, width: 1, height: 1))
+                marker.isAccessibilityElement = true
+                marker.isUserInteractionEnabled = false
+                marker.accessibilityIdentifier = "reader-delivered-on-next-touch"
+                marker.accessibilityValue = String(Int(1000 * (ProcessInfo.processInfo.systemUptime - held.since)))
+                view.addSubview(marker)
+            }
+#endif
+        }
         if gestureRecognizer === nativeSelectionFallbackGesture, usesVerticalPageSnapping,
            let (web, _) = webView(at: touch.location(in: navigator.view)) {
             let scroll = web.scrollView
