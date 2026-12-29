@@ -777,23 +777,19 @@ struct LibraryBackupVault: @unchecked Sendable {
                 try Task.checkCancellation()
                 verified[candidate.url] = try? await service.verifiedContents(at: candidate.url)
             }
+            var required = [Int: Set<String>]()
+            for (index, old) in plan.removed.enumerated() where verified[old.url] == nil {
+                try Task.checkCancellation()
+                // Do not infer replaceability from manifest counts. An unreadable
+                // payload stays, and never contributes to the verified union.
+                guard !old.scopes.contains(.learning) else { continue }
+                required[index] = try? await service.requiredContents(at: old.url)
+            }
             deletions = LibraryBackupPruner.deletableIndices(
                 kept: plan.remaining.map { verified[$0.url] },
-                candidatesOldestFirst: plan.removed.map { verified[$0.url] }
-            ) { index in
-                // An unreadable book may still have recoverable annotations.
-                // Its manifest can require more protection, never prove a replacement.
-                let old = plan.removed[index]
-                guard !old.scopes.contains(.learning) else { return nil }
-                var needed = Set<String>()
-                if old.scopes.contains(.library) { needed.insert("library") }
-                if old.scopes.contains(.reading) {
-                    needed.insert("reading")
-                    if old.summary.bookmarks > 0 { needed.insert("bookmarks") }
-                    if old.summary.annotations > 0 { needed.insert("annotations"); needed.insert("notes") }
-                }
-                return needed
-            }
+                candidatesOldestFirst: plan.removed.map { verified[$0.url] },
+                requiredIfInvalid: { required[$0] }
+            )
         }
         var removedCount = 0
         var reclaimedBytes: Int64 = 0

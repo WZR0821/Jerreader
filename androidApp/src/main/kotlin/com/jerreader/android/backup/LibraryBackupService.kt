@@ -270,11 +270,33 @@ class LibraryBackupService(
             val array = getJSONArray(key)
             return (0 until array.length()).map { array.getJSONObject(it) }
         }
+        val booksById = mutableMapOf<String, String>()
+        fun reference(id: String, fingerprint: String) {
+            check(fingerprint.isNotEmpty())
+            val previous = booksById.put(id, fingerprint)
+            check(previous == null || previous == fingerprint)
+        }
         for (entry in listOf(ENTRY_READING, ENTRY_LEARNING)) {
             records[entry]?.optJSONArray("bookRefs")?.toObjectList()?.forEach {
-                it.getString("id")
-                it.getString("fingerprint")
+                reference(it.getString("id"), it.getString("fingerprint"))
             }
+        }
+        // A reference binds a record to its book but never proves a file exists.
+        fun owner(id: String?): String = when (id) {
+            null -> "detached"
+            else -> booksById[id]?.let { "book:$it" } ?: "unresolved:$id"
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun include(kind: String, bookId: String?, vararg fields: String?) {
+            val key = JSONArray().put(kind).put(owner(bookId))
+            fields.forEach { key.put(it) }
+            val hash = digest.digest(key.toString().toByteArray(Charsets.UTF_8))
+            result.add(android.util.Base64.encodeToString(hash, android.util.Base64.NO_WRAP))
+        }
+        fun review(data: String?, card: String, bookId: String?) {
+            if (data == null) return
+            val links = WordReviewCodec.decode(data).history.map { owner(it.bookId) }
+            include("review", bookId, card, data, JSONArray(links).toString())
         }
         if (LibraryBackupScope.SETTINGS in scopes) records.getValue(ENTRY_SETTINGS)
         if (LibraryBackupScope.LIBRARY in scopes) {
@@ -285,46 +307,55 @@ class LibraryBackupService(
                 if (files[DIRECTORY_PUBLICATIONS + book.publicationFileName] != book.fingerprint) {
                     throw BackupFailure("《${book.title}》未通过校验，本次没有生成备份。已有备份已保留。")
                 }
+                reference(book.id, book.fingerprint)
+                result.add("book:" + book.fingerprint)
             }
-            if (books.isNotEmpty()) result.add("library")
         }
         if (LibraryBackupScope.READING in scopes) {
             val reading = records.getValue(ENTRY_READING)
-            result.add("reading")
-            val marks = reading.rows("bookmarks").map(::bookmarkEntity)
-            val annotations = reading.rows("annotations").map(::annotationEntity)
-            if (marks.isNotEmpty()) result.add("bookmarks")
-            if (annotations.isNotEmpty()) result.add("annotations")
-            if (annotations.any { it.noteText.isNotEmpty() }) result.add("notes")
-            if (reading.optJSONArray("activity").toObjectList().any { !it.optStringOrNull("activityJson").isNullOrBlank() }) {
-                result.add("progress")
+            for (mark in reading.rows("bookmarks").map(::bookmarkEntity)) {
+                include("bookmark", mark.bookId, mark.id, mark.locatorJson)
+            }
+            for (note in reading.rows("annotations").map(::annotationEntity)) {
+                include("annotation", note.bookId, note.id, note.locatorJson, note.selectedText,
+                    note.noteText, note.geometryJson)
+            }
+            for (row in reading.optJSONArray("activity").toObjectList()) {
+                if (!row.optStringOrNull("activityJson").isNullOrBlank()) {
+                    result.add("progress:" + row.getString("fingerprint"))
+                }
             }
         }
         if (LibraryBackupScope.LEARNING in scopes) {
             val learning = records.getValue(ENTRY_LEARNING)
-            val words = learning.rows("words").map(::wordEntity)
-            val favorites = learning.rows("favorites").map(::favoriteEntity)
-            if (words.isNotEmpty()) result.add("words")
-            if (favorites.isNotEmpty()) result.add("favorites")
-            if (words.any { it.reviewJson != null } || favorites.any { it.reviewJson != null }) result.add("reviews")
-            fun optional(key: String, group: String, decode: (JSONObject) -> Any) {
-                if (!learning.has(key)) return
-                val rows = learning.rows(key)
-                rows.forEach { decode(it) }
-                if (rows.isNotEmpty()) result.add(group)
+            for (word in learning.rows("words").map(::wordEntity)) {
+                include("word", word.sourceBookId, word.lookupKey, word.surfaceForm, word.isFavorite.toString())
+                review(word.reviewJson, "word:" + word.lookupKey, word.sourceBookId)
             }
-            optional("grammarNotes", "grammar", GrammarNoteCodec::decode)
-            optional("encounters", "encounters", ::encounterEntity)
-            optional("cardNotes", "cardNotes") { checkNotNull(com.jerreader.android.data.PersonalCardNote.decode(it)) }
-            optional("scheduleLinks", "reviews") { it.getString("card") }
-            optional(LearningAIBackup.FSRS_STATES, "reviews", LearningAIBackup::fsrs)
-            optional(LearningAIBackup.READ_SENTENCES, "practice", LearningAIBackup::sentence)
-            optional(LearningAIBackup.LEARNING_ITEMS, "practice", LearningAIBackup::item)
-            optional(LearningAIBackup.LEARNING_ITEM_SOURCES, "practice", LearningAIBackup::source)
-            optional(LearningAIBackup.GRAMMAR_LEVELS, "practice", LearningAIBackup::grammarLevel)
-            optional(LearningAIBackup.QUIZ_SETS, "practice", LearningAIBackup::quizSet)
-            optional(LearningAIBackup.QUIZ_QUESTIONS, "practice", LearningAIBackup::question)
-            optional(LearningAIBackup.QUIZ_ANSWERS, "practice", LearningAIBackup::answer)
+            for (row in learning.rows("favorites")) {
+                val item = favoriteEntity(row)
+                include("favorite", item.bookId, row.toString())
+                review(item.reviewJson, "favorite:" + item.favoriteKey, item.bookId)
+            }
+            fun optional(key: String, decode: (JSONObject) -> Any) {
+                if (!learning.has(key)) return
+                for (row in learning.rows(key)) {
+                    decode(row)
+                    include(key, row.optStringOrNull("bookId"), row.toString())
+                }
+            }
+            optional("grammarNotes", GrammarNoteCodec::decode)
+            optional("encounters", ::encounterEntity)
+            optional("cardNotes") { checkNotNull(com.jerreader.android.data.PersonalCardNote.decode(it)) }
+            optional("scheduleLinks") { it.getString("card") }
+            optional(LearningAIBackup.FSRS_STATES, LearningAIBackup::fsrs)
+            optional(LearningAIBackup.READ_SENTENCES, LearningAIBackup::sentence)
+            optional(LearningAIBackup.LEARNING_ITEMS, LearningAIBackup::item)
+            optional(LearningAIBackup.LEARNING_ITEM_SOURCES, LearningAIBackup::source)
+            optional(LearningAIBackup.GRAMMAR_LEVELS, LearningAIBackup::grammarLevel)
+            optional(LearningAIBackup.QUIZ_SETS, LearningAIBackup::quizSet)
+            optional(LearningAIBackup.QUIZ_QUESTIONS, LearningAIBackup::question)
+            optional(LearningAIBackup.QUIZ_ANSWERS, LearningAIBackup::answer)
         }
         return result
     }

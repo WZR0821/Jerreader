@@ -320,6 +320,48 @@
       "name": "separate verified copies cover the old archive",
       "kept": [["library"], ["notes", "reviews"]], "candidatesOldestFirst": [["library", "notes", "reviews"], []],
       "canDelete": [0, 1]
+    },
+    {
+      "name": "same categories on a different book cannot replace any original",
+      "kept": [["book:B", "note:B:N", "mark:B:M", "word:B:W", "review:B:W:1"]],
+      "candidatesOldestFirst": [["book:A", "note:A:N", "mark:A:M", "word:A:W", "review:A:W:1"]],
+      "canDelete": []
+    },
+    {
+      "name": "the same note identity belongs to a different book",
+      "kept": [["book:A", "book:B", "note:B:N"]],
+      "candidatesOldestFirst": [["book:A", "note:A:N"]],
+      "canDelete": []
+    },
+    {
+      "name": "a second bookmark on the same book does not cover the first",
+      "kept": [["book:A", "mark:A:M2"]],
+      "candidatesOldestFirst": [["book:A", "mark:A:M1"]],
+      "canDelete": []
+    },
+    {
+      "name": "different words with one review each",
+      "kept": [["word:A:X", "review:A:X:1"]],
+      "candidatesOldestFirst": [["word:A:W", "review:A:W:1"]],
+      "canDelete": []
+    },
+    {
+      "name": "the same word with a different review",
+      "kept": [["word:A:W", "review:A:W:2"]],
+      "candidatesOldestFirst": [["word:A:W", "review:A:W:1"]],
+      "canDelete": []
+    },
+    {
+      "name": "two verified partial backups cover the exact book and its records",
+      "kept": [["book:A"], ["note:A:N", "mark:A:M", "word:A:W", "review:A:W:1"]],
+      "candidatesOldestFirst": [["book:A", "note:A:N", "mark:A:M", "word:A:W", "review:A:W:1"]],
+      "canDelete": [0]
+    },
+    {
+      "name": "newest missing record survives while its older duplicate is redundant",
+      "kept": [["book:A", "note:A:N2"], null],
+      "candidatesOldestFirst": [["book:A", "note:A:N1"], ["note:A:N1"]],
+      "canDelete": [0]
     }
   ]
 }

@@ -880,43 +880,91 @@ struct LibraryBackupService: @unchecked Sendable {
     /// separately. Without independent provenance it must never authorize
     /// pruning or replacing a backup, even if the container looks pristine.
     func verifyArchive(at url: URL, allowingInferredCopies: Bool = false) async throws -> Bool {
-        let contents = try await verifiedContents(at: url, allowingInferredCopies: allowingInferredCopies)
-        return contents.contains("library")
+        let inspected = try await verifiedPayload(at: url, allowingInferredCopies: allowingInferredCopies)
+        return inspected.manifest.resolvedScopes.contains(.library) && inspected.records?.books.isEmpty == false
     }
 
-    /// Only a fully verified archive can stand in for another. A reading-only
-    /// snapshot has book references but no publications. A selection with
-    /// empty tables cannot replace notes, bookmarks or review data.
-    func verifiedContents(at url: URL, allowingInferredCopies: Bool = false) async throws -> Set<String> {
+    func verifiedContents(at url: URL) async throws -> Set<String> {
+        try recoveryKeys(for: await verifiedPayload(at: url, allowingInferredCopies: false))
+    }
+
+    /// A failed publication cannot replace another copy. Its readable records
+    /// can still tell us what would be lost by deleting the damaged archive.
+    func requiredContents(at url: URL) async throws -> Set<String> {
+        try recoveryKeys(for: await inspectPayload(at: url, includesRecords: true))
+    }
+
+    private func recoveryKeys(for payload: InspectedPayload) throws -> Set<String> {
+        guard let records = payload.records else { throw LibraryBackupError.archiveUnreadable }
+        let scopes = payload.manifest.resolvedScopes
+        var keys = Set<String>()
+        var books = [UUID: String]()
+        for book in records.books {
+            guard books.updateValue(book.fileFingerprint, forKey: book.id) == nil else {
+                throw LibraryBackupError.archiveUnreadable
+            }
+            if scopes.contains(.library) { keys.insert("book:" + book.fileFingerprint) }
+            if scopes.contains(.reading), book.lastReadLocatorJSON != nil || book.lastReadProgress > 0 ||
+                book.activityData != nil || book.totalReadingSeconds > 0 {
+                keys.insert("progress:" + book.fileFingerprint)
+            }
+        }
+        // Book IDs are local to a database. Only a publication, never a
+        // reading/learning reference, supplies the corresponding book key.
+        func owner(_ id: UUID?) -> String {
+            guard let id else { return "detached" }
+            return books[id].map { "book:" + $0 } ?? "unresolved:" + id.uuidString
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        func include<T: Encodable>(_ kind: String, _ row: T, book: UUID? = nil) throws {
+            let digest = SHA256.hash(data: try encoder.encode(row))
+            keys.insert(kind + ":" + Data(digest).base64EncodedString() + ":" + owner(book))
+        }
+        if scopes.contains(.reading) {
+            for mark in records.bookmarks {
+                try include("bookmark", [mark.id.uuidString, mark.locatorJSON], book: mark.bookID)
+            }
+            for note in records.annotations {
+                try include("annotation", [note.id.uuidString, note.locatorJSON, note.selectedText,
+                                           note.noteText, note.anchorJSON ?? ""], book: note.bookID)
+            }
+        }
+        guard scopes.contains(.learning) else { return keys }
+        // Bind the actual saved review to its card and to the books in its history.
+        func review(_ data: Data?, card: String, book: UUID?) throws {
+            guard let data else { return }
+            let links = WordReviewState.decode(data).history.map { owner($0.bookID) }
+            try include("review", [card, data.base64EncodedString()] + links, book: book)
+        }
+        for word in records.words {
+            try include("word", [word.lookupKey, word.surfaceForm, String(word.isFavorite)], book: word.sourceBookID)
+            try review(word.reviewData, card: "word:" + word.lookupKey, book: word.sourceBookID)
+        }
+        for item in records.favorites {
+            try include("favorite", item, book: item.bookID)
+            try review(item.reviewData, card: "favorite:" + item.favoriteKey, book: item.bookID)
+        }
+        for item in records.grammarNotes ?? [] { try include("grammar", item, book: item.bookID) }
+        for item in records.encounters ?? [] { try include("encounter", item, book: item.bookID) }
+        for item in records.readSentences ?? [] { try include("sentence", item, book: item.bookID) }
+        for item in records.scheduleLinks ?? [] { try include("schedule", item, book: item.bookID) }
+        for item in records.cardNotes ?? [] { try include("cardNote", item) }
+        for item in records.fsrsStates ?? [] { try include("fsrs", item) }
+        for item in records.learningItems ?? [] { try include("item", item) }
+        for item in records.learningItemSources ?? [] { try include("source", item) }
+        for item in records.grammarLevels ?? [] { try include("level", item) }
+        for item in records.quizSets ?? [] { try include("quiz", item) }
+        for item in records.quizQuestions ?? [] { try include("question", item) }
+        for item in records.quizAnswers ?? [] { try include("answer", item) }
+        return keys
+    }
+
+    private func verifiedPayload(at url: URL, allowingInferredCopies: Bool) async throws -> InspectedPayload {
         let inspected = try await inspectPayload(at: url, includesRecords: true)
         _ = try await validatedDefaults(in: inspected)
         guard let records = inspected.records else { throw LibraryBackupError.archiveUnreadable }
-        let scopes = inspected.manifest.resolvedScopes
-        var contents = Set<String>()
-        if scopes.contains(.reading) {
-            contents.insert("reading")
-            if !records.bookmarks.isEmpty { contents.insert("bookmarks") }
-            if !records.annotations.isEmpty { contents.insert("annotations") }
-            if records.annotations.contains(where: { !$0.noteText.isEmpty }) { contents.insert("notes") }
-            if records.books.contains(where: { $0.lastReadLocatorJSON != nil || $0.lastReadProgress > 0 || $0.activityData != nil }) {
-                contents.insert("progress")
-            }
-        }
-        if scopes.contains(.learning) {
-            if !records.words.isEmpty { contents.insert("words") }
-            if !records.favorites.isEmpty { contents.insert("favorites") }
-            if records.grammarNotes?.isEmpty == false { contents.insert("grammar") }
-            if records.encounters?.isEmpty == false { contents.insert("encounters") }
-            if records.cardNotes?.isEmpty == false { contents.insert("cardNotes") }
-            if !records.learningFoundation.isEmpty { contents.insert("practice") }
-            if records.words.contains(where: { $0.reviewData != nil }) ||
-                records.favorites.contains(where: { $0.reviewData != nil }) ||
-                records.fsrsStates?.isEmpty == false || records.scheduleLinks?.isEmpty == false {
-                contents.insert("reviews")
-            }
-        }
-        guard scopes.contains(.library), !records.books.isEmpty else { return contents }
-        contents.insert("library")
+        guard inspected.manifest.resolvedScopes.contains(.library), !records.books.isEmpty else { return inspected }
         let staging = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fileManager.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: staging) }
@@ -941,7 +989,7 @@ struct LibraryBackupService: @unchecked Sendable {
                 throw LibraryBackupError.invalidBackupCopy(book.title)
             }
         }
-        return contents
+        return inspected
     }
 
     /// Used before publishing an export, before pruning, and on both restore
