@@ -243,7 +243,7 @@ final class JerreaderWindowUITests: XCTestCase {
 
     func testTapOnAWordShowsTheWordWindowNotThePanel() {
         executionTimeAllowance = 180
-        launch(quickTranslation: false)
+        launch(quickTranslation: false, extra: unmarkedPadSample)
         tapWord()
         XCTAssertTrue(element("word-window-headword").exists, "the word window names its word")
         // 2.10.0 R2: the row appears once the dictionary has answered, and is
