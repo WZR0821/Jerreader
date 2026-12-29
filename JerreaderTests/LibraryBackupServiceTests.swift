@@ -1776,6 +1776,7 @@ final class LibraryBackupServiceTests: XCTestCase {
         let root = temporaryDirectory()
         let defaults = isolatedDefaults()
         defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let source = try await writeVerticalJapaneseEPUB(to: root.appendingPathComponent("chapter.epub"))
         let imported = try await EPUBImportService(rootDirectoryURL: root).importBook(from: source, existingFingerprints: [])
         let db = try makeContainer()
