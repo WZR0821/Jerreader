@@ -12,6 +12,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.jerreader.android.data.BookEntity
 import com.jerreader.android.data.JerreaderDatabase
 import com.jerreader.android.data.PersonalCardNote
+import com.jerreader.android.data.ReadingAnnotationEntity
+import com.jerreader.android.data.ReadingBookmarkEntity
 import com.jerreader.android.data.SOURCE_COMIC
 import com.jerreader.android.data.WordEncounterEntity
 import com.jerreader.android.learning.EncounterInput
@@ -266,6 +268,109 @@ class LearningBackupRoundTripTest {
         assertEquals(3, source.service.listBackups().size)
         checkRestored("bad-survivor", original, expected)
         logVault("BAD-SURVIVOR manifest=readable zip=valid epub=changed removed=0")
+    }
+
+    @Test fun pruningMatchesEachBookAndRecordAcrossArchives() = runBlocking<Unit> {
+        fun sample(name: String, color: Int): BookEntity {
+            val file = publicationStore.resolvePublication(name)
+            file.parentFile!!.mkdirs()
+            val doc = PdfDocument()
+            try {
+                for (index in 1..2) {
+                    val page = doc.startPage(PdfDocument.PageInfo.Builder(240, 320, index).create())
+                    page.canvas.drawColor(color)
+                    doc.finishPage(page)
+                }
+                file.outputStream().use { doc.writeTo(it) }
+            } finally {
+                doc.close()
+            }
+            return BookEntity(id = "one", title = "同名", author = null, language = "ja",
+                publicationFileName = file.name, coverFileName = null, fingerprint = PublicationIntegrity.capture(file).sha256,
+                fileSize = file.length(), publicationLastModified = file.lastModified(), importedAtEpochMillis = 1,
+                lastOpenedAtEpochMillis = null, locatorJson = null, preferencesJson = null, sourceFormat = "pdf")
+        }
+        val first = sample("a.pdf", android.graphics.Color.RED)
+        val second = sample("b.pdf", android.graphics.Color.BLUE)
+        assertTrue(first.fingerprint != second.fingerprint)
+        suspend fun seed(source: Side, name: String, changed: Boolean) {
+            val books = when {
+                name == "other-owner" -> listOf(first, second.copy(id = "two"))
+                changed && name == "other-book" -> listOf(second)
+                else -> listOf(first)
+            }
+            source.database.bookDao().insertIgnoringExisting(books)
+            val marks = changed && name == "other-marks"
+            val page = if (marks) 2 else 1
+            val locator = """{"href":"p","locations":{"position":$page}}"""
+            val dao = source.database.readerRecordDao()
+            dao.insertBookmarksIgnoringExisting(listOf(ReadingBookmarkEntity(
+                "mark-$page", "one|$page", "one", "同名", locator, "章", "夜", 0.4, baseTime)))
+            val owner = if (changed && name == "other-owner") "two" else "one"
+            val note = if (marks || (changed && name == "edited-note")) "笔记乙" else "笔记甲"
+            dao.insertAnnotationsIgnoringExisting(listOf(ReadingAnnotationEntity(
+                "note-$page", "page", owner, "同名", locator, "夜", note, "yellow", "章", 0.4, baseTime, baseTime)))
+            val term = if (changed && name == "other-word") "星" else "月"
+            val key = source.repository.recordLookup(word(term, "夜。"), "one", "同名", favorite = true).lookupKey
+            val grade = if (changed && name in setOf("other-word", "other-review")) ReviewGrade.UNKNOWN else ReviewGrade.KNOWN
+            checkNotNull(source.repository.gradeWord(key, grade, baseTime, "one"))
+        }
+        suspend fun verify(tag: String, files: List<File>, source: Side) {
+            val store = ImmutablePublicationStore(context, File(root, "restore-$tag"))
+            val target = side("verify-$tag", store)
+            assertTrue(target.database.bookDao().allBooks().isEmpty())
+            for (file in files) target.service.restore(Uri.fromFile(file))
+            val expected = source.database.bookDao().allBooks().associate { it.id to it.fingerprint }
+            val recovered = target.database.bookDao().allBooks().associate {
+                val hash = PublicationIntegrity.capture(store.resolvePublication(it.publicationFileName)).sha256
+                assertEquals(it.fingerprint, hash)
+                it.id to hash
+            }
+            assertEquals(expected, recovered)
+            val old = source.database.readerRecordDao()
+            val saved = target.database.readerRecordDao()
+            assertEquals(old.allBookmarks().single(), saved.allBookmarks().single())
+            assertEquals(old.allAnnotations().single(), saved.allAnnotations().single())
+            val before = source.database.learningDao().allWords().single()
+            val after = target.database.learningDao().allWords().single()
+            assertEquals(before.lookupKey, after.lookupKey)
+            assertEquals(before.sourceBookId, after.sourceBookId)
+            assertEquals(before.surfaceForm, after.surfaceForm)
+            val state = WordReviewCodec.decode(after.reviewJson)
+            assertEquals(WordReviewCodec.decode(before.reviewJson), state)
+            assertEquals("one", state.answers.single().bookId)
+            logVault("COPY-QA restore=$tag books=${recovered.size} marks=1 notes=1 words=1 reviews=1 term=${after.surfaceForm} due=${state.dueAt / 1000}")
+        }
+        for (name in listOf("other-book", "other-marks", "edited-note", "other-word", "other-review", "other-owner", "split")) {
+            val dir = File(root, name)
+            val old = vault(dir)
+            seed(old, name, false)
+            val archive = File(dir, old.service.backup(allScopes, baseTime).archiveName)
+            val before = PublicationIntegrity.capture(archive)
+            val split = name == "split"
+            val next = if (split) old else side("new-$name", folder = object : BackupDirectoryStore(context) {
+                override fun directory(): DocumentFile = DocumentFile.fromFile(dir)
+            }).also { seed(it, name, true) }
+            val part = next.service.backup(if (split) setOf(LibraryBackupScope.LIBRARY) else allScopes, baseTime + 1000)
+            assertEquals(0, part.removedCount)
+            assertTrue(PublicationIntegrity.isUnchanged(before))
+            val scope = if (split) setOf(LibraryBackupScope.READING, LibraryBackupScope.LEARNING) else allScopes
+            val latest = next.service.backup(scope, baseTime + 2000, automatic = true)
+            val remaining = next.service.listBackups()
+            assertEquals(if (split) 2 else 3, remaining.size)
+            assertEquals(if (split) 1 else 0, latest.removedCount)
+            assertEquals(if (split) 0 else 1, latest.protectedCount)
+            val last = File(dir, latest.archiveName)
+            if (split) {
+                assertTrue(!archive.exists())
+                verify(name, listOf(File(dir, part.archiveName), last), old)
+            } else {
+                assertTrue(PublicationIntegrity.isUnchanged(before))
+                verify("$name-old", listOf(archive), old)
+                verify("$name-new", listOf(last), next)
+            }
+            logVault("COPY-QA case=$name limit=2 kept=${remaining.size} old=${if (split) "removed" else "unchanged"} sha=${before.sha256}")
+        }
     }
 
     @Test fun scopeChangesPreserveLastRestorableRecords() = runBlocking<Unit> {
