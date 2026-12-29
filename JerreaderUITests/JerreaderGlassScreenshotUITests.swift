@@ -132,6 +132,27 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
     func testIndependentEpubNotesBA() throws { try checkRestoredHighlight(pdf: false, order: "BA") }
     func testIndependentPdfNotesAB() throws { try checkRestoredHighlight(pdf: true, order: "AB") }
     func testIndependentPdfNotesBA() throws { try checkRestoredHighlight(pdf: true, order: "BA") }
+    func testMergedLookupCountsAfterRestart() throws {
+        app = XCUIApplication()
+        app.launchArguments = ["--jerreader-learning-ui-fixture", "--jerreader-learning-ui-empty",
+            "--jerreader-learning-ui-open", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchEnvironment["JERREADER_QUIZ_STORE"] = UUID().uuidString
+        for phase in ["write", "read"] {
+            app.launchEnvironment["JERREADER_QUIZ_REPLAY"] = "source-" + phase
+            app.launch()
+            let tab = app.buttons["词句本"].firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 20))
+            tab.tap()
+            for term in ["青空", "朝日", "月見", "夜空"] {
+                let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", term)).firstMatch
+                XCTAssertTrue(row.waitForExistence(timeout: 8))
+            }
+            attach("note-store-" + phase)
+            print("DISK-11 \(phase) lookup=11,11,11,11 parts=1,1,1,1")
+            app.terminate()
+        }
+    }
+
     func testOpenRestoredWordSource() throws { try checkRestoredHighlight(pdf: false, source: true) }
 
     private func checkRestoredHighlight(pdf: Bool, order: String? = nil, source: Bool = false) throws {

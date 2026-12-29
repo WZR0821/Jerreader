@@ -159,6 +159,51 @@ enum LearningUIFixture {
 
     /// The UI test owns the recording. The app receives just the rows and the recorded response.
     static func replay(_ input: String, in context: ModelContext) async throws {
+        if input == "source-write" || input == "source-read" {
+            guard let name = ProcessInfo.processInfo.environment["JERREADER_QUIZ_STORE"], UUID(uuidString: name) != nil
+            else { throw CocoaError(.fileReadCorruptFile) }
+            let terms = ["青空", "朝日", "月見", "夜空"]
+            let options = LibraryBackupOptions(scopes: [.learning])
+            if input == "source-write" {
+                let schema = Schema(versionedSchema: JerreaderSchemaV7.self)
+                let source = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+                let start = Date(timeIntervalSince1970: 1_780_000_000)
+                for term in terms {
+                    let word = WordExplanation(surfaceForm: term, lemma: nil, reading: nil, language: .japanese,
+                        partOfSpeech: nil, definitions: ["测试"], usageNote: nil, sentenceContext: nil)
+                    source.mainContext.insert(WordLookupRecord(explanation: word, createdAt: start,
+                                                             lastLookedUpAt: start, isFavorite: true))
+                }
+                try source.mainContext.save()
+                let a = try LibraryBackupService.snapshot(context: source.mainContext, options: options).records
+                var b = a
+                for i in b.words.indices {
+                    b.words[i].id = UUID()
+                    b.words[i].createdAt = start.addingTimeInterval(100)
+                    b.words[i].lastLookedUpAt = start.addingTimeInterval(109)
+                    b.words[i].lookupCount = 10
+                }
+                _ = try LibraryBackupService.merge(records: b, scopes: [.learning], into: source.mainContext)
+                try source.mainContext.save()
+                let joined = try LibraryBackupService.snapshot(context: source.mainContext, options: options).records
+                var target = BackupRecords()
+                target.words = a.words.filter { $0.surfaceForm == "朝日" }
+                for var part in b.words where ["月見", "夜空"].contains(part.surfaceForm) {
+                    if part.surfaceForm == "月見" { part.lookupCount = 1; part.lastLookedUpAt = part.createdAt }
+                    target.words.append(part)
+                }
+                for records in [target, joined, joined] {
+                    _ = try LibraryBackupService.merge(records: records, scopes: [.learning], into: context)
+                    try context.save()
+                }
+            }
+            // On relaunch the first operation is a read of the existing persistent store.
+            let rows = try LibraryBackupService.snapshot(context: context, options: options).records.words
+            guard rows.count == 4, Set(rows.map(\.surfaceForm)) == Set(terms),
+                  rows.allSatisfy({ $0.lookupCount == 11 && $0.lookupParts?.count == 1 })
+            else { throw CocoaError(.fileReadCorruptFile) }
+            return
+        }
         if input == "lookup" {
             // Verify the persisted grade before using the same dictionary and relookup services as the reader.
             let favorites = try context.fetch(FetchDescriptor<WordLookupRecord>()).filter(\.isFavorite)
