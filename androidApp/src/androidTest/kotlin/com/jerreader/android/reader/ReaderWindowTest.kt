@@ -482,7 +482,7 @@ class ReaderWindowTest {
         }
     }
 
-    internal fun epubNote(afterRestart: Boolean) = restoredNoteScenario("epub", afterRestart,
+    internal fun epubNote(afterRestart: Boolean, order: String? = null) = restoredNoteScenario("epub", afterRestart, order,
         create = { createSyntheticEpub(it) },
         open = { scenario ->
             val activity = waitForActivityAndNavigator(scenario)

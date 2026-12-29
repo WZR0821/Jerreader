@@ -118,11 +118,19 @@ internal suspend fun checkMarkedTap(
 // Select these two classes in order and in separate instrumentation processes.
 // Running the ordinary reader suites in one process must not depend on a restart.
 class RestoredNoteFirstLaunchTest {
+    @Test fun independentEpubNotesAB() = ReaderWindowTest().epubNote(false, "AB")
+    @Test fun independentEpubNotesBA() = ReaderWindowTest().epubNote(false, "BA")
+    @Test fun independentPdfNotesAB() = ReaderPdfTapTranslationTest().pdfNote(false, "AB")
+    @Test fun independentPdfNotesBA() = ReaderPdfTapTranslationTest().pdfNote(false, "BA")
     @Test fun restoredEpubNote() = ReaderWindowTest().epubNote(false)
     @Test fun restoredPdfNote() = ReaderPdfTapTranslationTest().pdfNote(false)
 }
 
 class RestoredNoteFreshProcessTest {
+    @Test fun independentEpubNotesAB() = ReaderWindowTest().epubNote(true, "AB")
+    @Test fun independentEpubNotesBA() = ReaderWindowTest().epubNote(true, "BA")
+    @Test fun independentPdfNotesAB() = ReaderPdfTapTranslationTest().pdfNote(true, "AB")
+    @Test fun independentPdfNotesBA() = ReaderPdfTapTranslationTest().pdfNote(true, "BA")
     @Test fun restoredEpubNoteAfterRelaunch() = ReaderWindowTest().epubNote(true)
     @Test fun restoredPdfNoteAfterRelaunch() = ReaderPdfTapTranslationTest().pdfNote(true)
 }
@@ -130,7 +138,7 @@ class RestoredNoteFreshProcessTest {
 // Each format runs as two consecutive instrumentation invocations on the same temporary emulator.
 // A different PID and the original annotation ID are required on the second tap.
 internal fun restoredNoteScenario(
-    format: String, afterRestart: Boolean,
+    format: String, afterRestart: Boolean, order: String?,
     create: (File) -> Unit, open: suspend (ActivityScenario<ReaderActivity>) -> ReaderActivity,
     save: suspend (ReaderActivity, String) -> ReadingAnnotationEntity,
     tap: suspend (ReaderActivity) -> Unit, capture: (String) -> Unit
@@ -138,7 +146,10 @@ internal fun restoredNoteScenario(
     val runner = InstrumentationRegistry.getInstrumentation()
     val context = runner.targetContext
     val graph = (context.applicationContext as JerreaderApplication).graph
-    val marker = File(context.cacheDir, "restored-note-$format.txt")
+    val tag = if (order == null) format else "$format-$order"
+    val labels = if (order == "BA") listOf("乙的独立笔记", "甲的独立笔记") else listOf("甲的独立笔记", "乙的独立笔记")
+    val expected = if (order == null) "补写的正文" else labels.joinToString("\n\n——\n\n")
+    val marker = File(context.cacheDir, "restored-note-$tag.txt")
     val pid = android.os.Process.myPid()
     val previous = if (afterRestart) marker.readLines() else emptyList()
     val bookId = if (afterRestart) {
@@ -165,19 +176,27 @@ internal fun restoredNoteScenario(
                 val note = save(activity, bookId)
                 val folder = File(context.cacheDir, "restore-${note.id}").apply { mkdirs() }
                 try {
-                    val archives = listOf("", "旧笔记", "补写的正文").mapIndexed { i, text ->
-                        dao.updateAnnotation(note.id, text, note.color, note.updatedAtEpochMillis + 1000L * i)
+                    val ids = listOf(note.id, java.util.UUID.randomUUID().toString())
+                    val versions = if (order == null) listOf("", "旧笔记", "补写的正文") else labels
+                    val archives = versions.mapIndexed { i, text ->
+                        if (order == null) {
+                            dao.updateAnnotation(note.id, text, note.color, note.updatedAtEpochMillis + 1000L * i)
+                        } else {
+                            dao.deleteAnnotation(note.id)
+                            val time = note.updatedAtEpochMillis + if (text.startsWith("甲")) 1000L else 2000L
+                            dao.upsertAnnotation(note.copy(id = ids[i], noteText = text, updatedAtEpochMillis = time))
+                        }
                         val file = File(folder, "$i.jerbackup.zip")
                         file.outputStream().use { graph.backupService.writeArchiveTo(it, setOf(LibraryBackupScope.READING)) }
                         file
                     }
-                    dao.deleteAnnotation(note.id)
-                    for (i in listOf(0, 1, 2, 0, 1, 2)) graph.backupService.restore(Uri.fromFile(archives[i]))
+                    dao.deleteAnnotation(if (order == null) note.id else ids.last())
+                    for (file in archives + archives) graph.backupService.restore(Uri.fromFile(file))
                 } finally { folder.deleteRecursively() }
                 marker.writeText("$pid\n$bookId\n${note.id}")
             }
             val saved = dao.allAnnotations().single { it.bookId == bookId }
-            check(saved.id == marker.readLines()[2] && saved.noteText == "补写的正文")
+            check(saved.id == marker.readLines()[2] && saved.noteText == expected)
             delay(1800)
             tap(activity)
             val editor = withTimeout(8_000) {
@@ -186,9 +205,12 @@ internal fun restoredNoteScenario(
             }
             check(editor.second == saved.id && editor.third == saved.noteText && service.calls.get() == 0)
             val stage = if (afterRestart) "relaunch" else "restore"
-            capture("note-$format-$stage")
+            capture("note-$tag-$stage")
             runner.sendStatus(2, Bundle().apply {
-                putString("noteTap", "MERGE-TAP $format $stage pid=$pid id=${editor.second} body=${editor.third} requests=0")
+                val record = if (order == null) "MERGE-TAP $format $stage pid=$pid id=" + editor.second +
+                    " body=" + editor.third + " requests=0" else
+                    "NOTE-11 $format $order $stage both=1 requests=0 pid=$pid id=" + editor.second
+                putString("noteTap", record)
             })
             withContext(Dispatchers.Main) { activity.dismissAnnotationEditorForTesting() }
         }

@@ -4,6 +4,22 @@ import com.jerreader.android.ui.interfaceDensity
 import com.jerreader.shared.ui.JerreaderAccent
 import com.jerreader.shared.ui.JerreaderAppearanceMode
 import android.content.Intent
+import android.net.Uri
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import com.jerreader.android.JerreaderApplication
+import com.jerreader.android.MainActivity
+import com.jerreader.android.reader.ReaderActivity
+import com.jerreader.android.test.createSyntheticEpub
+import com.jerreader.shared.domain.LanguageCode
+import com.jerreader.shared.lexical.WordExplanation
+import com.jerreader.shared.library.LibraryBackupScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -1847,6 +1863,82 @@ class LearningUiParityTest {
             assertEquals("ui-comic", comic.bookId)
             assertTrue(comic.locatorJson, comic.locatorJson?.contains("page-3.jpg") == true)
             assertTrue(comic.regionJson, comic.regionJson?.contains("\"x\":0.12") == true)
+        }
+    }
+
+    @OptIn(org.readium.r2.shared.ExperimentalReadiumApi::class)
+    @Test fun openWordSourceAfterRestoringMissingLocator() = runBlocking<Unit> {
+        val context = instrumentation.targetContext
+        val graph = (context.applicationContext as JerreaderApplication).graph
+        check(com.jerreader.android.ui.learningSourceOpener == null)
+        val folder = File(context.cacheDir, "source-return-" + System.nanoTime()).apply { mkdirs() }
+        val epub = File(folder, "jump.epub")
+        createSyntheticEpub(epub, fillerParagraphs = 25)
+        val book = graph.importService.importPublication(Uri.fromFile(epub)).book
+        try {
+            val sentence = "用于验收目录跳转和 Locator 恢复。"
+            val locator = """{"href":"EPUB/chapter-two.xhtml","type":"application/xhtml+xml","locations":{"progression":0.0},"text":{"highlight":"$sentence"}}"""
+            val lookup = graph.learningRecords.recordLookup(WordExplanation("Locator", "Locator", null,
+                LanguageCode.ENGLISH, "noun", listOf("定位"), sentenceContext = sentence, providerIdentifier = "mock-offline"),
+                book.id, book.title, favorite = true)
+            val input = EncounterInput(book.id, book.title, sentence)
+            val place = graph.learningRecords.recordEncounter(lookup.lookupKey, input)
+            assertNull(place.locatorJson)
+            suspend fun archive(name: String): File {
+                val out = File(folder, "$name.jerbackup.zip")
+                out.outputStream().use { graph.backupService.writeArchiveTo(it, setOf(LibraryBackupScope.LEARNING)) }
+                return out
+            }
+            val old = archive("first")
+            val full = graph.learningRecords.recordEncounter(lookup.lookupKey, input.copy(
+                translation = "定位恢复测试", locatorJson = locator, surface = "Locator"))
+            assertEquals(place.id, full.id)
+            val recent = archive("later")
+            val dao = graph.database.learningDao()
+            dao.deleteEncounter(place.id)
+            for (file in listOf(old, recent, old, recent)) graph.backupService.restore(Uri.fromFile(file))
+            val saved = dao.encounterByKey(place.encounterKey)!!
+            assertEquals(place.id, saved.id)
+            assertEquals(2, saved.seenCount)
+            assertEquals(locator, saved.locatorJson)
+            assertEquals("定位恢复测试", saved.translation)
+            val intent = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN_LEARNING_WORD, lookup.lookupKey)
+            ActivityScenario.launch<MainActivity>(intent).use {
+                waitFor("词条详情")
+                reveal("回到原文")
+                capture("note-source-detail")
+                tap("回到原文")
+                val activity = withTimeout(20_000) {
+                    var current: ReaderActivity? = null
+                    while (current == null) {
+                        current = withContext(Dispatchers.Main) {
+                            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                                .filterIsInstance<ReaderActivity>().singleOrNull()
+                        }
+                        if (current == null) delay(100)
+                    }
+                    checkNotNull(current)
+                }
+                try {
+                    assertEquals(book.id, activity.intent.getStringExtra(ReaderActivity.EXTRA_BOOK_ID))
+                    assertEquals(locator, activity.intent.getStringExtra(ReaderActivity.EXTRA_INITIAL_LOCATOR))
+                    withTimeout(20_000) {
+                        while (!withContext(Dispatchers.Main) {
+                            val nav = activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>()
+                                .firstOrNull { it.view != null } ?: return@withContext false
+                            nav.currentLocator.value.href.toString().endsWith("chapter-two.xhtml") &&
+                                nav.evaluateJavascript("document.body.innerText.includes('$sentence')") == "true"
+                        }) delay(100)
+                    }
+                    capture("note-source-reader")
+                    instrumentation.sendStatus(2, android.os.Bundle().apply {
+                        putString("source", "RETURN-11 reader=Readium book=" + book.id + " chapter=2 sentence=$sentence")
+                    })
+                } finally { withContext(Dispatchers.Main) { activity.finish() } }
+            }
+        } finally {
+            graph.bookService.delete(book.id)
+            folder.deleteRecursively()
         }
     }
 

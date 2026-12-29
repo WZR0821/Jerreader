@@ -85,8 +85,9 @@ class LearningBackupRoundTripTest {
                        val service: LibraryBackupService)
 
     private fun side(name: String, store: ImmutablePublicationStore = publicationStore,
-                     folder: BackupDirectoryStore = BackupDirectoryStore(context)): Side {
-        val database = Room.inMemoryDatabaseBuilder(context, JerreaderDatabase::class.java).allowMainThreadQueries().build()
+                     folder: BackupDirectoryStore = BackupDirectoryStore(context), disk: File? = null): Side {
+        val database = (if (disk == null) Room.inMemoryDatabaseBuilder(context, JerreaderDatabase::class.java)
+            else Room.databaseBuilder(context, JerreaderDatabase::class.java, disk.absolutePath)).allowMainThreadQueries().build()
         databases.add(database)
         val media = LearningMediaStore(File(root, "media-$name"))
         val repository = LearningRecordRepository(database.learningDao(), media = media)
@@ -598,6 +599,88 @@ class LearningBackupRoundTripTest {
                 val place = places.firstOrNull()
                 logVault("MERGE-WORD order=$i step=$step input=$n total=${word.lookupCount} place=${place?.seenCount ?: 0} " +
                     "last=${place?.lastSeenAtEpochMillis ?: 0} answers=${review?.answers?.size} id=${place?.id ?: "-"}")
+            }
+        }
+    }
+
+    @Test fun mergedSourcesIntoExistingHistoriesAndLaterFields() = runBlocking<Unit> {
+        val scopes = setOf(LibraryBackupScope.LEARNING)
+        val files = mutableMapOf<String, File>()
+        val picture = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888)
+        val bytes = java.io.ByteArrayOutputStream()
+        check(picture.compress(Bitmap.CompressFormat.JPEG, 91, bytes))
+        picture.recycle()
+        val jpeg = bytes.toByteArray()
+        val locator = """{"href":"chapter.xhtml","type":"application/xhtml+xml","locations":{"progression":0.42}}"""
+        val region = """{"x":0.1,"y":0.2,"width":0.3,"height":0.4}"""
+        var review: WordReviewState? = null
+        for (name in listOf("A", "B")) {
+            val from = side("source-$name")
+            val start = baseTime + if (name == "A") 0L else 100_000L
+            val dao = from.database.learningDao()
+            val lookup = from.repository.recordLookup(word("月", null), "comic", "漫画", favorite = true)
+            if (name == "B") review = checkNotNull(from.repository.gradeWord(lookup.lookupKey, ReviewGrade.KNOWN, baseTime + 500_000L))
+            var input = EncounterInput("comic", "漫画", "月だ。", sourceKind = SOURCE_COMIC, pageIndex = 3,
+                cropFileName = from.media.write(jpeg))
+            for (n in 1..10) {
+                val place = from.repository.recordEncounter(lookup.lookupKey, input)
+                assertEquals(n, place.seenCount)
+                if (n !in listOf(1, 2, 10)) continue
+                val stamp = start + (n - 1) * 1000L
+                dao.upsertWord(dao.allWords().single().copy(lookupCount = n, createdAtEpochMillis = start,
+                    lastLookedUpAtEpochMillis = stamp))
+                dao.upsertEncounter(place.copy(firstSeenAtEpochMillis = start, lastSeenAtEpochMillis = stamp))
+                if (n == 1) {
+                    files[name + "1"] = snapshot(from, scopes)
+                    input = input.copy(locatorJson = locator, translation = "是月亮。", surface = "月", regionJson = region)
+                } else if (n == 2 && name == "B") {
+                    // Use real second-lookup fields while holding the count fixed for this control.
+                    dao.upsertEncounter(dao.allEncounters().single().copy(seenCount = 1, lastSeenAtEpochMillis = start))
+                    dao.upsertWord(dao.allWords().single().copy(lookupCount = 1, lastLookedUpAtEpochMillis = start))
+                    files["equal"] = snapshot(from, scopes)
+                    dao.upsertEncounter(place.copy(firstSeenAtEpochMillis = start, lastSeenAtEpochMillis = stamp))
+                }
+            }
+            files[name + "10"] = snapshot(from, scopes)
+        }
+        val join = side("join")
+        for (label in listOf("A1", "B10")) join.service.restore(Uri.fromFile(files.getValue(label)))
+        files["joined"] = snapshot(join, scopes)
+        val plans = listOf(listOf("joined"), listOf("A1","joined"), listOf("B1","joined"), listOf("B10","joined"),
+            listOf("A1","B1","A10"), listOf("A10","B1","A1"), listOf("B1","equal"), listOf("B1","B10"))
+        for ((i, plan) in plans.withIndex()) {
+            val disk = File(root, "db-$i.sqlite")
+            var target = side("read-$i", disk = disk)
+            val expected = when (i) { 6 -> 1; 7 -> 10; else -> 11 }
+            var id: String? = null
+            for (stage in listOf("restore", "repeat", "reopen", "export")) {
+                if (stage == "reopen") {
+                    target.database.close()
+                    target = side("read-$i", disk = disk)
+                }
+                if (stage == "export") {
+                    val again = snapshot(target, scopes)
+                    target = side("fresh-$i")
+                    target.service.restore(Uri.fromFile(again))
+                }
+                if (stage != "reopen") for (label in plan) target.service.restore(Uri.fromFile(files.getValue(label)))
+                val saved = target.database.learningDao()
+                val word = saved.allWords().single()
+                val place = saved.allEncounters().single()
+                if (id == null) id = place.id
+                assertEquals(id, place.id)
+                assertEquals(expected, word.lookupCount)
+                assertEquals(expected, place.seenCount)
+                assertEquals(baseTime + (if (i >= 6) 100_000L else 0L), place.firstSeenAtEpochMillis)
+                assertEquals(baseTime + (if (i in 4..6) 100_000L else 109_000L), place.lastSeenAtEpochMillis)
+                assertEquals("是月亮。", place.translation)
+                assertEquals("月", place.surface)
+                assertEquals(locator, place.locatorJson)
+                assertEquals(region, place.regionJson)
+                assertArrayEquals(jpeg, target.media.read(place.cropFileName))
+                assertEquals(review, WordReviewCodec.decode(word.reviewJson))
+                logVault("SOURCE-11 plan=$i stage=$stage lookup=" + word.lookupCount + " seen=" + place.seenCount +
+                    " last=" + place.lastSeenAtEpochMillis + " id=" + place.id + " fields=ok")
             }
         }
     }

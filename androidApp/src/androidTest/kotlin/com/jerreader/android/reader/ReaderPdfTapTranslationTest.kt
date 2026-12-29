@@ -69,7 +69,7 @@ import org.readium.r2.shared.ExperimentalReadiumApi
  */
 @OptIn(ExperimentalReadiumApi::class)
 class ReaderPdfTapTranslationTest : PdfDeviceScenario() {
-    internal fun pdfNote(afterRestart: Boolean) = restoredNoteScenario("pdf", afterRestart,
+    internal fun pdfNote(afterRestart: Boolean, order: String? = null) = restoredNoteScenario("pdf", afterRestart, order,
         create = ::createPdf,
         open = { scenario ->
             val activity = waitForPdf(scenario, PAGE_WORDS.size)
