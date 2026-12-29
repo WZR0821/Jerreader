@@ -2029,11 +2029,27 @@ final class LibraryTests: XCTestCase {
         window.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertGreaterThan(pdfView.scaleFactor, scale)
-        let scroller = try XCTUnwrap(pdfView.subviews.compactMap { $0 as? UIScrollView }.first)
+        // PDFKit can nest the document scroll view inside a page controller.
+        // The outer paging scroll view moves between pages, not within this page.
+        func pageScroller(in view: UIView) -> UIScrollView? {
+            for subview in view.subviews {
+                if let child = pageScroller(in: subview) { return child }
+                if let scroll = subview as? UIScrollView, scroll.contentSize.width > scroll.bounds.width + 12,
+                   !scroll.bounds.isEmpty, scroll.window != nil { return scroll }
+            }
+            return nil
+        }
+        let scroller = try XCTUnwrap(pageScroller(in: pdfView))
+        let anchor = CGPoint(x: 120, y: 268)
+        let oldPoint = pdfView.convert(anchor, from: page)
         let x = scroller.contentOffset.x
         let extent = scroller.contentSize.width - scroller.bounds.width
         scroller.setContentOffset(CGPoint(x: min(extent, max(0, x + (x < extent / 2 ? 22 : -22))),
                                           y: scroller.contentOffset.y), animated: false)
+        try await Task.sleep(for: .milliseconds(250))
+        let moved = pdfView.convert(anchor, from: page)
+        XCTAssertTrue(pdfView.bounds.contains(moved), "The transformed mark must be visible")
+        XCTAssertGreaterThan(abs(moved.x - oldPoint.x), 2)
         XCTAssertGreaterThan(abs(x - scroller.contentOffset.x), 2)
         print("PDF-QA scale=\(scale)->\(pdfView.scaleFactor) x=\(x)->\(scroller.contentOffset.x)")
         try await checkMarkedWindows(reader, book, ownHighlight, root: root, label: "pdf") {
