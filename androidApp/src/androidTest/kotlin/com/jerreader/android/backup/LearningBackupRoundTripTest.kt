@@ -15,10 +15,13 @@ import com.jerreader.android.data.PersonalCardNote
 import com.jerreader.android.data.ReadingAnnotationEntity
 import com.jerreader.android.data.ReadingBookmarkEntity
 import com.jerreader.android.data.SOURCE_COMIC
+import com.jerreader.android.data.WordLookupEntity
 import com.jerreader.android.data.WordEncounterEntity
 import com.jerreader.android.learning.EncounterInput
 import com.jerreader.android.learning.LearningMediaStore
 import com.jerreader.android.learning.LearningRecordRepository
+import com.jerreader.android.learning.ReadingActivity
+import com.jerreader.android.learning.ReadingDay
 import com.jerreader.android.learning.WordReviewCodec
 import com.jerreader.android.library.ImmutablePublicationStore
 import com.jerreader.android.library.PublicationIntegrity
@@ -268,6 +271,195 @@ class LearningBackupRoundTripTest {
         assertEquals(3, source.service.listBackups().size)
         checkRestored("bad-survivor", original, expected)
         logVault("BAD-SURVIVOR manifest=readable zip=valid epub=changed removed=0")
+    }
+
+    private suspend fun retainedHistory(
+        name: String, source: Side, redundant: Boolean, scopes: Set<LibraryBackupScope> = setOf(LibraryBackupScope.LEARNING),
+        replace: suspend () -> Side
+    ): Pair<File, File> {
+        val directory = File(root, name)
+        val old = File(directory, source.service.backup(scopes, baseTime).archiveName)
+        val original = PublicationIntegrity.capture(old)
+        val next = replace()
+        val middle = next.service.backup(scopes, baseTime + 1000)
+        assertEquals(0, middle.removedCount)
+        assertTrue(PublicationIntegrity.isUnchanged(original))
+        val result = next.service.backup(scopes, baseTime + 2000, automatic = true)
+        val remaining = next.service.listBackups()
+        val newest = File(directory, result.archiveName)
+        assertEquals(name, if (redundant) 2 else 3, remaining.size)
+        assertEquals(name, if (redundant) 1 else 0, result.removedCount)
+        assertEquals(name, if (redundant) 0 else 1, result.protectedCount)
+        assertTrue(File(directory, middle.archiveName).isFile && newest.isFile)
+        assertEquals(!redundant, old.exists())
+        if (old.exists()) assertTrue(PublicationIntegrity.isUnchanged(original))
+        logVault("SAFE-COPY $name kept=${remaining.size} removed=${result.removedCount} protected=${result.protectedCount} old=${if (old.exists()) "unchanged" else "removed"} sha=${original.sha256}")
+        return old to newest
+    }
+
+    private fun reinstalled(name: String) = side("reinstalled-$name", folder = object : BackupDirectoryStore(context) {
+        override fun directory(): DocumentFile = DocumentFile.fromFile(File(root, name))
+    })
+
+    @Test fun pruningKeepsDailyActivityAndTotal() = runBlocking<Unit> {
+        val file = publicationStore.resolvePublication("daily.epub")
+        file.parentFile!!.mkdirs()
+        InstrumentationRegistry.getInstrumentation().context.assets.open("calibre-visual.epub")
+            .use { input -> file.outputStream().use { input.copyTo(it) } }
+        val hash = PublicationIntegrity.capture(file).sha256
+        fun days(name: String) = ReadingActivity(mapOf(
+            (if (name == "day-moved") "2026-12-03" else "2026-12-01") to
+                ReadingDay(if (name == "day-time") 120.0 else 120.5, if (name == "day-queries") 3 else 4),
+            "2026-12-02" to if (name == "day-grown") ReadingDay(90.0, 5) else ReadingDay(60.0, 1)
+        ))
+        fun total(name: String) = when (name) { "day-total" -> 500.0; "day-grown" -> 630.0; else -> 600.0 }
+        suspend fun seed(target: Side, name: String): Side {
+            target.database.bookDao().insert(BookEntity(id = "book-$name", title = "日历", author = null, language = "ja",
+                publicationFileName = file.name, coverFileName = null, fingerprint = hash, fileSize = file.length(),
+                publicationLastModified = file.lastModified(), importedAtEpochMillis = 1L, lastOpenedAtEpochMillis = null,
+                locatorJson = null, preferencesJson = null, activityJson = days(name).encode(), totalReadingSeconds = total(name)))
+            return target
+        }
+        for (name in listOf("day-moved", "day-time", "day-queries", "day-total", "day-same", "day-grown")) {
+            val redundant = name in setOf("day-same", "day-grown")
+            val source = seed(vault(File(root, name)), "old")
+            val pair = retainedHistory(name, source, redundant, setOf(LibraryBackupScope.LIBRARY, LibraryBackupScope.READING)) {
+                seed(reinstalled(name), name)
+            }
+            for (old in if (redundant) listOf(false) else listOf(true, false)) {
+                val tag = name + if (old) "-old" else "-new"
+                val store = ImmutablePublicationStore(context, File(root, "restore-$tag"))
+                val target = side(tag, store)
+                assertTrue(target.database.bookDao().allBooks().isEmpty())
+                target.service.restore(Uri.fromFile(if (old) pair.first else pair.second))
+                val book = target.database.bookDao().allBooks().single()
+                assertEquals(hash, PublicationIntegrity.capture(store.resolvePublication(book.publicationFileName)).sha256)
+                val actual = ReadingActivity.decode(book.activityJson)
+                assertEquals(days(if (old) "old" else name), actual)
+                assertEquals(total(if (old) "old" else name), book.totalReadingSeconds, 0.0)
+                for ((day, row) in actual.days.toSortedMap()) {
+                    logVault("SAFE-DAY $tag $day seconds=${row.seconds} queries=${row.queries} total=${book.totalReadingSeconds}")
+                }
+            }
+        }
+    }
+
+    @Test fun pruningKeepsStandaloneLookupHistory() = runBlocking<Unit> {
+        suspend fun seed(side: Side, name: String): WordLookupEntity {
+            val term = word("月", null)
+            val separate = name == "lookup-fresh" || name == "lookup-separate"
+            val start = baseTime + if (separate) 100_000L else 0L
+            val count = when (name) { "lookup-less", "lookup-fresh" -> 1; "lookup-grown" -> 12; else -> 10 }
+            val elapsed = when (name) {
+                "lookup-earlier" -> 8_000L
+                "lookup-grown" -> 11_000L
+                "lookup-fresh" -> 0L
+                else -> 9_000L
+            }
+            val row = side.repository.recordLookup(term, favorite = true).copy(
+                lookupCount = count, createdAtEpochMillis = start, lastLookedUpAtEpochMillis = start + elapsed,
+                isInHistory = name != "lookup-hidden")
+            side.database.learningDao().upsertWord(row)
+            return row
+        }
+        for (name in listOf("lookup-fresh", "lookup-less", "lookup-separate", "lookup-hidden", "lookup-earlier", "lookup-same", "lookup-grown")) {
+            val redundant = name in setOf("lookup-same", "lookup-grown")
+            val source = vault(File(root, name))
+            val next = reinstalled(name)
+            val first = seed(source, "old")
+            val second = seed(next, name)
+            val pair = retainedHistory(name, source, redundant) { next }
+            for (old in if (redundant) listOf(false) else listOf(true, false)) {
+                val tag = name + if (old) "-old" else "-new"
+                val target = side(tag)
+                val dao = target.database.learningDao()
+                assertTrue(dao.allWords().isEmpty())
+                val expected = if (old) first else second
+                for (pass in 1..2) {
+                    target.service.restore(Uri.fromFile(if (old) pair.first else pair.second))
+                    val saved = dao.allWords().single()
+                    assertEquals(expected.lookupKey, saved.lookupKey)
+                    assertTrue(saved.isFavorite)
+                    assertNull(saved.sourceBookId)
+                    assertNull(saved.reviewJson)
+                    assertTrue(dao.allEncounters().isEmpty())
+                    assertEquals(expected.lookupCount, saved.lookupCount)
+                    assertEquals(expected.isInHistory, saved.isInHistory)
+                    assertEquals(expected.createdAtEpochMillis, saved.createdAtEpochMillis)
+                    assertEquals(expected.lastLookedUpAtEpochMillis, saved.lastLookedUpAtEpochMillis)
+                    logVault("SAFE-WORD $tag pass=$pass count=${saved.lookupCount} visible=${saved.isInHistory} start=${saved.createdAtEpochMillis / 1000} last=${saved.lastLookedUpAtEpochMillis / 1000}")
+                }
+                if (name == "lookup-fresh" || name == "lookup-separate") {
+                    for (pass in 1..2) {
+                        target.service.restore(Uri.fromFile(if (old) pair.second else pair.first))
+                        val merged = dao.allWords().single()
+                        assertEquals(first.lookupCount + second.lookupCount, merged.lookupCount)
+                        assertEquals(first.createdAtEpochMillis, merged.createdAtEpochMillis)
+                        assertEquals(second.lastLookedUpAtEpochMillis, merged.lastLookedUpAtEpochMillis)
+                        assertTrue(merged.isInHistory)
+                        logVault("SAFE-MERGE $tag pass=$pass count=${merged.lookupCount} visible=${merged.isInHistory}")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun pruningBindsComicCropsToTheirRecords() = runBlocking<Unit> {
+        val bitmap = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.BLUE)
+        val stream = java.io.ByteArrayOutputStream()
+        check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream))
+        bitmap.recycle()
+        val jpeg = stream.toByteArray()
+        val damaged = jpeg.copyOf().apply { this[0] = this[0].toInt().inv().toByte() }
+        assertTrue(!damaged.contentEquals(jpeg))
+        for (kind in listOf("place", "favorite")) {
+            for (action in listOf("missing", "changed", "same")) {
+                val name = "$kind-$action"
+                val source = vault(File(root, name))
+                val file = source.media.write(jpeg)
+                if (kind == "place") {
+                    val key = source.repository.recordLookup(word("猫", null), "comic", "漫画", favorite = true).lookupKey
+                    source.repository.recordEncounter(key, EncounterInput("comic", "漫画", "猫だ。", "是猫。",
+                        sourceKind = SOURCE_COMIC, pageIndex = 3, cropFileName = file))
+                    assertEquals(file, source.database.learningDao().allEncounters().single().cropFileName)
+                } else {
+                    val translation = TranslationResult("是猫。", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "mock")
+                    source.repository.saveTranslationFavorite("猫だ。", translation, "comic", "漫画", """{"page":3}""",
+                        sourceKind = SOURCE_COMIC, pageIndex = 3, cropFileName = file)
+                    assertEquals(file, source.database.learningDao().allTranslationFavorites().single().cropFileName)
+                }
+                val pair = retainedHistory(name, source, action == "same") {
+                    if (action == "missing") source.media.delete(file)
+                    if (action == "changed") assertTrue(source.media.writeNamed(file, damaged))
+                    source
+                }
+                for (old in if (action == "same") listOf(false) else listOf(true, false)) {
+                    val tag = name + if (old) "-old" else "-new"
+                    val target = side(tag)
+                    val dao = target.database.learningDao()
+                    assertTrue(!target.media.exists(file))
+                    target.service.restore(Uri.fromFile(if (old) pair.first else pair.second))
+                    val restored = if (kind == "place") {
+                        val row = dao.allEncounters().single()
+                        assertEquals("猫だ。", row.sentence)
+                        assertEquals(3, row.pageIndex)
+                        row.cropFileName
+                    } else {
+                        val row = dao.allTranslationFavorites().single()
+                        assertEquals("是猫。", row.translatedText)
+                        assertEquals(3, row.pageIndex)
+                        row.cropFileName
+                    }
+                    val expected = if (old || action == "same") jpeg else if (action == "missing") null else damaged
+                    assertEquals(if (expected == null) null else file, restored)
+                    val bytes = target.media.read(file)
+                    if (expected == null) assertNull(bytes) else assertArrayEquals(expected, bytes)
+                    val hash = bytes?.let { digest(it) } ?: "none"
+                    logVault("SAFE-CROP $tag bytes=${bytes?.size ?: 0} sha=$hash original=${digest(jpeg)}")
+                }
+            }
+        }
     }
 
     @Test fun pruningMatchesEachBookAndRecordAcrossArchives() = runBlocking<Unit> {
