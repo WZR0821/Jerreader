@@ -1610,7 +1610,10 @@ class U6ReaderShotsTest : U6ShotsCase() {
         leave()
         // The seed's books are shelf records without files.
         launch()
-        if (tapStarting("中日阅读练习") && see("返回书架", 30) != null) shot("D02", "open-failed")
+        if (tapStarting("中日阅读练习") && see("返回书架", 30) != null) {
+            check(findStarting("找不到这本书的本地副本。请保留书架记录") != null)
+            shot("D02", "open-failed")
+        }
         back()
     }
 }

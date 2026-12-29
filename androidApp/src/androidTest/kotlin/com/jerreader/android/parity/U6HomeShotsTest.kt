@@ -99,6 +99,7 @@ class U6HomeShotsTest : U6ShotsCase() {
         if (tap(more) && waitFor("删除")) {
             shot("H03", "card-menu", "more")
             if (tap("删除") && waitFor("删除本地副本")) {
+                check(findStarting("将删除这本书的本地副本、封面、阅读进度、书签和划线笔记") != null)
                 shot("H04", "delete-confirm")
                 back()
             }

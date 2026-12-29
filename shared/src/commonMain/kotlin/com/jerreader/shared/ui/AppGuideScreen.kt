@@ -116,9 +116,8 @@ private object GuideTint {
     val guide: Color
         @Composable get() = if (jerreaderPalette.isDark) Color(0xFFA4AEBB) else Color(0xFF5F6B7A)
 
-    /** `.orange`, systemOrange: lighter in dark mode. */
     val warning: Color
-        @Composable get() = if (jerreaderPalette.isDark) Color(0xFFFF9F0A) else Color(0xFFFF9500)
+        @Composable get() = jerreaderPalette.gold
 }
 
 @Composable
@@ -311,7 +310,7 @@ private fun TranslationSection(modifier: Modifier = Modifier) {
             GuideFootnote("如填写了代理访问凭据，客户端会使用 Authorization: Bearer <token>。代理应在 30 秒内返回 2xx 与 JSON。401/403 按鉴权失败处理，其他异常可以在翻译卡片中重试。")
         }
 
-        // 2.0: a 16-point triangle beside the caption, both in orange.
+        // 2.0: a 16-point triangle beside the caption, both in semantic gold.
         GuideLabel(
             "AI 大模型适合个人自用；准备公开分发 App 时，仍建议用自建代理，避免让共享密钥存在客户端。",
             JerreaderIcon.WARNING, GuideTint.warning, iconSize = 16.dp

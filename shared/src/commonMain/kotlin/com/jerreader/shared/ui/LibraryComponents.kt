@@ -885,7 +885,7 @@ internal fun BookDeletionConfirmation(book: LibraryBook, onDelete: () -> Unit, d
     LaunchedEffect(book.id) { haptics.performHapticFeedback(HapticFeedbackType.Reject) }
     JerreaderConfirmPopover(
         title = "删除《${book.title}》？",
-        message = "将同时删除书架记录、本地阅读副本和封面。此操作不会影响“文件”App 中的原文件。",
+        message = "将删除这本书的本地副本、封面、阅读进度、书签和划线笔记。原文件不受影响。如需保留，请先到「设置 → 备份与恢复」备份书籍和阅读记录。",
         action = "删除本地副本",
         destructive = true,
         onConfirm = onDelete,

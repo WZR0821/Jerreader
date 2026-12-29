@@ -33,7 +33,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
+import com.jerreader.shared.library.LibraryBackupScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
@@ -65,6 +67,56 @@ class ComicPublicationIntegrityTest {
 
     private val graph: AppGraph
         get() = (context.applicationContext as JerreaderApplication).graph
+
+    @Test
+    fun restoreRepairsMissingPdfAndBrokenComicKeepingLocalMarks() = runBlocking {
+        for (comic in listOf(false, true)) {
+            val ext = if (comic) "cbz" else "pdf"
+            val source = File(context.cacheDir, "${UUID.randomUUID()}.$ext")
+            if (comic) createCbz(source, 2) else createTextPdf(source)
+            val before = snapshot(source)
+            val book = graph.importService.importPublication(Uri.fromFile(source)).book
+            val original = graph.publicationStore.resolvePublication(book.publicationFileName)
+            val archive = File(context.cacheDir, "${UUID.randomUUID()}.zip")
+            try {
+                // Take a library-only backup BEFORE marking the book. Recreating
+                // records from the archive cannot make this assertion pass.
+                graph.backupService.writeArchiveTo(archive.outputStream(), setOf(LibraryBackupScope.LIBRARY))
+                val records = graph.readerRecords
+                val locator = """{"href":"page-1","locations":{"position":1}}"""
+                check(records.toggleBookmark(book.id, book.id, book.title, locator, "第一页", "test", 0.3))
+                val mark = records.saveAnnotation(book.id, book.title, locator, "test", "保留手写笔记", "yellow", "第一页", 0.3)
+                val bookmark = records.observeBookmarks(book.id).first().single()
+                val damaged = if (comic) {
+                    check(original.setWritable(true))
+                    original.writeText("broken")
+                    snapshot(original)
+                } else {
+                    check(original.delete())
+                    null
+                }
+                graph.backupService.restore(Uri.fromFile(archive))
+                val local = checkNotNull(graph.repository.book(book.id))
+                val copy = graph.publicationStore.resolvePublication(local.publicationFileName)
+                val repaired = snapshot(copy)
+                assertEquals(book.fingerprint, PublicationIntegrity.capture(copy).sha256)
+                if (comic) withSession(book.id) { check(onMain { it.loadState } is ComicLoadState.Ready) }
+                else openAndCloseInReader(book.id)
+                graph.backupService.restore(Uri.fromFile(archive))
+                assertEquals(local.publicationFileName, graph.repository.book(book.id)?.publicationFileName)
+                assertEquals(mark, records.observeAnnotations(book.id).first().single())
+                assertEquals(bookmark, records.observeBookmarks(book.id).first().single())
+                assertEquals(repaired, snapshot(copy))
+                assertEquals(before, snapshot(source))
+                if (comic) assertEquals(damaged, snapshot(original))
+            } finally {
+                graph.bookService.delete(book.id)
+                original.delete()
+                archive.delete()
+                source.delete()
+            }
+        }
+    }
 
     @Test
     fun aTextPdfOpenedAndClosedInTheReaderStaysUnchanged() = runBlocking {
@@ -201,7 +253,7 @@ class ComicPublicationIntegrityTest {
                 }
                 assertTrue("a changed copy must not open: $state", state is ComicLoadState.Failed)
                 assertEquals(
-                    "漫画副本在打开前已发生变化。可以从书架删除后重新导入。",
+                    "漫画副本在打开前已发生变化。请保留书架记录，到「设置 → 备份与恢复」选择含这本书的完好备份。",
                     (state as ComicLoadState.Failed).message
                 )
             } finally {

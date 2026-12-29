@@ -765,17 +765,31 @@ class LibraryBackupService(
                         requireArchiveFileName(targetBook.publicationFileName)
                         targetBook.coverFileName?.let(::requireArchiveFileName)
                         val target = publicationStore.resolvePublication(targetBook.publicationFileName)
-                        // Existing imported inputs are immutable, even on a duplicate
-                        // restore. Repair a missing file, but never rewrite a present one.
-                        if (!target.exists()) {
+                        // Keep the original shelf row and its annotations. Never write
+                        // over an existing input, even when its integrity check fails.
+                        val damaged = current != null && target.isFile &&
+                            (target.lastModified() != current.publicationLastModified ||
+                                PublicationIntegrity.capture(target).sha256 != current.fingerprint)
+                        if (!target.exists() || damaged) {
                             if (PublicationIntegrity.capture(source).sha256 != book.fingerprint) {
                                 throw BackupFailure("备份中的书籍摘要不一致，未恢复任何数据。")
                             }
                             target.parentFile?.mkdirs()
-                            createdFiles.add(target)
-                            source.copyTo(target, overwrite = false)
-                            target.setLastModified(targetBook.publicationLastModified)
-                            check(target.setReadOnly()) { "无法将恢复的书籍设为只读。" }
+                            val destination = if (damaged) publicationStore.resolvePublication(
+                                "${java.util.UUID.randomUUID()}.${target.extension}"
+                            ) else target
+                            check(destination.createNewFile()) { "恢复目标已存在。" }
+                            createdFiles.add(destination)
+                            source.inputStream().use { input -> destination.outputStream().use { input.copyTo(it) } }
+                            check(destination.setLastModified(targetBook.publicationLastModified))
+                            check(destination.setReadOnly()) { "无法将恢复的书籍设为只读。" }
+                            if (damaged) {
+                                check(database.bookDao().replacePublication(
+                                    targetBook.id, targetBook.publicationFileName, destination.name,
+                                    targetBook.fingerprint, destination.length(), destination.lastModified(),
+                                    targetBook.locatorJson, targetBook.lastReadProgress
+                                ) == 1) { "书架记录已更改，请重新恢复。" }
+                            }
                         } else if (current == null && PublicationIntegrity.capture(target).sha256 != book.fingerprint) {
                             throw BackupFailure("目标书籍文件已经存在，未覆盖本机文件。")
                         }

@@ -118,7 +118,8 @@ internal suspend fun checkReaderCorners(kind: String, frame: suspend () -> RectF
                 if (action == MotionEvent.ACTION_DOWN) delay(1200)
             }
             ui.waitForNode("selection after resizing") {
-                it.text == text.text && it.textSelectionStart in 0 until it.textSelectionEnd
+                it.text == text.text && it.textSelectionStart in 0 until it.textSelectionEnd &&
+                    it.textSelectionEnd - it.textSelectionStart < text.text.length
             }
             ui.capture("u5-$kind-resized-selection")
             finger(xText, yText)

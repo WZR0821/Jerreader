@@ -281,10 +281,11 @@ class ReaderPdfTapTranslationTest : PdfDeviceScenario() {
         createPdf(source)
         val book = graph.importService.importPublication(Uri.fromFile(source)).book
         var savedHighlightId: String? = null
+        val counted = CountingTapService()
 
         try {
             graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
-            graph.translationService = MockTranslationService()
+            graph.translationService = counted
             graph.translationSettings.updateQuickTranslationEnabled(true)
             graph.translationSettings.updateQuickTranslationUnit(QuickTranslationUnit.SENTENCE)
             val intent = Intent(context, ReaderActivity::class.java)
@@ -340,26 +341,19 @@ class ReaderPdfTapTranslationTest : PdfDeviceScenario() {
                     checkSavedHighlight(activity, "saved highlight")
                 }
                 capture("android-pdf-boundary-1-2")
-                step("one tap on saved highlight opens only that note") {
-                    withContext(Dispatchers.Main) { activity.closeReaderWindow() }
-                    delay(400)
-                    val mark = withContext(Dispatchers.Main) {
-                        val view = checkNotNull(navigator(activity)).publicationView
-                        val origin = IntArray(2).also(view::getLocationOnScreen)
-                        val bounds = activity.pdfAnnotationRectsForTesting.single()
-                        PointF(origin[0] + bounds.centerX(), origin[1] + bounds.centerY())
-                    }
-                    tapAt(mark.x, mark.y)
-                    try {
-                        delay(900)
+                suspend fun checkTap(stage: String) {
+                    checkMarkedTap(activity, stage, counted, checkNotNull(savedHighlightId), {
                         withContext(Dispatchers.Main) {
-                            val editor = checkNotNull(activity.annotationEditorForTesting)
-                            assertEquals("opened the marked record", checkNotNull(savedHighlightId), editor.second)
-                            assertTrue("no translation or lookup behind the note", !activity.isReaderWindowOpen())
+                            val view = checkNotNull(navigator(activity)).publicationView
+                            val origin = IntArray(2).also(view::getLocationOnScreen)
+                            val bounds = activity.pdfAnnotationRectsForTesting.single()
+                            PointF(origin[0] + bounds.centerX(), origin[1] + bounds.centerY())
                         }
-                    } finally {
-                        withContext(Dispatchers.Main) { activity.dismissAnnotationEditorForTesting() }
-                    }
+                    }) { tapAt(it.x, it.y) }
+                }
+                step("one tap on saved highlight opens only that note") {
+                    check(counted.calls.get() > 0)
+                    checkTap("pdf")
                 }
                 step("page 1 bottom") { translate(activity, page = 0, top = false, expectedPage = 0) }
                 capture("android-pdf-previous-page-translated")
@@ -369,6 +363,17 @@ class ReaderPdfTapTranslationTest : PdfDeviceScenario() {
                 step("saved highlight after drag") { checkSavedHighlight(activity, "after drag") }
                 capture("android-pdf-after-drag")
 
+                step("saved highlight after drag and magnification") {
+                    withContext(Dispatchers.Main) { activity.closeReaderWindow() }
+                    pinch(activity)
+                    delay(600)
+                    withContext(Dispatchers.Main) { check(checkNotNull(pdfView(activity)).zoom > 1.05f) }
+                    putBoundary(activity, 0, 0.35f, 1)
+                    checkSavedHighlight(activity, "after magnification")
+                    checkTap("pdf-zoom")
+                    withContext(Dispatchers.Main) { checkNotNull(pdfView(activity)).resetZoom() }
+                    putBoundary(activity, 0, 0.35f, 1)
+                }
                 step("page 2 top") { translate(activity, page = 1, top = true, expectedPage = 1) }
 
                 // The end of page two in the lower third, page three below it.

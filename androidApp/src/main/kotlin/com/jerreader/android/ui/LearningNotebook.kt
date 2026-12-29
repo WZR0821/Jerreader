@@ -402,9 +402,11 @@ private fun NotebookWordsList(
     // iOS `Color.secondary.opacity(0.4)`.
     val quiet = palette.secondaryText.copy(alpha = palette.secondaryText.alpha * 0.4f)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val list = rememberLazyListState()
         LazyColumn(
-            modifier = Modifier.widthIn(max = 960.dp).fillMaxSize().testTag("notebook-words"),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 108.dp)
+            state = list,
+            modifier = Modifier.widthIn(max = 960.dp).fillMaxSize().imePadding().measureLearningList(list).testTag("notebook-words"),
+            contentPadding = PaddingValues(top = 8.dp, bottom = com.jerreader.shared.ui.LocalDockClearance.current)
         ) {
             shelfSection()
             item(key = "controls", contentType = "controls") {
@@ -742,9 +744,11 @@ private fun NotebookSentencesList(
     val palette = jerreaderPalette
     val rows = remember(data, bookId, source, search) { NotebookSentenceFilter.apply(data.sentences, bookId, source, search) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val list = rememberLazyListState()
         LazyColumn(
-            modifier = Modifier.widthIn(max = 960.dp).fillMaxSize().testTag("notebook-sentences"),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 108.dp)
+            state = list,
+            modifier = Modifier.widthIn(max = 960.dp).fillMaxSize().imePadding().measureLearningList(list).testTag("notebook-sentences"),
+            contentPadding = PaddingValues(top = 8.dp, bottom = com.jerreader.shared.ui.LocalDockClearance.current)
         ) {
             shelfSection()
             item(key = "controls", contentType = "controls") {
@@ -1262,8 +1266,10 @@ private fun QuizNotebook(graph: AppGraph, search: String, setSearch: (String) ->
     }
     var current by rememberSaveable { mutableStateOf<String?>(null) }
     // iOS `LearningPage`: the search field, then a paper card for every note, 16 apart.
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = PaddingValues(top = 16.dp, bottom = 108.dp)) {
+    val list = rememberLazyListState()
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp).imePadding().measureLearningList(list), state = list,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(top = 16.dp, bottom = com.jerreader.shared.ui.LocalDockClearance.current)) {
         item { LearningTextField("搜索书名、笔记、标签、原题或讲解", search, Modifier.fillMaxWidth().testTag("quiz-note-search"),
             icon = JerreaderIcon.SEARCH, onValueChange = setSearch) }
         items(cards, key = { it.key }) { note -> CardNoteButton(graph, note, preview = true) }

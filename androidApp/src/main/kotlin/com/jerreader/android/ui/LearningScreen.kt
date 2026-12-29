@@ -320,7 +320,8 @@ private fun LearningContent(
                 ) else JerreaderEmptyState("这个词已不在词句本里", "", JerreaderIcon.QUESTION)
             }
         } else if (shownReviewMode != null) {
-            Box(Modifier.fillMaxSize().padding(padding)) {
+            // LearningPage puts the dock clearance inside its scroll range.
+            Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
                 val mode = ReviewMode.entries.firstOrNull { it.name == shownReviewMode } ?: ReviewMode.MIXED
                 // A new request (another book, another scope) starts a fresh session.
                 androidx.compose.runtime.key(shownReviewMode, reviewBookId, reviewIntro) {

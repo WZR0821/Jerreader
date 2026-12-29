@@ -482,6 +482,131 @@ class ReaderWindowTest {
         }
     }
 
+    @Test fun markedEpubTapWithOpenWindows() {
+        val service = CountingTapService()
+        withReader(service = service) { activity ->
+            val graph = (activity.application as JerreaderApplication).graph
+            val bookId = checkNotNull(activity.intent.getStringExtra(ReaderActivity.EXTRA_BOOK_ID))
+            val locator = withContext(Dispatchers.Main) {
+                checkNotNull(navigator(activity)?.currentLocator?.value).toJSON().put("text", JSONObject()
+                    .put("before", "She went home. Then she ").put("highlight", "opened").put("after", " a book."))
+            }
+            val note = graph.readerRecords.saveAnnotation(bookId, "EPUB", locator.toString(), "opened", "本地批注", "yellow", "", 0.0)
+            delay(1800)
+            suspend fun target() = checkNotNull(screenPoint(activity, englishWordCenter(activity, "opened")))
+            checkMarkedTap(activity, "epub", service, note.id, { target() }, ::tap)
+            graph.readerRecords.deleteAnnotation(note.id)
+            delay(1800)
+            tap(target())
+            waitForTranslation(activity)
+            check(service.calls.get() == 1)
+        }
+    }
+
+    @Test fun resizedShortSelection() = resizedSelection("short")
+    @Test fun resizedLongSelection() = resizedSelection("long")
+    @Test fun resizedStreamingSelection() = resizedSelection("stream")
+    @Test fun resizedMeaningSelection() = resizedSelection("word")
+
+    private fun resizedSelection(kind: String) = withReader { activity ->
+        val before = locatorProgress(activity)
+        val line = "晨光 照进书房"
+        val body = if (kind == "short") line else List(10) { "$line 第${it + 1}行" }.joinToString("\n")
+        val answer = com.jerreader.shared.translation.TranslationResult(body,
+            com.jerreader.shared.domain.LanguageCode.ENGLISH,
+            com.jerreader.shared.domain.LanguageCode.CHINESE_SIMPLIFIED, "mock")
+        val source = "The light came through the window."
+        withContext(Dispatchers.Main) {
+            if (kind == "word") {
+                val card = previousWordCard("晨光 照进书房，清晨的光线")
+                activity.showWordLookupForTesting(com.jerreader.shared.ui.WordLookupCardState.Loading(card.analysis))
+                activity.showWordLookupForTesting(card)
+            } else {
+                activity.showTranslationForTesting(TranslationCardState.Loading(source))
+                activity.showTranslationForTesting(TranslationCardState.Success(source, answer, isStreaming = kind == "stream"))
+            }
+        }
+        waitUntil("placed $kind", activity) { activity.translationCardFrameForTesting != null }
+        val start = settledFrame(activity)
+        withContext(Dispatchers.Main) {
+            activity.dragTranslationCardForTesting(-start.right, -start.bottom)
+        }
+        delay(400)
+        val safe = withContext(Dispatchers.Main) { RectF(checkNotNull(activity.translationSafeAreaForTesting)) }
+        val width = screenWidth()
+        val height = instrumentation.targetContext.resources.displayMetrics.heightPixels.toFloat()
+        for (shape in listOf("min", "max", "tall", "wide")) {
+            val id = "$kind-$shape"
+            val largeWidth = shape == "max" || shape == "wide"
+            val largeHeight = shape == "max" || shape == "tall"
+            val old = settledFrame(activity)
+            // Inside the 44 dp touch target, with room to overshoot each clamp.
+            drag(PointF(old.right - 6 * density, old.bottom - 6 * density),
+                PointF(if (largeWidth) width - 2 else old.left + 145 * density,
+                    if (largeHeight) height - 2 else old.top + 68 * density), 640)
+            val resized = settledFrame(activity)
+            check(kotlin.math.abs(resized.left - old.left) <= 2 * density &&
+                kotlin.math.abs(resized.top - old.top) <= 2 * density) { "$id moved $old -> $resized" }
+            check(if (largeWidth) width - resized.right < 20 * density else
+                kotlin.math.abs(resized.width() / density - 200) < 2) { "$id width: $resized safe=$safe" }
+            check(if (largeHeight) kotlin.math.abs(safe.bottom - resized.bottom) < 2 * density else
+                kotlin.math.abs(resized.height() / density - 108) < 2) { "$id height: $resized safe=$safe" }
+            if (kind == "stream") {
+                withContext(Dispatchers.Main) {
+                    activity.showTranslationForTesting(TranslationCardState.Success(source,
+                        answer.copy(translatedText = body + "。".repeat(1 + listOf("min","max","tall","wide").indexOf(shape))),
+                        isStreaming = true))
+                }
+                check(settledFrame(activity) == resized)
+            }
+            selectAndCopy(activity, id, resized)
+            check(settledFrame(activity) == resized) { "$id selection moved the window" }
+            assertEquals(before, locatorProgress(activity), 0.0001)
+        }
+    }
+
+    private suspend fun selectAndCopy(activity: ReaderActivity, id: String, box: RectF) {
+        fun text(): AccessibilityNodeInfo? = findNode {
+            it.className?.toString() == "android.widget.TextView" && it.text?.contains("晨光") == true
+        }
+        val scroll = withContext(Dispatchers.Main) { activity.windowScrollProbeForTesting?.state }
+        if (scroll != null) withContext(Dispatchers.Main) {
+            scroll.scrollTo(if (id.startsWith("word")) scroll.maxValue else 0)
+        }
+        delay(350)
+        val node = checkNotNull(text()) { "$id no selectable body in $box" }
+        val full = node.text.toString()
+        val bounds = Rect().also(node::getBoundsInScreen)
+        val top = maxOf(bounds.top.toFloat(), box.top + 44 * density)
+        val bottom = minOf(bounds.bottom.toFloat(), box.bottom - 4 * density)
+        val point = PointF(bounds.left + 15 * density, minOf(top + 10 * density, (top + bottom) / 2))
+        check(box.contains(point.x, point.y)) { "$id $point not in $box text=$bounds" }
+        longPress(point)
+        var selected = ""
+        waitUntilOffMain("$id partial selection at $point text=$bounds frame=$box") {
+            val current = text() ?: return@waitUntilOffMain false
+            val a = current.textSelectionStart
+            val b = current.textSelectionEnd
+            if (a >= 0 && b in (a + 1)..full.length && b - a < full.length) selected = full.substring(a, b)
+            selected.isNotEmpty()
+        }
+        val copy = waitForNode("system copy for $id", activity) { node ->
+            node.text?.toString() in listOf("复制", "Copy", "COPY") && node.packageName?.toString() != "com.android.systemui" &&
+                node.className?.toString() != "android.widget.Button"
+        }
+        capture("audit-selection-$id")
+        val action = Rect().also(copy::getBoundsInScreen)
+        tap(PointF(action.exactCenterX(), action.exactCenterY()))
+        waitUntil("$id copy did not copy the selection", activity) {
+            val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
+            clipboard.primaryClip?.getItemAt(0)?.text?.toString() == selected &&
+                text()?.let { it.textSelectionEnd <= it.textSelectionStart } == true
+        }
+        instrumentation.sendStatus(2, Bundle().apply {
+            putString("jerreaderSelection", "$id frame=$box copied=${selected.length}/${full.length}")
+        })
+    }
+
     @Test fun dragBothTranslationCorners() = withReader { activity ->
         tapElement(activity, "english-word")
         waitForTranslation(activity)

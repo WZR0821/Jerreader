@@ -120,7 +120,8 @@ class ReaderWindowTapGate(
         viewWidthDp: Double,
         tapTranslate: Boolean,
         edgeTapNoPageTurn: Boolean,
-        confirmedBlank: Boolean = false
+        confirmedBlank: Boolean = false,
+        openAnnotation: (() -> Boolean)? = null
     ): ReaderTapArbitration.Action {
         val hit = if (tapTranslate) ReaderTapArbitration.Hit.TEXT else ReaderTapArbitration.Hit.WORD
         val policy = mode?.invoke()
@@ -131,7 +132,12 @@ class ReaderWindowTapGate(
                 base.copy(readingMode = ReaderTapArbitration.ReadingMode.SCROLL, scrollPageTurnDisabled = true)
             else -> base.copy(edgeTapNoPageTurn = false)
         }
-        val action = ReaderTapArbitration.decide(input)
+        // An annotation owns the tap before page turns or text lookup, but never
+        // displaces a protected gesture or a close-only outside tap.
+        val candidate = ReaderTapArbitration.decide(input)
+        val action = if (candidate != ReaderTapArbitration.Action.NONE &&
+            candidate != ReaderTapArbitration.Action.CLOSE_WINDOW && openAnnotation?.invoke() == true
+        ) ReaderTapArbitration.Action.NONE else candidate
         handledForTesting += 1
         lastActionForTesting = action
         lastInputForTesting = "windowOpen=${input.windowOpen} x=${input.x} sinceScroll=${input.msSinceScrollEnd} " +

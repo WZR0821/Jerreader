@@ -94,7 +94,7 @@ fun LearningPage(
     LearningTypography {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
-                Modifier.widthIn(max = 720.dp).fillMaxSize(),
+                Modifier.widthIn(max = 720.dp).fillMaxSize().measureLearningList(state),
                 state = state,
                 contentPadding = PaddingValues(start = 20.dp, top = 16.dp, end = 20.dp, bottom = maxOf(25.dp, com.jerreader.shared.ui.LocalDockClearance.current)),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -516,3 +516,8 @@ internal fun rememberLearningStaggerWindow(): Boolean {
     }
     return active
 }
+
+/** Device checks read the actual lazy layout after scrolling, including the IME inset. */
+internal val learningListStateKey = androidx.compose.ui.semantics.SemanticsPropertyKey<LazyListState>("LearningListState")
+internal fun Modifier.measureLearningList(state: LazyListState): Modifier =
+    if (com.jerreader.android.BuildConfig.DEBUG) semantics { this[learningListStateKey] = state } else this

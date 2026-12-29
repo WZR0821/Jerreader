@@ -71,6 +71,39 @@ class ReaderWindowTapGateTest {
         handle(x, width, tapTranslate, edgeNoTurn)
 
     @Test
+    fun annotationGetsOnlyActionableTapsBeforeTurnsTranslationOrLookup() {
+        val gate = gate(ReaderEdgeMode.FULL)
+        var hits = 0
+        fun tap(x: Double = 200.0, translate: Boolean = true) =
+            gate.handle(x, width, translate, false, openAnnotation = { hits++; true })
+        windowOpen = true
+        assertEquals(Action.CLOSE_WINDOW, tap())
+        assertEquals(0, hits)
+        setting = OutsideTapSetting.LOOKUP_NEW
+        assertEquals(Action.NONE, tap(1.0))
+        gate.noteLongPress()
+        assertEquals(Action.NONE, tap())
+        now += 2_000
+        gate.noteScrollOrPageEnded()
+        assertEquals(Action.NONE, tap())
+        now += 2_000
+        gate.noteWindowClosed()
+        assertEquals(Action.NONE, tap())
+        assertEquals(0, hits)
+        now += 2_000
+        for (open in listOf(false, true)) {
+            windowOpen = open
+            for (x in listOf(30.0, 200.0, 370.0)) {
+                for (translate in listOf(false, true)) assertEquals(Action.NONE, tap(x, translate))
+            }
+        }
+        assertEquals(12, hits)
+        assertEquals(listOf("close"), log)
+        assertEquals(Action.TRANSLATE, gate.handle(200.0, width, true, false, openAnnotation = { false }))
+        assertEquals(Action.LOOKUP_WORD, gate.handle(200.0, width, false, false, openAnnotation = { false }))
+    }
+
+    @Test
     fun aTapAwayFromAnOpenWindowOnlyClosesIt() {
         windowOpen = true
         val gate = gate()

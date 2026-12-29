@@ -1112,7 +1112,7 @@ class ReaderActivity : AppCompatActivity() {
         expectedSnapshot = snapshot
         if (!withContext(Dispatchers.IO) { PublicationIntegrity.isUnchanged(snapshot) }) {
             val missing = withContext(Dispatchers.IO) { !File(snapshot.path).exists() }
-            showError(if (missing) "找不到书籍文件，请从书架重新导入。" else "出版物副本在打开前已发生变化。")
+            showError((if (missing) "找不到这本书的本地副本。" else "出版物副本在打开前已发生变化。") + RESTORE_BOOK_HINT)
             return
         }
 
@@ -1858,7 +1858,7 @@ class ReaderActivity : AppCompatActivity() {
                 }
             }
         ).getOrElse { error ->
-            showError("无法打开该出版物，请确认文件未损坏。")
+            showError("无法打开该出版物，请确认文件未损坏。" + RESTORE_BOOK_HINT)
             return
         }
 
@@ -2332,7 +2332,7 @@ class ReaderActivity : AppCompatActivity() {
             openAnnotationAt = { x, y ->
                 // Use exactly the regions drawn by the overlay, in publicationView pixels.
                 val mark = pdfAnnotationRects.lastOrNull { it.bounds.contains(x, y) }
-                mark != null && !isReaderWindowOpen() && openSavedAnnotation(mark.id)
+                mark != null && openSavedAnnotation(mark.id)
             },
             onReaderError = { readerAlertMessage = it }
         )
@@ -3536,7 +3536,18 @@ class ReaderActivity : AppCompatActivity() {
     private val annotationDecorationListener = object : DecorableNavigator.Listener {
         override fun onDecorationActivated(
             event: DecorableNavigator.OnActivatedEvent
-        ): Boolean = openSavedAnnotation(event.decoration.id)
+        ): Boolean {
+            val gate = readerTapGate ?: return openSavedAnnotation(event.decoration.id)
+            val view = navigator?.publicationView ?: return false
+            val d = view.resources.displayMetrics.density.coerceAtLeast(1f)
+            val settings = graph.translationSettings.preferences.value
+            val x = event.point?.x ?: event.rect?.centerX() ?: (view.width * 0.5f)
+            val action = gate.handle((x / d).toDouble(), (view.width / d).toDouble(),
+                settings.quickTranslationEnabled, settings.disablesTapPageTurnsDuringQuickTranslation,
+                openAnnotation = { openSavedAnnotation(event.decoration.id) })
+            return action != com.jerreader.shared.library.ReaderTapArbitration.Action.TRANSLATE &&
+                action != com.jerreader.shared.library.ReaderTapArbitration.Action.LOOKUP_WORD
+        }
     }
 
     private fun openSavedAnnotation(id: String): Boolean {

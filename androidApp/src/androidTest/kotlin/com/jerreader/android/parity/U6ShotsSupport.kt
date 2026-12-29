@@ -101,7 +101,8 @@ abstract class U6ShotsCase {
     private lateinit var zone: TimeZone
 
     protected lateinit var graph: AppGraph
-    private var scenario: ActivityScenario<MainActivity>? = null
+    protected var scenario: ActivityScenario<MainActivity>? = null
+        private set
     private val misses = mutableListOf<String>()
     private var taken = 0
     private val retake by lazy {

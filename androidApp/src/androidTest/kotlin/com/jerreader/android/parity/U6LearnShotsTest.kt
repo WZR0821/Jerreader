@@ -1,6 +1,15 @@
 package com.jerreader.android.parity
 
 import android.content.Context
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.getOrNull
+import com.jerreader.android.ui.learningListStateKey
+import com.jerreader.android.ui.interfaceDensity
+import com.jerreader.android.data.PersonalCardNote
+import com.jerreader.android.data.LearningLink
 import android.content.Intent
 import android.graphics.Rect
 import android.os.Bundle
@@ -511,6 +520,110 @@ class U6LearnShotsTest : U6ShotsCase() {
     }
 
     // ----- 词句本 (N) ------------------------------------------------------------------------------
+
+    @Test fun learningDockGeometry() = dockGeometry(false)
+
+    // The managed large-font selector makes the safe runner set 1.5 before launch.
+    @Test fun largeDarkLearningPages() = dockGeometry(true)
+
+    private fun dockGeometry(large: Boolean) = eachAppearance(large) {
+        val scale = instrumentation.targetContext.resources.configuration.fontScale
+        check((scale > 1.3f) == large) { "fontScale=$scale" }
+        // More than a screen of real rows, including local-only notes.
+        for (name in listOf("words", "sentences")) {
+            val rows = seed.json.getJSONArray(name)
+            val first = (0 until rows.length()).map(rows::getJSONObject).first {
+                if (name == "words") it.getBoolean("favorite") else !it.getBoolean("comic")
+            }
+            repeat(14) { index ->
+                val row = org.json.JSONObject(first.toString())
+                if (name == "words") row.put("surface", "本地词条$index").put("meaning", "例句和释义。".repeat(80))
+                else row.put("key", "test-$index").put("source", "テスト $index")
+                rows.put(row)
+            }
+        }
+        for ((kind, tab) in listOf("words" to "词语", "lines" to "句子与台词", "notes" to "笔记")) {
+            open("词句本") {
+                repeat(14) { i ->
+                    val memo = PersonalCardNote(true, "ja|本地词条$i", "本地词条$i", "测试书", "练习记录 $i")
+                    database.sessionDao().save(LearningLink(memo.key, memo.json().toString()))
+                }
+            }
+            if (kind != "words") check(tap(tab))
+            pause()
+            val field = checkNotNull(reveal("搜索框") { nodes.findNode { it.isEditable && it.isVisibleToUser } })
+            check(field.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            check(waitUntil(6) { imeBottom() > 0 }) { "$kind: no keyboard" }
+            measureList("$kind-ime", keyboard = true)
+            back()
+            check(waitUntil(6) { imeBottom() == 0 })
+            measureList("$kind-closed", keyboard = false)
+        }
+        open("练习")
+        check(tap("词语复习"))
+        check(waitUntil(15) { find("开始复习")?.let(::clickable)?.isEnabled == true })
+        check(tap("开始复习"))
+        repeat(10) { n ->
+            if (containing("· 认识") == null) {
+                check(waitFor("显示释义") && tap("显示释义"))
+                check(waitFor("认识"))
+                if (n == 0) measureList("review", keyboard = false)
+                check(tap("认识"))
+                pause()
+            }
+        }
+        check(waitUntil(10) { containing("· 认识") != null || find("今天的做完了") != null })
+        measureList("finished", keyboard = false)
+    }
+
+    private fun imeBottom(): Int {
+        var bottom = 0
+        checkNotNull(scenario).onActivity {
+            bottom = it.window.decorView.rootWindowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+        }
+        return bottom
+    }
+
+    private fun measureList(label: String, keyboard: Boolean) {
+        var node: SemanticsNode? = null
+        fun visit(item: SemanticsNode) {
+            if (item.config.getOrNull(learningListStateKey) != null && !item.boundsInWindow.isEmpty) node = item
+            else for (child in item.children) visit(child)
+        }
+        fun find(view: View) {
+            if (view is RootForTest) visit(view.semanticsOwner.unmergedRootSemanticsNode)
+            else if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i))
+        }
+        checkNotNull(scenario).onActivity { find(it.window.decorView) }
+        val target = checkNotNull(node) { "No visible list for $label" }
+        val list = checkNotNull(target.config.getOrNull(learningListStateKey))
+        kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                list.scrollToItem(list.layoutInfo.totalItemsCount - 1)
+            }
+        }
+        pause()
+        val ime = imeBottom()
+        check((ime > 0) == keyboard) { "$label ime=$ime" }
+        var result = ""
+        checkNotNull(scenario).onActivity { activity ->
+            val layout = list.layoutInfo
+            val last = layout.visibleItemsInfo.last()
+            check(last.index == layout.totalItemsCount - 1 && !list.canScrollForward)
+            val screen = activity.window.decorView.height
+            val density = activity.interfaceDensity
+            val bottom = target.boundsInWindow.top + last.offset + last.size - layout.viewportStartOffset
+            val gap = (screen - bottom - ime) / density
+            val endInset = layout.afterContentPadding / density
+            result = "$label screen=$screen ime=$ime density=$density last=$bottom gapDp=$gap padDp=$endInset scroll=${list.canScrollBackward}"
+            check(if (keyboard) endInset == 0f else endInset in 107f..114f) { result }
+            // A short result card stays top-aligned. Only a scrollable page has a fixed end gap.
+            if (list.canScrollBackward) check(kotlin.math.abs(gap - endInset) < 3f) { result }
+            else check(gap >= endInset - 2f) { result }
+        }
+        instrumentation.sendStatus(2, Bundle().apply { putString("jerreaderDock", result) })
+        shot("L", "audit-dock", label, darkToo = true)
+    }
 
     @Test
     fun notebookMenus() = eachAppearance {

@@ -1,5 +1,7 @@
 package com.jerreader.android.comic
 
+import com.jerreader.android.reader.RESTORE_BOOK_HINT
+
 import android.graphics.Bitmap
 import android.graphics.RectF
 import android.os.SystemClock
@@ -683,7 +685,7 @@ class ComicReaderSession(
     private suspend fun load() {
         val book = graph.repository.book(bookId)
         if (book == null) {
-            loadState = ComicLoadState.Failed("找不到这本漫画，请从书架删除后重新导入。")
+            loadState = ComicLoadState.Failed("找不到这本书的本地副本。" + RESTORE_BOOK_HINT)
             return
         }
         title = book.title
@@ -711,14 +713,14 @@ class ComicReaderSession(
             !file.isFile || runCatching { PublicationIntegrity.isUnchanged(snapshot) }.getOrDefault(false)
         }
         if (!isUnchanged) {
-            loadState = ComicLoadState.Failed("漫画副本在打开前已发生变化。可以从书架删除后重新导入。")
+            loadState = ComicLoadState.Failed("漫画副本在打开前已发生变化。" + RESTORE_BOOK_HINT)
             return
         }
         openedSnapshot = snapshot.takeIf { file.isFile }
         val opened = withContext(Dispatchers.IO) { runCatching { ComicPageSource.open(file) }.getOrNull() }
         if (opened == null || opened.pageCount == 0) {
             opened?.close()
-            loadState = ComicLoadState.Failed("这本漫画无法打开，文件可能已经损坏。可以从书架删除后重新导入。")
+            loadState = ComicLoadState.Failed("这本漫画无法打开，文件可能已经损坏。" + RESTORE_BOOK_HINT)
             return
         }
         source = opened

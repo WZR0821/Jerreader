@@ -190,8 +190,8 @@ class PdfTapTranslationController(
 
     private val inputListener = object : InputListener {
         override fun onTap(event: TapEvent): Boolean {
-            // One physical tap has one owner, before page turns, OCR or lookup.
-            if (openAnnotationAt?.invoke(event.point.x, event.point.y) == true) return true
+            val openMark = { openAnnotationAt?.invoke(event.point.x, event.point.y) == true }
+            if (tapGate == null && openMark()) return true
             val preferences = settings.preferences.value
             tapGate?.let { gate ->
                 val view = navigator?.publicationView ?: return false
@@ -201,7 +201,8 @@ class PdfTapTranslationController(
                     xDp = (event.point.x / density).toDouble(),
                     viewWidthDp = (view.width / density).toDouble(),
                     tapTranslate = preferences.quickTranslationEnabled,
-                    edgeTapNoPageTurn = preferences.disablesTapPageTurnsDuringQuickTranslation
+                    edgeTapNoPageTurn = preferences.disablesTapPageTurnsDuringQuickTranslation,
+                    openAnnotation = openMark
                 )
                 when (action) {
                     ReaderTapArbitration.Action.TRANSLATE,

@@ -49,6 +49,28 @@ class U6SettingsShotsTest : U6ShotsCase() {
         }
     }
 
+    @Test fun guideWarningLight() = guideWarning(false)
+    @Test fun guideWarningDark() = guideWarning(true)
+
+    private fun guideWarning(night: Boolean) = eachAppearance(night) {
+        for (id in listOf("native", "ocean", "amber", "wisteria", "graphite")) {
+            open("操作指南") { appSettings.updateTheme(com.jerreader.android.settings.AppThemeChoice.valueOf(id.uppercase())) }
+            check(waitFor("快速开始"))
+            val label = "AI 大模型适合个人自用"
+            check(section("翻译 API 如何使用", swipes = 32))
+            check(reveal(label) { findStarting(label) } != null)
+            val height = instrumentation.targetContext.resources.displayMetrics.heightPixels
+            val node = checkNotNull(findStarting(label))
+            if (android.graphics.Rect().also(node::getBoundsInScreen).bottom > height * 0.75f) scroll(0.26f)
+            val rect = android.graphics.Rect().also(checkNotNull(findStarting(label))::getBoundsInScreen)
+            check(rect.height() > 0 && rect.bottom < height * 0.91f)
+            instrumentation.sendStatus(2, android.os.Bundle().apply {
+                putString("jerreaderGuide", "$id dark=$night bounds=$rect")
+            })
+            shot("G18", "guide-warning", id, darkToo = true)
+        }
+    }
+
     @Test
     fun dockEndGuide() {
         open("操作指南")
