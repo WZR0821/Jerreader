@@ -768,9 +768,27 @@ struct LibraryBackupVault: @unchecked Sendable {
             createdAt: \.createdAt,
             size: \.fileSize
         )
+        // The shared age/count/size plan is unchanged. Before acting on
+        // its deletions, prove that a survivor can actually restore books.
+        // A manifest (or a settings-only snapshot) is not that proof.
+        var verifiedSurvivor = false
+        var hasLibrarySurvivor = false
+        if !plan.removed.isEmpty {
+            let needsLibrary = plan.removed.contains { $0.scopes.contains(.library) && $0.summary.books > 0 }
+            let service = LibraryBackupService(rootDirectoryURL: libraryRootDirectoryURL, defaults: defaults)
+            for candidate in plan.remaining {
+                try Task.checkCancellation()
+                guard let hasBooks = try? await service.verifyArchive(at: candidate.url) else { continue }
+                verifiedSurvivor = true
+                hasLibrarySurvivor = hasBooks
+                if !needsLibrary || hasBooks { break }
+            }
+        }
         var removedCount = 0
         var reclaimedBytes: Int64 = 0
-        for backup in plan.removed {
+        for backup in plan.removed where verifiedSurvivor {
+            try Task.checkCancellation()
+            if backup.scopes.contains(.library), backup.summary.books > 0, !hasLibrarySurvivor { continue }
             guard (try? FileManager.default.removeItem(at: backup.url)) != nil else { continue }
             removedCount += 1
             reclaimedBytes += backup.fileSize
@@ -899,11 +917,13 @@ final class LibraryBackupOperationCoordinator: ObservableObject {
 final class LibraryBackupAutomation {
     static let shared = LibraryBackupAutomation()
 
-    func performIfDue(context: ModelContext) async {
-        let settings = LibraryBackupPolicyStore()
+    func performIfDue(
+        context: ModelContext, defaults: UserDefaults = .standard, libraryRootDirectoryURL: URL? = nil
+    ) async {
+        let settings = LibraryBackupPolicyStore(defaults: defaults)
         let policy = settings.policy
         guard policy.isDue() else { return }
-        guard LibraryBackupDirectoryStore().hasCustomDirectory else {
+        guard LibraryBackupDirectoryStore(defaults: defaults).hasCustomDirectory else {
             settings.markAutomaticFailure("请选择外部备份文件夹，自动备份才会开始。")
             return
         }
@@ -911,7 +931,7 @@ final class LibraryBackupAutomation {
         let result = await LibraryBackupOperationCoordinator.shared.performIfAvailable(
             .creatingAutomatic
         ) {
-            let vault = LibraryBackupVault()
+            let vault = LibraryBackupVault(libraryRootDirectoryURL: libraryRootDirectoryURL, defaults: defaults)
             let info = try await vault.createBackup(
                 context: context,
                 options: policy.options

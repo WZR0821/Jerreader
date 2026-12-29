@@ -1901,6 +1901,37 @@ final class JerreaderSelectionUITests: XCTestCase {
         app.terminate()
     }
 
+    func testDamagedBookNamesTheFailedManualBackup() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--jerreader-learning-ui-fixture", "--jerreader-learning-ui-empty",
+            "--jerreader-damaged-backup-fixture", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        defer { app.terminate() }
+        let settings = app.primaryDestination("设置")
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
+        let link = app.staticTexts["备份与恢复"]
+        if !link.waitForExistence(timeout: 2) { app.swipeUp() }
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        XCTAssertTrue(app.navigationBars["备份中心"].waitForExistence(timeout: 5))
+        let target = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS %@ OR value == %@", "测试备份", "测试备份")).firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        let button = app.buttons["立即备份"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        button.tap()
+        let alert = app.alerts["手动备份没有完成"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        XCTAssertTrue(alert.staticTexts["《月夜》未通过校验，本次没有生成备份。已有备份已保留。"].exists)
+        XCTAssertFalse(app.alerts["手动备份完成"].exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "backup-damaged-book"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testBackupCenterExposesSchedulingScopeLimitsAndRestore() throws {
         executionTimeAllowance = 300
         let app = XCUIApplication()

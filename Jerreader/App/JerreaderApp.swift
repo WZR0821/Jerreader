@@ -41,7 +41,27 @@ struct JerreaderApp: App {
                     config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
                 }
                 let container = try ModelContainer(for: schema, configurations: [config])
-                if U6ShotsSeed.current != nil {
+                if ProcessInfo.processInfo.arguments.contains("--jerreader-damaged-backup-fixture") {
+                    // Only the in-memory UI fixture gets this temporary folder
+                    // grant. Use the real manual backup path and its error UI.
+                    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    let prefs = UserDefaults.standard
+                    var args = prefs.volatileDomain(forName: UserDefaults.argumentDomain)
+                    args["backup.directory.bookmark"] = try folder.bookmarkData(
+                        options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+                    args["backup.directory.displayName"] = "测试备份"
+                    args["backup.directory.path"] = folder.path
+                    args["backup.automatic.enabled"] = false
+                    prefs.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+                    prefs.setVolatileDomain(args, forName: UserDefaults.argumentDomain)
+                    let name = UUID().uuidString + ".epub"
+                    let path = try LibraryPaths.prepareDirectories().books.appendingPathComponent(name)
+                    try Data("damaged".utf8).write(to: path)
+                    container.mainContext.insert(BookRecord(title: "月夜", author: "测试", localFileName: name,
+                        fileFingerprint: EPUBImportService.sha256Hex(Data("original".utf8))))
+                    try container.mainContext.save()
+                } else if U6ShotsSeed.current != nil {
                     try U6ShotsSeed.seed(container.mainContext)
                 } else if !ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-empty") {
                     try LearningUIFixture.seed(container.mainContext)

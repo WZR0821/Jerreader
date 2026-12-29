@@ -498,7 +498,7 @@ final class ComicStateStoreTests: XCTestCase {
         let targetDefaults = isolatedDefaults()
 
         let source = try makeContainer()
-        let book = try addBook(title: "漫画", fingerprint: "comic-fp", fileName: "comic.cbz", to: source, root: sourceRoot)
+        let book = try await addBook(title: "漫画", fingerprint: "comic-fp", fileName: "comic.cbz", to: source, root: sourceRoot)
         let sourceStates = ComicBookStateStore(rootDirectoryURL: sourceRoot)
         let editor = ComicStateEditor(bookID: book.id, store: sourceStates)
         XCTAssertTrue(editor.correct(page: 2, bounds: balloon, recognized: "ねこ", text: "猫").isSaved)
@@ -518,7 +518,7 @@ final class ComicStateStoreTests: XCTestCase {
         let target = try makeContainer()
         let localID = UUID()
         target.mainContext.insert(
-            BookRecord(id: localID, title: "漫画", author: "作者", localFileName: "local.cbz", fileFingerprint: "comic-fp")
+            BookRecord(id: localID, title: "漫画", author: "作者", sourceFormat: "comic", localFileName: "local.cbz", fileFingerprint: "comic-fp")
         )
         try target.mainContext.save()
         let targetStates = ComicBookStateStore(rootDirectoryURL: targetRoot)
@@ -557,7 +557,7 @@ final class ComicStateStoreTests: XCTestCase {
         let targetRoot = workspace.appendingPathComponent("target", isDirectory: true)
         let archiveURL = workspace.appendingPathComponent("old.\(LibraryBackupService.fileExtension)")
         let source = try makeContainer()
-        _ = try addBook(title: "旧书", fingerprint: "old-fp", fileName: "old.epub", to: source, root: sourceRoot)
+        _ = try await addBook(title: "旧书", fingerprint: "old-fp", fileName: "old.epub", to: source, root: sourceRoot)
         _ = try await LibraryBackupService(rootDirectoryURL: sourceRoot, defaults: isolatedDefaults())
             .exportArchive(context: source.mainContext, to: archiveURL, options: LibraryBackupOptions(scopes: [.library]))
         let archive = try await Archive(url: archiveURL, accessMode: .read)
@@ -579,7 +579,7 @@ final class ComicStateStoreTests: XCTestCase {
         let archiveURL = workspace.appendingPathComponent("bad.\(LibraryBackupService.fileExtension)")
         let garbageURL = workspace.appendingPathComponent("garbage.\(LibraryBackupService.fileExtension)")
         let source = try makeContainer()
-        let book = try addBook(title: "漫画", fingerprint: "comic-fp", fileName: "comic.cbz", to: source, root: sourceRoot)
+        let book = try await addBook(title: "漫画", fingerprint: "comic-fp", fileName: "comic.cbz", to: source, root: sourceRoot)
         for url in [archiveURL, garbageURL] {
             _ = try await LibraryBackupService(rootDirectoryURL: sourceRoot, defaults: isolatedDefaults())
                 .exportArchive(context: source.mainContext, to: url, options: LibraryBackupOptions(scopes: [.library]))
@@ -624,8 +624,8 @@ final class ComicStateStoreTests: XCTestCase {
         let targetRoot = workspace.appendingPathComponent("target", isDirectory: true)
         let archiveURL = workspace.appendingPathComponent("namesakes.\(LibraryBackupService.fileExtension)")
         let source = try makeContainer()
-        let first = try addBook(title: "同名", fingerprint: "fp-a", fileName: "a.cbz", to: source, root: sourceRoot)
-        let second = try addBook(title: "同名", fingerprint: "fp-b", fileName: "b.cbz", to: source, root: sourceRoot)
+        let first = try await addBook(title: "同名", fingerprint: "fp-a", fileName: "a.cbz", to: source, root: sourceRoot)
+        let second = try await addBook(title: "同名", fingerprint: "fp-b", fileName: "b.cbz", to: source, root: sourceRoot)
         let sourceStates = ComicBookStateStore(rootDirectoryURL: sourceRoot)
         XCTAssertTrue(ComicStateEditor(bookID: first.id, store: sourceStates)
             .correct(page: 0, bounds: balloon, recognized: "x", text: "甲").isSaved)
@@ -637,8 +637,8 @@ final class ComicStateStoreTests: XCTestCase {
         let target = try makeContainer()
         let localB = UUID()
         let localA = UUID()
-        target.mainContext.insert(BookRecord(id: localB, title: "同名", author: "作者", localFileName: "b-local.cbz", fileFingerprint: "fp-b"))
-        target.mainContext.insert(BookRecord(id: localA, title: "同名", author: "作者", localFileName: "a-local.cbz", fileFingerprint: "fp-a"))
+        target.mainContext.insert(BookRecord(id: localB, title: "同名", author: "作者", sourceFormat: "comic", localFileName: "b-local.cbz", fileFingerprint: "fp-b"))
+        target.mainContext.insert(BookRecord(id: localA, title: "同名", author: "作者", sourceFormat: "comic", localFileName: "a-local.cbz", fileFingerprint: "fp-a"))
         try target.mainContext.save()
         let result = try await LibraryBackupService(rootDirectoryURL: targetRoot, defaults: isolatedDefaults())
             .importArchive(from: archiveURL, context: target.mainContext)
@@ -693,12 +693,20 @@ final class ComicStateStoreTests: XCTestCase {
         fileName: String,
         to container: ModelContainer,
         root: URL
-    ) throws -> BookRecord {
-        let book = BookRecord(title: title, author: "作者", language: "ja", localFileName: fileName, fileFingerprint: fingerprint)
+    ) async throws -> BookRecord {
+        // These tests need real publications now that even an empty shelf
+        // validates the book bytes before merging the separate comic state.
+        let comic = fileName.hasSuffix(".cbz")
+        let source = root.appendingPathComponent(fileName + ".epub")
+        _ = try LibraryPaths.prepareDirectories(rootDirectoryURL: root)
+        if comic { try await writeBackupComicEPUB(to: source, pages: 4) }
+        else { _ = try await writeVerticalJapaneseEPUB(to: source) }
+        let imported = try await EPUBImportService(rootDirectoryURL: root)
+            .importBook(from: source, existingFingerprints: [], asComic: comic)
+        let book = BookRecord(title: title, author: "作者", language: "ja", sourceFormat: imported.sourceFormat.rawValue,
+                              localFileName: imported.localFileName, fileFingerprint: comic ? fingerprint : imported.fileFingerprint)
         container.mainContext.insert(book)
         try container.mainContext.save()
-        let directories = try LibraryPaths.prepareDirectories(rootDirectoryURL: root)
-        try Data("bytes of \(fileName)".utf8).write(to: directories.books.appendingPathComponent(fileName))
         return book
     }
 
