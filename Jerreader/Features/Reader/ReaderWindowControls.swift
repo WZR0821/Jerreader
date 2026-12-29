@@ -33,7 +33,7 @@ struct ReaderPaperProvider: ViewModifier {
 }
 
 /// The small floating layer of 更多 (3.0.0): the transparency slider first,
-/// then whatever rows the window has. The word window has the slider only.
+/// then any actions, including the word row when the card is too short.
 struct ReaderWindowOpacityPopover<Items: View>: View {
     private let showsSlider: Bool
     private let items: Items

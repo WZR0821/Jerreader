@@ -26,7 +26,7 @@ struct ReaderWordWindowLayer: View {
     @State private var resizeStart: CGRect?
     @GestureState private var dragState = ReaderWordWindowDragState.inactive
     @State private var layoutState = ReaderWindowLayoutState()
-    /// 更多 is open: the word window has the transparency slider only.
+    /// 更多 always offers transparency and takes the action row in a short window.
     @State private var panelOpen = false
 
     var body: some View {
@@ -42,6 +42,10 @@ struct ReaderWordWindowLayer: View {
             )
             let canvas = placementInput(in: geometry, selection: selection, focus: focus, vertical: vertical)
             let base = ReaderWindowSpace.avoiding(keyboardFrame, in: canvas)
+            // In a 108-point window the fixed rows used to leave only 20
+            // points under a 22-point fade. Keep a readable line above it.
+            let actionsInMenu = ReaderWordWindowFooter.isOffered(window.phase) &&
+                userSize.map { $0.height < 44 + ReaderWordWindowFooter.height + 44 } == true
             ZStack {
                 if panelOpen {
                     Color.clear.contentShape(Rectangle()).onTapGesture { panelOpen = false }
@@ -65,6 +69,7 @@ struct ReaderWordWindowLayer: View {
                         window: window,
                         isDragging: dragState.isActive || resizeStart != nil,
                         isResized: userSize != nil,
+                        actionsInMenu: actionsInMenu,
                         handleGesture: dragGesture(),
                         onMore: { panelOpen = true }
                     )
@@ -86,8 +91,14 @@ struct ReaderWordWindowLayer: View {
                     ))
                     .allowsHitTesting(!panelOpen)
                     if panelOpen {
-                        ReaderWindowOpacityPopover()
-                            .accessibilityAction(.escape) { panelOpen = false }
+                        ReaderWindowOpacityPopover {
+                            if actionsInMenu {
+                                ReaderWordWindowActions(model: model, window: window, isResized: true) {
+                                    panelOpen = false
+                                }
+                            }
+                        }
+                        .accessibilityAction(.escape) { panelOpen = false }
                     }
                 }
                 .transaction { transaction in
@@ -213,6 +224,7 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
     let window: ReaderWordWindowState
     let isDragging: Bool
     let isResized: Bool
+    let actionsInMenu: Bool
     let handleGesture: HandleGesture
     let onMore: () -> Void
 
@@ -223,8 +235,8 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
                 .readerWindowRow(0)
             cardBody
                 .readerWindowRow(1)
-            if ReaderWordWindowFooter.isOffered(window.phase) {
-                footerRow
+            if ReaderWordWindowFooter.isOffered(window.phase) && !actionsInMenu {
+                ReaderWordWindowActions(model: model, window: window, isResized: isResized)
                     .readerWindowRow(2)
             }
         }
@@ -404,15 +416,21 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("word-window-unknown")
     }
+}
 
-    // MARK: Actions
+// The same row is available in 更多 when a manual resize leaves no room below the text.
+private struct ReaderWordWindowActions: View {
+    let model: EPUBReaderViewModel
+    let window: ReaderWordWindowState
+    let isResized: Bool
+    var close: () -> Void = {}
 
     /// 发音 · 加入生词本 · 详细 in one row 44 high that does not scroll with
     /// the meanings (a word the dictionary does not have: 详细 alone). When
     /// the three do not fit with their icons (a narrow side window beside a
     /// vertical column, a large system font) the icons go first, then the
     /// gaps close up; the row never wraps to a second line.
-    private var footerRow: some View {
+    var body: some View {
         Group {
             if isResized {
                 // A size of the reader's own: icons alone when the row is full
@@ -450,6 +468,7 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
     private var speakButton: some View {
         Button {
             model.toggleWordWindowSpeech()
+            close()
         } label: {
             Image(systemName: model.isSpeakingWordWindow ? "stop.fill" : "speaker.wave.2")
                 .font(.system(size: 14, weight: .semibold))
@@ -466,6 +485,7 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
             let isIn = window.isInVocabulary
             Button {
                 model.addWordWindowToVocabulary()
+                close()
             } label: {
                 HStack(spacing: 5) {
                     if !compact || iconOnly {
@@ -492,6 +512,7 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
     private func detailButton(compact: Bool, iconOnly: Bool) -> some View {
         Button {
             model.openWordWindowDetail()
+            close()
         } label: {
             HStack(spacing: 3) {
                 if !iconOnly {

@@ -887,6 +887,28 @@ final class JerreaderWindowUITests: XCTestCase {
             XCTAssertEqual(frame.minY, first.minY, accuracy: 2)
             let viewport = word ? element("word-window-scroll-view").frame :
                 CGRect(x: frame.minX, y: frame.minY + 44, width: frame.width, height: frame.height - 44)
+            if word {
+                XCTAssertGreaterThanOrEqual(viewport.intersection(frame).height, 44)
+                let actions = element("word-window-actions")
+                XCTAssertEqual(actions.exists, tall)
+                if !tall {
+                    element("word-window-more").tap()
+                    let panel = element("window-opacity-popover")
+                    XCTAssertTrue(panel.waitForExistence(timeout: 5))
+                    let popup = settledFrame(of: panel)
+                    XCTAssertFalse(popup.intersects(settledFrame(of: card)))
+                    for key in ["word-window-speak", "word-window-add", "word-window-detail"] {
+                        let button = element(key)
+                        XCTAssertTrue(button.isHittable, key)
+                        XCTAssertTrue(popup.insetBy(dx: -1, dy: -1).contains(button.frame), key)
+                    }
+                    proof += "more=\(popup) actions=\(actions.frame)\n"
+                    attach("resized-meaning-\(shape)-more")
+                    tapScreen(at: CGPoint(x: 12, y: screen.height * (popup.midY > screen.midY ? 0.16 : 0.84)))
+                    waitUntilGone(panel, timeout: 5, "dismiss adjustments only")
+                    XCTAssertEqual(settledFrame(of: card), frame)
+                }
+            }
             var info = try report()
             for _ in 0..<4 where info[4] == 0 || info[5] == 0 {
                 let body = viewport.intersection(frame)

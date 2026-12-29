@@ -2138,11 +2138,12 @@ final class JerreaderParagraphTextView: UITextView {
         let rects = selectedTextRange.map { selectionRects(for: $0) } ?? []
         let handles = [rects.contains { $0.containsStart }, rects.contains { $0.containsEnd }].filter { $0 }.count
         var point = CGPoint.zero
-        if !viewport.isNull && viewport.height >= 6,
-           let pos = closestPosition(to: CGPoint(x: viewport.minX + 23, y: viewport.minY + min(9, viewport.height * 0.5))) {
+        let meaning = accessibilityIdentifier == "word-window-meanings"
+        if !viewport.isNull && viewport.height >= (meaning ? 16 : 6),
+           let pos = closestPosition(to: CGPoint(x: viewport.minX + 23, y: viewport.minY + min(meaning ? 24 : 9, viewport.height * 0.5))) {
             let caret = caretRect(for: pos)
             let line = viewport.intersection(caret.insetBy(dx: -4, dy: 0))
-            if !line.isNull && line.height >= 4 {
+            if !line.isNull && line.height >= (meaning ? 14 : 4) {
                 point = convert(CGPoint(x: line.midX, y: line.midY), to: nil)
             }
         }
