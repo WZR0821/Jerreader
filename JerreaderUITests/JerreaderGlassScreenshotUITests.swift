@@ -125,6 +125,69 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         app.terminate()
     }
 
+    func testRestoredEpubHighlightAfterRelaunch() throws { try checkRestoredHighlight(pdf: false) }
+    func testRestoredPdfHighlightAfterRelaunch() throws { try checkRestoredHighlight(pdf: true) }
+
+    private func checkRestoredHighlight(pdf: Bool) throws {
+        executionTimeAllowance = 180
+        let format = pdf ? "pdf" : "epub"
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { if pdf { try? FileManager.default.removeItem(at: file) } }
+        app = XCUIApplication()
+        app.launchEnvironment["JERREADER_QUIZ_STORE"] = UUID().uuidString
+        app.launchArguments = [
+            "--jerreader-learning-ui-fixture", "--jerreader-learning-ui-empty", "--jerreader-sample-book-ui-test",
+            "--jerreader-mock-translation-ui-test", "--jerreader-count-translation-requests",
+            "-reader.layoutMode", "standard", "-reader.edgeTapMode", "关", "-translation.quickSentenceEnabled", "YES",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"
+        ]
+        if pdf {
+            try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842)).writePDF(to: file) { c in
+                c.beginPage()
+                for y in stride(from: 24, through: 800, by: 36) {
+                    ("朝から静かな雨が降っていました。" as NSString).draw(at: CGPoint(x: 60, y: y),
+                        withAttributes: [.font: UIFont.systemFont(ofSize: 26), .foregroundColor: UIColor.black])
+                }
+            }
+            app.launchArguments.append("--jerreader-sample-pdf-path=\(file.path)")
+        } else { app.launchArguments.append("--jerreader-sample-text-ui-test") }
+        let args = app.launchArguments
+        var hit = 0.42
+        for phase in ["save", "restore", "relaunch"] {
+            app.launchArguments = args + (phase == "restore" ? ["--jerreader-restore-test-highlight"] : [])
+            app.launch()
+            XCTAssertTrue(readerSettings.waitForExistence(timeout: 60))
+            let editor = app.navigationBars["划线与笔记"]
+            if pdf {
+                Thread.sleep(forTimeInterval: 1.2)
+                for y in phase == "save" ? [0.42, 0.44, 0.46, 0.48] : [hit] {
+                    hit = y
+                    app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: y)).tap()
+                    if phase != "save" || mockTranslation.waitForExistence(timeout: 3) { break }
+                }
+            } else { tapFirstSentence() }
+            if phase == "save" {
+                XCTAssertTrue(mockTranslation.waitForExistence(timeout: 10))
+                cardElement("translation-card-more").tap()
+                let mark = cardElement("translation-menu-annotate")
+                XCTAssertTrue(mark.waitForExistence(timeout: 5))
+                mark.tap()
+                XCTAssertTrue(editor.waitForExistence(timeout: 5))
+                editor.buttons["保存"].tap()
+                waitUntilGone(editor, timeout: 5, "save the empty highlight")
+            } else {
+                XCTAssertTrue(editor.waitForExistence(timeout: 8))
+                let body = app.textViews["笔记内容"]
+                XCTAssertTrue(body.waitForExistence(timeout: 5))
+                XCTAssertEqual(body.value as? String, "补写的正文")
+                XCTAssertFalse(mockTranslation.exists)
+                attach("note-\(format)-\(phase)")
+                print("MERGE-TAP \(format) \(phase) body=\(body.value as? String ?? "-")")
+            }
+            app.terminate()
+        }
+    }
+
     func testOneTapOnASavedHighlightOpensOnlyItsNote() {
         saveFirstHighlight()
         let attempts = cardElement("reader-card-service-attempts")

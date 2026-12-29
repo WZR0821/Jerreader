@@ -1813,6 +1813,85 @@ final class LibraryBackupServiceTests: XCTestCase {
         return (old, latest)
     }
 
+    func testRestoringNotesAndDailyTotalsAcrossEpubAndPdf() async throws {
+        let root = temporaryDirectory(), defaults = isolatedDefaults()
+        defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let source = try makeContainer(), writer = LibraryBackupService(rootDirectoryURL: root, defaults: defaults)
+        let start = Date(timeIntervalSince1970: 1_780_000_000)
+        let calendar = ReadingActivity.dayCalendar
+        let monday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 7)))
+        let mon = "2026-12-07", tue = "2026-12-08"
+        let dates: [[String: Double]] = [[mon: 3600], [mon: 600, tue: 2400], [tue: 2400], [mon: 3600]]
+        let labels = ["", "旧笔记", "补写的正文", "同刻另一段"]
+        var books: [BookRecord] = [], notes: [ReadingAnnotationRecord] = []
+        for format in [BookFormat.epub, .pdf] {
+            let url = root.appendingPathComponent("原书." + format.rawValue)
+            if format == .epub { try await writeVerticalJapaneseEPUB(to: url) }
+            else {
+                try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 320, height: 480)).writePDF(to: url) { c in
+                    c.beginPage()
+                    ("Moon" as NSString).draw(at: CGPoint(x: 30, y: 50), withAttributes: nil)
+                }
+            }
+            let sample = try await EPUBImportService(rootDirectoryURL: root).importBook(from: url, existingFingerprints: [])
+            let book = BookRecord(title: format.rawValue, author: "", sourceFormat: format.rawValue,
+                localFileName: sample.localFileName, coverFileName: sample.coverFileName, fileFingerprint: sample.fileFingerprint)
+            let json = try XCTUnwrap(makeLocator().readerJSONString)
+            let mark = ReadingAnnotationRecord(annotationKey: ReadingAnnotationStore.key(bookID: book.id, locatorJSON: json,
+                selectedText: "月"), bookID: book.id, bookTitle: book.title, locatorJSON: json, selectedText: "月",
+                noteText: "", chapterTitle: "", progress: 0.42, createdAt: start, updatedAt: start)
+            source.mainContext.insert(book)
+            source.mainContext.insert(mark)
+            books.append(book)
+            notes.append(mark)
+        }
+        var files: [URL] = []
+        for i in dates.indices {
+            for book in books {
+                book.activityData = try JSONEncoder().encode(ReadingActivity(days: dates[i].mapValues { ReadingDay(seconds: $0) }))
+                book.totalReadingSeconds = i == 3 ? 12000 : dates[i].values.reduce(0, +)
+            }
+            for note in notes {
+                note.noteText = labels[i]
+                note.updatedAt = start.addingTimeInterval(Double(min(i, 2)))
+            }
+            try source.mainContext.save()
+            let file = root.appendingPathComponent("\(i)." + LibraryBackupService.fileExtension)
+            _ = try await writer.exportArchive(context: source.mainContext, to: file, options: .init(scopes: [.library, .reading]))
+            files.append(file)
+        }
+        for (i, pair) in [[0,2], [2,0], [1,2], [2,1], [0,1], [1,0], [2,2], [2,3], [3,2]].enumerated() {
+            let target = try makeContainer()
+            let reader = LibraryBackupService(rootDirectoryURL: root.appendingPathComponent("target-\(i)"), defaults: defaults)
+            var days: [String: Double] = [:], total = 0.0
+            for (step, index) in (pair + pair).enumerated() {
+                _ = try await reader.importArchive(from: files[index], context: target.mainContext)
+                days.merge(dates[index], uniquingKeysWith: max)
+                let sum = days.values.reduce(0, +)
+                total = max(total, sum, index == 3 ? 12000 : 0)
+                let expected = step == 0 ? labels[index] : (pair.contains(3)
+                    ? pair.map { labels[$0] }.joined(separator: "\n\n") : labels[pair.max()!])
+                let db = ModelContext(target)
+                let all = try db.fetch(FetchDescriptor<BookRecord>())
+                let marks = try db.fetch(FetchDescriptor<ReadingAnnotationRecord>())
+                XCTAssertEqual(all.count, 2)
+                XCTAssertEqual(marks.count, 2)
+                for book in all {
+                    let mark = try XCTUnwrap(marks.first { $0.bookID == book.id })
+                    XCTAssertEqual(mark.id, notes.first { $0.bookID == book.id }?.id)
+                    XCTAssertEqual(mark.noteText, expected)
+                    XCTAssertEqual(book.totalReadingSeconds, total)
+                    XCTAssertEqual(ReadingActivity.decode(book.activityData).days.mapValues(\.seconds), days)
+                    let growth = try ReadingGrowthSnapshot(request: .init(activities: [book.activityData], reviews: [],
+                        start: monday, bookID: book.id, calendar: calendar, enabled: true))
+                    XCTAssertEqual(growth.seconds, sum)
+                    print("MERGE-READ pair=\(i) step=\(step) type=\(book.title) total=\(book.totalReadingSeconds) growth=\(growth.seconds) note=\(mark.noteText.replacingOccurrences(of: "\n", with: "|"))")
+                }
+            }
+        }
+    }
+
     func testRestoringReadingUnionsDaysWithoutRewindingTheLocator() async throws {
         let root = temporaryDirectory(), defaults = isolatedDefaults()
         defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
@@ -1920,6 +1999,85 @@ final class LibraryBackupServiceTests: XCTestCase {
                 XCTAssertEqual(places.first?.bookID, newID)
                 XCTAssertEqual(places.first?.seenCount, 1)
                 print("JOIN-BOOK \(tag) step=\(step) count=\(saved.lookupCount) places=\(places.count)")
+            }
+        }
+    }
+
+    func testIndependentLookupThenFullSnapshotsAndComicSightings() async throws {
+        let root = temporaryDirectory(), defaults = isolatedDefaults()
+        defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
+        let media = LearningMediaStore(directory: root.appendingPathComponent("media"))
+        let writer = LibraryBackupService(rootDirectoryURL: root, defaults: defaults, media: media)
+        let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 24)).jpegData(withCompressionQuality: 0.9) {
+            UIColor.blue.setFill()
+            $0.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
+        }
+        let image = try media.write(jpeg)
+        let term = WordExplanation(surfaceForm: "月", lemma: nil, reading: nil, language: .japanese,
+            partOfSpeech: nil, definitions: ["月"], usageNote: nil, sentenceContext: nil)
+        let base = Date(timeIntervalSince1970: 1_780_000_000)
+        let a = try makeContainer(), b = try makeContainer()
+        let first = WordLookupRecord(explanation: term, lookupCount: 1, createdAt: base, lastLookedUpAt: base, isFavorite: true)
+        let start = base.addingTimeInterval(100)
+        let next = WordLookupRecord(explanation: term, lookupCount: 1, createdAt: start, lastLookedUpAt: start, isFavorite: true)
+        a.mainContext.insert(first)
+        b.mainContext.insert(next)
+        func file(_ label: String) -> URL { root.appendingPathComponent(label + "." + LibraryBackupService.fileExtension) }
+        let options = LibraryBackupOptions(scopes: [.learning])
+        try a.mainContext.save()
+        _ = try await writer.exportArchive(context: a.mainContext, to: file("0"), options: options)
+        let input = WordEncounterInput(lookupKey: next.lookupKey, bookID: UUID(), bookTitle: "漫画",
+                                       sourceKind: .comic, sentence: "月だ。", pageIndex: 3)
+        var placeID: UUID?
+        for n in 1...12 {
+            next.lookupCount = n
+            next.lastLookedUpAt = start.addingTimeInterval(Double(n - 1))
+            let place = try WordEncounterStore.record(input, at: next.lastLookedUpAt, media: media, in: b.mainContext)
+            if n == 1 { place.cropFileName = image; placeID = place.id }
+            guard [1, 10, 12].contains(n) else { continue }
+            XCTAssertEqual(place.seenCount, n)
+            try b.mainContext.save()
+            _ = try await writer.exportArchive(context: b.mainContext, to: file(String(n)), options: options)
+        }
+        for (i, order) in [[0, 1, 10, 12], [12, 10, 1, 0], [1, 0, 10, 12]].enumerated() {
+            var db = try makeContainer()
+            let store = LearningMediaStore(directory: root.appendingPathComponent("target-\(i)"))
+            let reader = LibraryBackupService(rootDirectoryURL: root.appendingPathComponent("t\(i)"), defaults: defaults, media: store)
+            var hasA = false, highest = 0
+            var review = WordReviewState()
+            review.grade(.known, at: base.addingTimeInterval(500))
+            for (step, n) in (order + order).enumerated() {
+                _ = try await reader.importArchive(from: file(String(n)), context: db.mainContext)
+                if step == 0 {
+                    let word = try XCTUnwrap(db.mainContext.fetch(FetchDescriptor<WordLookupRecord>()).first)
+                    word.reviewData = try JSONEncoder().encode(review)
+                    try db.mainContext.save()
+                }
+                if (step == 1 && i != 1) || step == 3 {
+                    let again = file("merged-\(i)-\(step)")
+                    _ = try await reader.exportArchive(context: db.mainContext, to: again, options: options)
+                    db = try makeContainer()
+                    for _ in 0..<2 { _ = try await reader.importArchive(from: again, context: db.mainContext) }
+                }
+                hasA = hasA || n == 0
+                highest = max(highest, n)
+                let check = ModelContext(db)
+                let words = try check.fetch(FetchDescriptor<WordLookupRecord>())
+                XCTAssertEqual(words.count, 1)
+                let word = try XCTUnwrap(words.first)
+                XCTAssertEqual(word.lookupCount, highest + (hasA ? 1 : 0))
+                XCTAssertEqual(WordReviewState.decode(word.reviewData), review)
+                let places = try check.fetch(FetchDescriptor<WordEncounterRecord>())
+                XCTAssertEqual(places.count, highest == 0 ? 0 : 1)
+                if highest > 0 {
+                    let place = try XCTUnwrap(places.first)
+                    XCTAssertEqual(place.id, placeID)
+                    XCTAssertEqual(place.seenCount, highest)
+                    XCTAssertEqual(place.firstSeenAt, start)
+                    XCTAssertEqual(place.lastSeenAt, start.addingTimeInterval(Double(highest - 1)))
+                    XCTAssertEqual(store.data(for: try XCTUnwrap(place.cropFileName)), jpeg)
+                }
+                print("MERGE-WORD order=\(i) step=\(step) input=\(n) total=\(word.lookupCount) place=\(places.first?.seenCount ?? 0) last=\(places.first?.lastSeenAt.timeIntervalSince1970 ?? 0) answers=\(review.answers.count) id=\(places.first?.id.uuidString ?? "-")")
             }
         }
     }

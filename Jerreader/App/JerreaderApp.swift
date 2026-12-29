@@ -66,6 +66,24 @@ struct JerreaderApp: App {
                 } else if !ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-empty") {
                     try LearningUIFixture.seed(container.mainContext)
                 }
+                // Exercise the real merge on the selection the UI test just saved, in its isolated disk store.
+                if ProcessInfo.processInfo.arguments.contains("--jerreader-restore-test-highlight"),
+                   let name = ProcessInfo.processInfo.environment["JERREADER_QUIZ_STORE"], UUID(uuidString: name) != nil {
+                    let context = container.mainContext
+                    let blank = try LibraryBackupService.snapshot(context: context, options: .init(scopes: [.reading])).records
+                    if blank.books.count == 1, blank.annotations.count == 1, blank.annotations[0].noteText.isEmpty {
+                        var old = blank
+                        old.annotations[0].noteText = "旧笔记"
+                        old.annotations[0].updatedAt.addTimeInterval(10)
+                        var latest = old
+                        latest.annotations[0].noteText = "补写的正文"
+                        latest.annotations[0].updatedAt.addTimeInterval(10)
+                        for records in [old, latest, blank, old, latest] {
+                            _ = try LibraryBackupService.merge(records: records, scopes: [.reading], into: context)
+                            try context.save()
+                        }
+                    }
+                }
                 if ProcessInfo.processInfo.arguments.contains("--jerreader-cache-practice") {
                     for (key, text, result, version) in [("t", "雨がやんだ。", "雨停了。", "1"), ("e", "空", "讲解", "1|explain|test")] {
                         container.mainContext.insert(TranslationCacheRecord(cacheKey: key, sourceText: text, translatedText: result,
