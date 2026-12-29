@@ -193,13 +193,14 @@ extension EPUBReaderViewController {
     /// Use Readium's *individual* hit regions, in the same client coordinates
     /// and with the same one CSS pixel tolerance as its decoration click.
     /// A multi-line range's bounding box includes unrelated text.
-    static func annotationHitScript(at point: CGPoint) -> String {
+    static func annotationHitScript(at point: CGPoint, matching id: UUID? = nil) -> String {
         """
         (() => {
           const group = window.readium?.getDecorations?.('\(annotationDecorationGroup)');
           if (!group?.items?.length) return false;
           const x = \(point.x), y = \(point.y);
-          return group.items.some(item => item.clickableElements?.some(element => {
+          const id = \(id.map { "'\($0.uuidString)'" } ?? "null");
+          return group.items.some(item => (!id || item.decoration?.id === id) && item.clickableElements?.some(element => {
             const r = element.getBoundingClientRect();
             return x >= r.left - 1 && x <= r.right + 1 &&
                    y >= r.top - 1 && y <= r.bottom + 1;

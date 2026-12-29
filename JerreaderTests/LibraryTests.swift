@@ -420,7 +420,17 @@ final class LibraryTests: XCTestCase {
         try await exerciseMarkedEPUB(overlapping: true, acrossPages: true)
     }
 
-    private func exerciseMarkedEPUB(overlapping: Bool, acrossPages: Bool = false) async throws {
+    func testDelayedEPUBAnnotationAfterChapterTurn() async throws {
+        try await exerciseMarkedEPUB(overlapping: true, acrossPages: true, delayed: .paginated)
+    }
+
+    func testDelayedEPUBAnnotationAfterScrollingWithinChapter() async throws {
+        try await exerciseMarkedEPUB(overlapping: true, acrossPages: true, delayed: .scrolling)
+    }
+
+    private func exerciseMarkedEPUB(
+        overlapping: Bool, acrossPages: Bool = false, delayed: ReaderReadingMode? = nil
+    ) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -430,8 +440,15 @@ final class LibraryTests: XCTestCase {
         if acrossPages {
             // Same typesetting and line start on four separate Readium spreads.
             // Only page 1 has a decoration. Each plain sentence is uncached.
-            let plain = ["庭", "空", "海"].map { "<p>ミナは小さく頭を上げて、\($0)を見た。</p>" }
-            _ = try await writeComicTestEPUB(to: url, documents: ["<p>\(line)</p>"] + plain, images: [], fixedLayout: false)
+            let targets = delayed == nil ? ["庭", "空", "海"] :
+                ["庭", "空", "海", "虹", "花", "月", "雪", "星", "窓", "雲", "山", "森"]
+            let plain = targets.map { "<p>ミナは小さく頭を上げて、\($0)を見た。</p>" }
+            var documents = ["<p>\(line)</p>"] + plain
+            if delayed == .scrolling {
+                let spacer = String(repeating: "<p>遠くに灯りが見える。</p>", count: 36)
+                documents = [documents[0] + spacer + plain.joined() + spacer]
+            }
+            _ = try await writeComicTestEPUB(to: url, documents: documents, images: [], fixedLayout: false)
         } else {
             try ("第一章　朝\n\n" + line + "\n\n" + rest).write(to: url, atomically: true, encoding: .utf8)
         }
@@ -448,7 +465,7 @@ final class LibraryTests: XCTestCase {
         let host = try EPUBReaderViewController(
             publication: publication, initialLocation: nil, fontSize: 1, theme: .coolGray,
             fontChoice: .serif, lineHeight: 1.4, paragraphSpacing: 1, pageMargins: 1,
-            textOrientation: .horizontal, bookLanguage: item.language
+            textOrientation: .horizontal, readingMode: delayed ?? .paginated, bookLanguage: item.language
         )
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -522,7 +539,7 @@ final class LibraryTests: XCTestCase {
             host.applyAnnotations([ReaderAnnotationPresentation(note), ReaderAnnotationPresentation(second)])
             try await checkConsecutiveTouches(host, web: web, book: book, root: root, first: note, second: second,
                                              start: point, firstClick: click,
-                                             pages: acrossPages ? publication.readingOrder : [])
+                                             pages: acrossPages ? publication.readingOrder : [], delayed: delayed)
             return
         }
         var notes: [UUID] = []
@@ -570,10 +587,106 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(requests, 1)
     }
 
+    private func checkDisplacedClicks(
+        host: EPUBReaderViewController, model: EPUBReaderViewModel, service: MarkedTapService,
+        mode: ReaderReadingMode, start: CGPoint,
+        show: (Int, CGPoint) async throws -> WKWebView,
+        hit: (WKWebView, CGPoint, Bool) async throws -> Void,
+        stats: () -> (notes: Int, selections: Int, blanks: Int)
+    ) async throws {
+        XCTAssertEqual(host.isPaginated, mode == .paginated)
+        var total = 0
+        for word in [false, true] {
+            var index = 0
+            for delay in [300, 800] {
+                for after in [false, true] {
+                    for offset in 0...2 {
+                        index += 1
+                        let point = CGPoint(x: start.x + CGFloat(offset), y: start.y)
+                        let current = try await show(0, start)
+                        host.setQuickSentenceTranslationEnabled(!word)
+                        if word {
+                            model.requestWordLookup(for: ReaderSelectionPayload(text: "shop", locatorJSON: nil, frame: nil))
+                        } else {
+                            model.requestTranslation(for: ReaderSelectionPayload(
+                                text: "Before moving \(index)", locatorJSON: nil, frame: nil))
+                            for _ in 0..<80 {
+                                if case .success = model.translationState { break }
+                                try await Task.sleep(for: .milliseconds(40))
+                            }
+                            guard case .success = model.translationState else { return XCTFail("No initial translation") }
+                        }
+                        guard model.isWindowOpen else { return XCTFail("No initial card") }
+                        let protection = ReaderTapArbitration.windowCloseProtectionMs
+                        if let previous = host.millisecondsSinceWindowClosed?(), previous < protection {
+                            try await Task.sleep(for: .milliseconds(Int((protection - previous).rounded(.up))))
+                        }
+                        let before = await service.calls
+                        host.holdNextDecoration = true
+                        try await hit(current, start, true)
+                        for _ in 0..<40 where host.holdNextDecoration { try await Task.sleep(for: .milliseconds(10)) }
+                        guard !host.holdNextDecoration, !model.isWindowOpen else {
+                            return XCTFail("No original decoration click held after the page callback")
+                        }
+                        let held = ProcessInfo.processInfo.systemUptime
+                        let next = try await show(index, point)
+                        XCTAssertEqual(current === next, mode == .scrolling)
+                        func waitFromClose(_ ms: Int) async throws {
+                            let remaining = Double(ms) - 1000 * (ProcessInfo.processInfo.systemUptime - held)
+                            if remaining > 0 { try await Task.sleep(for: .milliseconds(Int(remaining.rounded(.up)))) }
+                        }
+                        func deliver() async throws -> Int {
+                            try await waitFromClose(delay)
+                            let elapsed = try XCTUnwrap(host.deliverHeldDecoration())
+                            XCTAssertGreaterThanOrEqual(elapsed * 1000, Double(delay))
+                            // Let the WebView answer the live hit query.
+                            _ = try await next.evaluateJavaScript("true")
+                            try await Task.sleep(for: .milliseconds(100))
+                            XCTAssertEqual(stats().notes, 0)
+                            XCTAssertNil(model.presentedAnnotationEditor)
+                            return Int(elapsed * 1000)
+                        }
+                        var ms = -1
+                        if !after { ms = try await deliver() }
+                        try await waitFromClose(Int(protection.rounded(.up)) + 1)
+                        XCTAssertFalse(model.isWindowOpen)
+                        XCTAssertEqual(stats().selections, total)
+                        let middle = await service.calls
+                        XCTAssertEqual(middle, before)
+                        try await hit(next, point, false)
+                        total += 1
+                        for _ in 0..<100 {
+                            if word && model.wordWindow != nil { break }
+                            if !word, case .success = model.translationState { break }
+                            try await Task.sleep(for: .milliseconds(20))
+                        }
+                        let newID = word ? model.wordWindow?.id : model.translationState.request?.id
+                        XCTAssertNotNil(newID)
+                        if after { ms = try await deliver() }
+                        XCTAssertEqual(word ? model.wordWindow?.id : model.translationState.request?.id, newID)
+                        XCTAssertTrue(model.isWindowOpen)
+                        XCTAssertEqual(model.wordWindow != nil, word)
+                        if !word {
+                            guard case .success = model.translationState else { return XCTFail("Lost translation") }
+                        }
+                        let final = await service.calls
+                        XCTAssertEqual(final - before, word ? 0 : 1)
+                        XCTAssertEqual(stats().selections, total)
+                        XCTAssertEqual(stats().notes, 0)
+                        XCTAssertEqual(stats().blanks, 0)
+                        print("DISPLACED-QA mode=\(mode.rawValue) word=\(word) delay=\(delay) actual=\(ms) after=\(after) dx=\(offset) calls=\(before)->\(middle)->\(final) notes=\(stats().notes) selected=\(stats().selections) window=\(model.isWindowOpen) sameID=\(newID != nil && (word ? model.wordWindow?.id : model.translationState.request?.id) == newID)")
+                        model.dismissTranslation()
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(total, 24)
+    }
+
     private func checkConsecutiveTouches(
         _ host: EPUBReaderViewController, web: WKWebView, book: BookRecord, root: URL,
         first: ReadingAnnotationRecord, second: ReadingAnnotationRecord, start: CGPoint, firstClick: String,
-        pages: [ReadiumShared.Link]
+        pages: [ReadiumShared.Link], delayed: ReaderReadingMode?
     ) async throws {
         let suite = "ConsecutiveTaps." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -608,9 +721,52 @@ final class LibraryTests: XCTestCase {
         host.onSelectedText = { item in selected.append(item.text); wired.onSelectedText?(item) }
         host.onContentTap = { blanks += 1 }
         if !pages.isEmpty {
-            guard pages.count == 4 else { return XCTFail("Expected four spreads") }
+            let home = web.scrollView.contentOffset
+            let expectedPages = delayed == .scrolling ? 1 : (delayed == nil ? 4 : 13)
+            guard pages.count == expectedPages else { return XCTFail("Unexpected test spine") }
             // Wait for the destination, not a prefetched offscreen web view.
             func show(_ index: Int, at point: CGPoint) async throws -> WKWebView {
+                if delayed == .scrolling {
+                    // Same resource, WebView and screen point. Only the
+                    // scroll offset and the decoration under that point change.
+                    let scroll = web.scrollView
+                    let local = host.navigator.view.convert(point, to: web)
+                    let position = EPUBSelectionBridge.domViewportPoint(local, in: web)
+                    if index == 0 {
+                        scroll.setContentOffset(home, animated: false)
+                    } else {
+                        let query = """
+                        (() => {
+                          const p = Array.from(document.querySelectorAll('p')).filter(
+                            n => n.textContent.includes('上げて'))[\(index - 1)];
+                          const range = document.createRange();
+                          range.setStart(p.firstChild, 8); range.setEnd(p.firstChild, 9);
+                          const r = range.getBoundingClientRect();
+                          return r.top + r.height / 2;
+                        })()
+                        """
+                        let value = try await web.evaluateJavaScript(query)
+                        let y = try XCTUnwrap(value as? Double)
+                        scroll.setContentOffset(CGPoint(x: home.x, y: scroll.contentOffset.y + y - position.y),
+                                                animated: false)
+                        XCTAssertGreaterThan(scroll.contentOffset.y, home.y + 100)
+                    }
+                    for _ in 0..<100 {
+                        let dom = EPUBSelectionBridge.domViewportPoint(local, in: web)
+                        let probe = """
+                        (() => {
+                          const p = document.caretRangeFromPoint(\(dom.x), \(dom.y))?.startContainer?.parentElement?.closest('p');
+                          if (!p) return false;
+                          if (\(index == 0)) return p.textContent.includes('下げて');
+                          return Array.from(document.querySelectorAll('p')).filter(
+                            n => n.textContent.includes('上げて')).indexOf(p) === \(index - 1);
+                        })()
+                        """
+                        if (try? await web.evaluateJavaScript(probe) as? Bool) == true { return web }
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
+                    throw NSError(domain: "Missing scrolled paragraph at \(point)", code: index)
+                }
                 let link = pages[index]
                 if host.navigator.currentLocation?.href != link.url() {
                     let moved = await host.navigator.go(to: link, options: .none)
@@ -658,6 +814,11 @@ final class LibraryTests: XCTestCase {
                 }
             }
             let a = CGPoint(x: start.x.rounded(), y: start.y.rounded())
+            if let delayed {
+                try await checkDisplacedClicks(host: host, model: model, service: service, mode: delayed, start: a,
+                    show: show, hit: hit, stats: { (opened.count, selected.count, blanks) })
+                return
+            }
             for word in [false, true] {
                 for offset in 0...2 {
                     for markFirst in [false, true] {

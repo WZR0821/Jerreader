@@ -74,6 +74,11 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     private var nativeSelectionCallbackSequence = 0
     private var hasAnnotationDecorations = false
     private enum TapSource { case page, decoration }
+    private struct AnnotationClick {
+        let id: UUID
+        let resource: AnyURL
+        let point: CGPoint
+    }
     // Readium does not forward a shared pointer ID to its two delegates.
     // A native down owns its close, even when only one callback is ever sent.
     private struct ReaderPage: Equatable {
@@ -113,7 +118,15 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         NSMapTable<UIScrollView, ReaderScrollViewObservations>.weakToStrongObjects()
     static let annotationDecorationGroup = "jerreader-reading-annotations"
 #if DEBUG
-    private var heldDecoration: (id: UUID, at: CGPoint, since: TimeInterval)?
+    var holdNextDecoration = false
+    private var heldDecoration: (click: AnnotationClick, since: TimeInterval)?
+
+    func deliverHeldDecoration() -> TimeInterval? {
+        guard let held = heldDecoration else { return nil }
+        heldDecoration = nil
+        activateDecoration(held.click)
+        return ProcessInfo.processInfo.systemUptime - held.since
+    }
     private var selectionUITestTargetView: UIView?
     private var selectionUITestDiagnosticView: UIView?
     /// Debug UI tests: how far `prepareSelectionUITestTarget` got, read by a
@@ -254,18 +267,21 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             // A decoration click can arrive before the separate page tap.
             // Apply the same gesture and close-only rules in both orders.
             guard !selectionGestureGate.shouldSuppressTap(at: ProcessInfo.processInfo.systemUptime) else { return }
-            let point = event.point ?? CGPoint(x: event.rect?.midX ?? navigator.view.bounds.midX, y: 0)
+            let point = event.point ?? CGPoint(x: event.rect?.midX ?? navigator.view.bounds.midX,
+                                                y: event.rect?.midY ?? navigator.view.bounds.midY)
+            let click = AnnotationClick(id: id, resource: event.decoration.locator.href, point: point)
 #if DEBUG
             // Make page-first delivery deterministic in the two-touch UI
             // test. Keep the genuine WebKit event until the next UIKit down.
-            if ProcessInfo.processInfo.arguments.contains("--jerreader-hold-annotation-click"),
+            if holdNextDecoration || ProcessInfo.processInfo.arguments.contains("--jerreader-hold-annotation-click"),
                isWindowOpen?() == true, windowOutsideTapSetting?() == .closeOnly {
+                holdNextDecoration = false
                 self.navigator(self.navigator, didTapAt: point)
-                heldDecoration = (id, point, ProcessInfo.processInfo.systemUptime)
+                heldDecoration = (click, ProcessInfo.processInfo.systemUptime)
                 return
             }
 #endif
-            activateDecoration(id, at: point)
+            activateDecoration(click)
         }
         navigationAdapter.bind(to: navigator)
         if !isFixedLayout { paperTurn = ReaderPaperTurn(host: self) }
@@ -1234,9 +1250,36 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         startQuickHit(at: point, granularity: isQuickSentenceTranslationEnabled ? .translationUnit : .word)
     }
 
-    private func activateDecoration(_ id: UUID, at point: CGPoint) {
-        guard !consumeWindowTap(at: point, source: .decoration) else { return }
-        onAnnotationActivated?(id)
+    private func activateDecoration(_ click: AnnotationClick) {
+        let page = readerPage(at: click.point)
+        // Readium looks up an ID across the publication. A late click from
+        // another resource, column or scroll position must not be attributed
+        // to a new press just because its screen coordinates were reused.
+        let changedPage = readerTouches.contains { touch in
+            touch.close?.source == .page && touch.page != page
+                && touch.page.resource?.isEquivalentTo(click.resource) == true
+        }
+        if isPaginated, !changedPage, page.resource?.isEquivalentTo(click.resource) == true {
+            handleCurrentDecoration(click)
+            return
+        }
+        // The visible WebView may be ahead of currentLocation, or show the
+        // other half of a spread. Require this exact ID under the live point
+        // before *any* window arbitration. Recheck the viewport and the press
+        // after the WebKit round trip. Never consume a subsequent touch.
+        guard navigator.view.bounds.contains(click.point), let (web, local) = webView(at: click.point) else { return }
+        let press = readerTouches.last
+        let script = Self.annotationHitScript(at: local, matching: click.id)
+        web.evaluateJavaScript(script) { [weak self] result, _ in
+            guard let self, result as? Bool == true, self.readerTouches.last === press,
+                  self.readerPage(at: click.point) == page else { return }
+            self.handleCurrentDecoration(click)
+        }
+    }
+
+    private func handleCurrentDecoration(_ click: AnnotationClick) {
+        guard !consumeWindowTap(at: click.point, source: .decoration) else { return }
+        onAnnotationActivated?(click.id)
     }
 
     private func readerPage(at point: CGPoint) -> ReaderPage {
@@ -1856,14 +1899,12 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         if gestureRecognizer === nativeSelectionFallbackGesture {
             readerTouchBegan(at: touch.location(in: navigator.view), finger: touch)
 #if DEBUG
-            if let held = heldDecoration {
-                heldDecoration = nil
-                activateDecoration(held.id, at: held.at)
+            if let elapsed = deliverHeldDecoration() {
                 let marker = UIView(frame: CGRect(x: 16, y: 80, width: 1, height: 1))
                 marker.isAccessibilityElement = true
                 marker.isUserInteractionEnabled = false
                 marker.accessibilityIdentifier = "reader-delivered-on-next-touch"
-                marker.accessibilityValue = String(Int(1000 * (ProcessInfo.processInfo.systemUptime - held.since)))
+                marker.accessibilityValue = String(Int(1000 * elapsed))
                 view.addSubview(marker)
             }
 #endif
