@@ -69,6 +69,41 @@ import org.readium.r2.shared.ExperimentalReadiumApi
  */
 @OptIn(ExperimentalReadiumApi::class)
 class ReaderPdfTapTranslationTest : PdfDeviceScenario() {
+    @Test fun restoredPdfNote() = pdfNote(false)
+    @Test fun restoredPdfNoteAfterRelaunch() = pdfNote(true)
+
+    private fun pdfNote(afterRestart: Boolean) = restoredNoteScenario("pdf", afterRestart,
+        create = ::createPdf,
+        open = { scenario ->
+            val activity = waitForPdf(scenario, PAGE_WORDS.size)
+            delay(SETTLE_MILLIS)
+            putBoundary(activity, upperPage = 0, fraction = 0.35f, expectedCurrent = 1)
+            activity
+        },
+        save = { activity, id ->
+            val locator = withContext(Dispatchers.Main) {
+                PdfLocatorFormat.mark(checkNotNull(navigator(activity)?.currentLocator?.value))
+            }
+            assertEquals(2, locator.locations.position)
+            val geometry = JSONArray().put(JSONObject()
+                .put("x", SAVED_HIGHLIGHT.left.toDouble()).put("y", SAVED_HIGHLIGHT.top.toDouble())
+                .put("w", SAVED_HIGHLIGHT.width().toDouble()).put("h", SAVED_HIGHLIGHT.height().toDouble()))
+            (activity.application as JerreaderApplication).graph.readerRecords.saveAnnotation(id, "PDF",
+                locator.toJSON().toString(), "Page two opens here.", "", "yellow", "",
+                locator.locations.totalProgression ?: 0.0, geometry.toString())
+        },
+        tap = { activity ->
+            checkSavedHighlight(activity, "restored highlight")
+            val hit = withContext(Dispatchers.Main) {
+                val view = checkNotNull(navigator(activity)).publicationView
+                val origin = IntArray(2).also(view::getLocationOnScreen)
+                val bounds = activity.pdfAnnotationRectsForTesting.single()
+                PointF(origin[0] + bounds.centerX(), origin[1] + bounds.centerY())
+            }
+            tapAt(hit.x, hit.y)
+        },
+        capture = ::capture)
+
     private val notes = StringBuilder()
 
     /** Every step runs; what went wrong is listed together at the end. */

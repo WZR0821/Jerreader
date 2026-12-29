@@ -1,5 +1,13 @@
 package com.jerreader.android.reader
 
+import android.content.Intent
+import android.net.Uri
+import androidx.test.core.app.ActivityScenario
+import com.jerreader.android.data.ReadingAnnotationEntity
+import com.jerreader.shared.library.ReaderLayoutMode
+import com.jerreader.shared.library.LibraryBackupScope
+import java.io.File
+import kotlinx.coroutines.runBlocking
 import android.graphics.PointF
 import android.os.Bundle
 import androidx.test.platform.app.InstrumentationRegistry
@@ -103,5 +111,80 @@ internal suspend fun checkMarkedTap(
     } finally {
         settings.updateWindowOutsideTap(original.windowOutsideTap)
         settings.updateQuickTranslationEnabled(original.quickTranslationEnabled)
+    }
+}
+
+// Each format runs as two consecutive instrumentation invocations on the same temporary emulator.
+// A different PID and the original annotation ID are required on the second tap.
+internal fun restoredNoteScenario(
+    format: String, afterRestart: Boolean,
+    create: (File) -> Unit, open: suspend (ActivityScenario<ReaderActivity>) -> ReaderActivity,
+    save: suspend (ReaderActivity, String) -> ReadingAnnotationEntity,
+    tap: suspend (ReaderActivity) -> Unit, capture: (String) -> Unit
+) = runBlocking<Unit> {
+    val runner = InstrumentationRegistry.getInstrumentation()
+    val context = runner.targetContext
+    val graph = (context.applicationContext as JerreaderApplication).graph
+    val marker = File(context.cacheDir, "restored-note-$format.txt")
+    val pid = android.os.Process.myPid()
+    val previous = if (afterRestart) marker.readLines() else emptyList()
+    val bookId = if (afterRestart) {
+        check(previous[0].toInt() != pid) { "The second tap must be in a fresh app process" }
+        previous[1]
+    } else {
+        val file = File.createTempFile("note-test-", ".$format", context.cacheDir)
+        try {
+            create(file)
+            graph.importService.importPublication(Uri.fromFile(file)).book.id
+        } finally { file.delete() }
+    }
+    val dao = graph.database.readerRecordDao()
+    val oldService = graph.translationService
+    val oldLayout = graph.appSettings.preferences.value.layoutMode
+    val service = CountingTapService()
+    try {
+        graph.translationService = service
+        graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
+        val intent = Intent(context, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_BOOK_ID, bookId)
+        ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
+            val activity = open(scenario)
+            if (!afterRestart) {
+                val note = save(activity, bookId)
+                val folder = File(context.cacheDir, "restore-${note.id}").apply { mkdirs() }
+                try {
+                    val archives = listOf("", "旧笔记", "补写的正文").mapIndexed { i, text ->
+                        dao.updateAnnotation(note.id, text, note.color, note.updatedAtEpochMillis + 1000L * i)
+                        val file = File(folder, "$i.jerbackup.zip")
+                        file.outputStream().use { graph.backupService.writeArchiveTo(it, setOf(LibraryBackupScope.READING)) }
+                        file
+                    }
+                    dao.deleteAnnotation(note.id)
+                    for (i in listOf(0, 1, 2, 0, 1, 2)) graph.backupService.restore(Uri.fromFile(archives[i]))
+                } finally { folder.deleteRecursively() }
+                marker.writeText("$pid\n$bookId\n${note.id}")
+            }
+            val saved = dao.allAnnotations().single { it.bookId == bookId }
+            check(saved.id == marker.readLines()[2] && saved.noteText == "补写的正文")
+            delay(1800)
+            tap(activity)
+            val editor = withTimeout(8_000) {
+                while (!withContext(Dispatchers.Main) { activity.annotationEditorVisibleForTesting }) delay(80)
+                withContext(Dispatchers.Main) { checkNotNull(activity.annotationEditorForTesting) }
+            }
+            check(editor.second == saved.id && editor.third == saved.noteText && service.calls.get() == 0)
+            val stage = if (afterRestart) "relaunch" else "restore"
+            capture("note-$format-$stage")
+            runner.sendStatus(2, Bundle().apply {
+                putString("noteTap", "MERGE-TAP $format $stage pid=$pid id=${editor.second} body=${editor.third} requests=0")
+            })
+            withContext(Dispatchers.Main) { activity.dismissAnnotationEditorForTesting() }
+        }
+        if (afterRestart) {
+            graph.bookService.delete(bookId)
+            marker.delete()
+        }
+    } finally {
+        graph.translationService = oldService
+        graph.appSettings.updateLayoutMode(oldLayout)
     }
 }

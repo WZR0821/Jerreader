@@ -307,26 +307,92 @@ class LearningBackupRoundTripTest {
         return archive
     }
 
-    @Test fun readingScopeRestoresReimportedEpubAndPdfAndKeepsNewerLocalProgress() = runBlocking<Unit> {
-        fun publication(format: String): File {
-            val file = publicationStore.resolvePublication("reading.$format")
-            file.parentFile!!.mkdirs()
-            if (format == "epub") {
-                InstrumentationRegistry.getInstrumentation().context.assets.open("calibre-visual.epub")
-                    .use { input -> file.outputStream().use { input.copyTo(it) } }
-            } else {
-                val doc = PdfDocument()
-                try {
-                    for (i in 1..2) {
-                        val page = doc.startPage(PdfDocument.PageInfo.Builder(240, 320, i).create())
-                        page.canvas.drawColor(android.graphics.Color.BLUE)
-                        doc.finishPage(page)
-                    }
-                    file.outputStream().use { doc.writeTo(it) }
-                } finally { doc.close() }
-            }
-            return file
+    private fun publication(format: String): File {
+        val file = publicationStore.resolvePublication("reading.$format")
+        file.parentFile!!.mkdirs()
+        if (format == "epub") {
+            InstrumentationRegistry.getInstrumentation().context.assets.open("calibre-visual.epub")
+                .use { input -> file.outputStream().use { input.copyTo(it) } }
+        } else {
+            val doc = PdfDocument()
+            try {
+                for (i in 1..2) {
+                    val page = doc.startPage(PdfDocument.PageInfo.Builder(240, 320, i).create())
+                    page.canvas.drawColor(android.graphics.Color.BLUE)
+                    doc.finishPage(page)
+                }
+                file.outputStream().use { doc.writeTo(it) }
+            } finally { doc.close() }
         }
+        return file
+    }
+
+    @Test fun restoringNotesAndDailyTotalsAcrossEpubAndPdf() = runBlocking<Unit> {
+        val source = side("two-formats")
+        val mon = "2026-12-07"
+        val tue = "2026-12-08"
+        val dates = listOf(mapOf(mon to 3600.0), mapOf(mon to 600.0, tue to 2400.0),
+            mapOf(tue to 2400.0), mapOf(mon to 3600.0))
+        val labels = listOf("", "旧笔记", "补写的正文", "同刻另一段")
+        val formats = listOf("epub", "pdf")
+        val reader = source.database.readerRecordDao()
+        for (format in formats) {
+            val file = publication(format)
+            val locator = """{"href":"$format","locations":{"position":2}}"""
+            val book = BookEntity(id = format, title = format, author = null, language = "ja",
+                publicationFileName = file.name, coverFileName = null, fingerprint = PublicationIntegrity.capture(file).sha256,
+                fileSize = file.length(), publicationLastModified = file.lastModified(), importedAtEpochMillis = 1,
+                lastOpenedAtEpochMillis = null, locatorJson = null, preferencesJson = null, sourceFormat = format)
+            source.database.bookDao().insert(book)
+            val key = com.jerreader.android.reader.annotationKey(book.id, locator, "月")
+            reader.upsertAnnotation(ReadingAnnotationEntity("mark-$format", key, format, format, locator, "月", "",
+                "yellow", "章", 0.42, baseTime, baseTime))
+        }
+        val files = dates.indices.map { i ->
+            for (format in formats) {
+                val daily = ReadingActivity(dates[i].mapValues { ReadingDay(it.value) })
+                val total = if (i == 3) 12000.0 else dates[i].values.sum()
+                source.database.bookDao().restoreReading(format, daily.encode(), total, null, 0.0, null, null)
+                reader.updateAnnotation("mark-$format", labels[i], "yellow", baseTime + minOf(i, 2) * 1000L)
+            }
+            snapshot(source, setOf(LibraryBackupScope.LIBRARY, LibraryBackupScope.READING))
+        }
+        val pairs = listOf(listOf(0, 2), listOf(2, 0), listOf(1, 2), listOf(2, 1), listOf(0, 1), listOf(1, 0),
+            listOf(2, 2), listOf(2, 3), listOf(3, 2))
+        for ((i, pair) in pairs.withIndex()) {
+            val target = side("notes-$i", ImmutablePublicationStore(context, File(root, "books-$i")))
+            val days = mutableMapOf<String, Double>()
+            var total = 0.0
+            for ((step, index) in (pair + pair).withIndex()) {
+                target.service.restore(Uri.fromFile(files[index]))
+                for ((day, seconds) in dates[index]) days[day] = maxOf(seconds, days[day] ?: 0.0)
+                total = maxOf(total, days.values.sum(), if (index == 3) 12000.0 else 0.0)
+                val expected = when {
+                    step == 0 -> labels[index]
+                    3 in pair -> pair.joinToString("\n\n") { labels[it] }
+                    else -> labels[pair.max()]
+                }
+                val books = target.database.bookDao().allBooks()
+                val notes = target.database.readerRecordDao().allAnnotations()
+                assertEquals(2, books.size)
+                assertEquals(2, notes.size)
+                for (book in books) {
+                    val mark = notes.single { it.bookId == book.id }
+                    assertEquals("mark-" + book.title, mark.id)
+                    assertEquals(expected, mark.noteText)
+                    assertEquals(total, book.totalReadingSeconds, 0.0)
+                    assertEquals(days, ReadingActivity.decode(book.activityJson).days.mapValues { it.value.seconds })
+                    val growth = com.jerreader.android.learning.ReadingGrowthSnapshot.create(listOf(book.activityJson),
+                        emptyList(), java.time.LocalDate.parse(mon), book.id, java.time.ZoneOffset.UTC)
+                    assertEquals(days.values.sum(), growth.seconds, 0.0)
+                    logVault("MERGE-READ pair=$i step=$step type=${book.title} total=${book.totalReadingSeconds} " +
+                        "growth=${growth.seconds} note=${mark.noteText.replace('\n', '|')}")
+                }
+            }
+        }
+    }
+
+    @Test fun readingScopeRestoresReimportedEpubAndPdfAndKeepsNewerLocalProgress() = runBlocking<Unit> {
         val source = side("reading")
         val days = ReadingActivity(mapOf("2026-12-01" to ReadingDay(90.5, 2), "2026-12-02" to ReadingDay(100.0, 3)))
         val library = listOf("epub", "pdf").map { format ->
@@ -463,6 +529,75 @@ class LearningBackupRoundTripTest {
                 assertEquals("new", kept.bookId)
                 assertEquals(1, kept.seenCount)
                 logVault("JOIN-BOOK $tag step=$step count=${result.lookupCount} places=1")
+            }
+        }
+    }
+
+    @Test fun independentLookupThenFullSnapshotsAndComicSightings() = runBlocking<Unit> {
+        val scopes = setOf(LibraryBackupScope.LEARNING)
+        val a = side("first")
+        val b = side("second")
+        val first = a.repository.recordLookup(word("月", null), favorite = true)
+        a.database.learningDao().upsertWord(first.copy(lookupCount = 1, createdAtEpochMillis = baseTime,
+            lastLookedUpAtEpochMillis = baseTime))
+        val files = mutableMapOf(0 to snapshot(a, scopes))
+        val start = baseTime + 100_000L
+        val next = b.repository.recordLookup(word("月", null), "comic", "漫画", favorite = true)
+        val bitmap = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.BLUE)
+        val stream = java.io.ByteArrayOutputStream()
+        check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream))
+        bitmap.recycle()
+        val jpeg = stream.toByteArray()
+        val image = b.media.write(jpeg)
+        val input = EncounterInput("comic", "漫画", "月だ。", "是月亮。", sourceKind = SOURCE_COMIC, pageIndex = 3, cropFileName = image)
+        val dao = b.database.learningDao()
+        var placeId = ""
+        for (n in 1..12) {
+            val place = b.repository.recordEncounter(next.lookupKey, input)
+            if (n == 1) placeId = place.id
+            if (n !in listOf(1, 10, 12)) continue
+            assertEquals(n, place.seenCount)
+            val last = start + (n - 1) * 1000L
+            dao.upsertEncounter(place.copy(firstSeenAtEpochMillis = start, lastSeenAtEpochMillis = last))
+            dao.upsertWord(next.copy(lookupCount = n, createdAtEpochMillis = start, lastLookedUpAtEpochMillis = last))
+            files[n] = snapshot(b, scopes)
+        }
+        val orders = listOf(listOf(0, 1, 10, 12), listOf(12, 10, 1, 0), listOf(1, 0, 10, 12))
+        for ((i, order) in orders.withIndex()) {
+            var target = side("sequence-$i")
+            var highest = 0
+            var hasA = false
+            var review: WordReviewState? = null
+            for ((step, n) in (order + order).withIndex()) {
+                target.service.restore(Uri.fromFile(files.getValue(n)))
+                if (step == 0) {
+                    review = checkNotNull(target.repository.gradeWord(first.lookupKey, ReviewGrade.KNOWN, baseTime + 500_000L))
+                }
+                if ((step == 1 && i != 1) || step == 3) {
+                    val again = snapshot(target, scopes)
+                    target = side("again-$i-$step")
+                    repeat(2) { target.service.restore(Uri.fromFile(again)) }
+                }
+                highest = maxOf(highest, n)
+                hasA = hasA || n == 0
+                val saved = target.database.learningDao()
+                val word = saved.allWords().single()
+                assertEquals(highest + (if (hasA) 1 else 0), word.lookupCount)
+                assertEquals(review, WordReviewCodec.decode(word.reviewJson))
+                val places = saved.allEncounters()
+                assertEquals(if (highest == 0) 0 else 1, places.size)
+                if (highest > 0) {
+                    val place = places.single()
+                    assertEquals(placeId, place.id)
+                    assertEquals(highest, place.seenCount)
+                    assertEquals(start, place.firstSeenAtEpochMillis)
+                    assertEquals(start + (highest - 1) * 1000L, place.lastSeenAtEpochMillis)
+                    assertArrayEquals(jpeg, target.media.read(place.cropFileName))
+                }
+                val place = places.firstOrNull()
+                logVault("MERGE-WORD order=$i step=$step input=$n total=${word.lookupCount} place=${place?.seenCount ?: 0} " +
+                    "last=${place?.lastSeenAtEpochMillis ?: 0} answers=${review?.answers?.size} id=${place?.id ?: "-"}")
             }
         }
     }

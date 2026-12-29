@@ -482,6 +482,28 @@ class ReaderWindowTest {
         }
     }
 
+    @Test fun restoredEpubNote() = epubNote(false)
+    @Test fun restoredEpubNoteAfterRelaunch() = epubNote(true)
+
+    private fun epubNote(afterRestart: Boolean) = restoredNoteScenario("epub", afterRestart,
+        create = { createSyntheticEpub(it) },
+        open = { scenario ->
+            val activity = waitForActivityAndNavigator(scenario)
+            delay(1000)
+            setOrientation(activity, ReaderTextOrientation.HORIZONTAL)
+            activity
+        },
+        save = { activity, id ->
+            val locator = withContext(Dispatchers.Main) {
+                checkNotNull(navigator(activity)?.currentLocator?.value).toJSON().put("text", JSONObject()
+                    .put("before", "She went home. Then she ").put("highlight", "opened").put("after", " a book."))
+            }
+            (activity.application as JerreaderApplication).graph.readerRecords
+                .saveAnnotation(id, "EPUB", locator.toString(), "opened", "", "yellow", "", 0.0)
+        },
+        tap = { activity -> tap(checkNotNull(screenPoint(activity, englishWordCenter(activity, "opened")))) },
+        capture = { capture(it) })
+
     @Test fun markedEpubTapWithOpenWindows() {
         val service = CountingTapService()
         withReader(service = service) { activity ->
