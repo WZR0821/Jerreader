@@ -238,6 +238,7 @@ struct BackupAnnotation: Codable, Sendable {
     var progress: Double
     var createdAt: Date
     var updatedAt: Date
+    var noteSourceID: UUID? = nil
 }
 
 struct BackupFavorite: Codable, Sendable {
@@ -280,6 +281,8 @@ struct BackupEncounter: Codable, Sendable {
     var seenCount: Int
     var surface: String? = nil
     var seenParts: [String: Int]? = nil
+    var periods: [[Int64]]? = nil
+    var detachedFingerprint: String? = nil
 }
 
 struct BackupWord: Codable, Sendable {
@@ -307,6 +310,7 @@ struct BackupWord: Codable, Sendable {
     var reviewData: Data? = nil
     // Only confirmed contributions from other periods. The balance belongs to id.
     var lookupParts: [String: Int]? = nil
+    var periods: [[Int64]]? = nil
 }
 
 private func sourceParts(_ rows: [LearningReceipt], _ kind: String) -> [UUID: [String: Int]] {
@@ -389,6 +393,18 @@ extension LibraryBackupService {
         }
     }
 
+    // Provenance for restored rows only. No schema change, and no link keys in user text.
+    @MainActor private static func restoreLinks(_ context: ModelContext) throws -> [String: LearningLink] {
+        guard context.container.schema.entities.contains(where: { $0.name == "LearningLink" }) else { return [:] }
+        let links = try context.fetch(FetchDescriptor<LearningLink>(predicate: #Predicate { $0.key.starts(with: "restore/") }))
+        return Dictionary(links.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private static func savedPeriods(_ value: String?) -> [[Int64]]? {
+        guard let value else { return nil }
+        return try? JSONDecoder().decode([[Int64]].self, from: Data(value.utf8))
+    }
+
     @MainActor
     static func snapshot(
         context: ModelContext,
@@ -396,6 +412,7 @@ extension LibraryBackupService {
         screenshotComics: ScreenshotComicStore = .shared
     ) throws -> (records: BackupRecords, summary: LibraryBackupSummary) {
         var records = BackupRecords()
+        let links = try restoreLinks(context)
         let needsBookReferences =
             options.includes(.library)
             || options.includes(.reading)
@@ -509,7 +526,8 @@ extension LibraryBackupService {
                     chapterTitle: $0.chapterTitle,
                     progress: $0.progress,
                     createdAt: $0.createdAt,
-                    updatedAt: $0.updatedAt
+                    updatedAt: $0.updatedAt,
+                    noteSourceID: links["restore/note/" + $0.id.uuidString].flatMap { UUID(uuidString: $0.value) }
                 )
             }
         }
@@ -561,7 +579,9 @@ extension LibraryBackupService {
                     lastSeenAt: $0.lastSeenAt,
                     seenCount: $0.seenCount,
                     surface: $0.surface,
-                    seenParts: confirmedParts(seen[$0.id], id: $0.id, count: $0.seenCount)
+                    seenParts: confirmedParts(seen[$0.id], id: $0.id, count: $0.seenCount),
+                    periods: savedPeriods(links["restore/encounter/" + $0.id.uuidString]?.value),
+                    detachedFingerprint: $0.bookID == nil ? links["restore/book/" + $0.id.uuidString]?.value : nil
                 )
             }
             let parts = sourceParts(receipts, "lookup")
@@ -591,7 +611,8 @@ extension LibraryBackupService {
                     isFavorite: $0.isFavorite,
                     isInHistory: $0.isInHistory,
                     reviewData: $0.reviewData,
-                    lookupParts: confirmedParts(parts[$0.id], id: $0.id, count: $0.lookupCount)
+                    lookupParts: confirmedParts(parts[$0.id], id: $0.id, count: $0.lookupCount),
+                    periods: savedPeriods(links["restore/lookup/" + $0.id.uuidString]?.value)
                 )
             }
         }
@@ -643,6 +664,17 @@ extension LibraryBackupService {
         cropFiles: inout [CropRestore]
     ) throws -> LibraryBackupSummary {
         var restored = LibraryBackupSummary()
+        var links = try restoreLinks(context)
+        let canLink = context.container.schema.entities.contains(where: { $0.name == "LearningLink" })
+        func link(_ key: String, _ value: String) {
+            guard canLink else { return }
+            if let row = links[key] { row.value = value }
+            else {
+                let row = LearningLink(key, value)
+                links[key] = row
+                context.insert(row)
+            }
+        }
         var existingBooks = try context.fetch(FetchDescriptor<BookRecord>())
         var booksByFingerprint: [String: BookRecord] = [:]
         for book in existingBooks {
@@ -763,7 +795,10 @@ extension LibraryBackupService {
                 locatorJSON: item.locatorJSON,
                 selectedText: item.selectedText
             )
+            let source = item.noteSourceID ?? item.id
             if let note = atSelection[key] {
+                let origin = "restore/note/" + note.id.uuidString
+                let owner = links[origin].flatMap { UUID(uuidString: $0.value) } ?? note.id
                 let incoming = item.noteText, local = note.noteText
                 guard !incoming.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
                 let dated = min(note.updatedAt, item.updatedAt).timeIntervalSince1970 > 0
@@ -773,7 +808,8 @@ extension LibraryBackupService {
                 if local.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     note.noteText = incoming
                     note.updatedAt = item.updatedAt
-                } else if note.id != item.id || local.contains(divider) || incoming.contains(divider) {
+                    if source != owner { link(origin, source.uuidString) }
+                } else if owner != source || local.contains(divider) || incoming.contains(divider) {
                     var versions = local.components(separatedBy: divider)
                     for text in incoming.components(separatedBy: divider) where !versions.contains(text) {
                         versions.append(text)
@@ -810,8 +846,9 @@ extension LibraryBackupService {
                 createdAt: item.createdAt,
                 updatedAt: item.updatedAt
             )
-            atSelection[key] = note
             context.insert(note)
+            if source != note.id { link("restore/note/" + note.id.uuidString, source.uuidString) }
+            atSelection[key] = note
             restored.annotations += 1
         }
 
@@ -926,10 +963,22 @@ extension LibraryBackupService {
                 contributions[kind, default: [:]][id, default: [:]][source] = row.applied
             }
         }
+        // Match the archive's whole-second ISO 8601 resolution.
+        func verifiedPeriods(_ raw: [[Int64]]?, _ dates: (Date, Date), _ sources: Int) -> [[Int64]] {
+            guard let start = Int64(exactly: dates.0.timeIntervalSince1970.rounded(.down)),
+                  let end = Int64(exactly: dates.1.timeIntervalSince1970.rounded(.down)) else { return [] }
+            return LearningSessionRules.periods(raw, start, end, sources)
+        }
+        func keepPeriods(_ key: String, _ raw: [[Int64]]?, _ dates: (Date, Date), _ sources: Int) {
+            guard sources > 1, let raw, !raw.isEmpty, verifiedPeriods(raw, dates, sources) == raw,
+                  let data = try? JSONEncoder().encode(raw) else { return }
+            link("restore/" + key, String(decoding: data, as: UTF8.self))
+        }
         // Split the primary count from its receipts before comparing snapshots,
         // even if the primary ID of the incoming aggregate is different.
         func mergeCounts(_ kind: String, owner: UUID, total: Int, source: UUID, count: Int,
-                         parts: [String: Int], independent: Bool) -> Int? {
+                         parts: [String: Int], periods: [[Int64]]?,
+                         localDates: (Date, Date), incomingDates: (Date, Date)) -> Int? {
             guard hasReceipts else { return owner == source ? max(total, count) : nil }
             var local = confirmedParts(contributions[kind]?[owner], id: owner, count: total) ?? [:]
             let key = kind + ":" + owner.uuidString + ":" + source.uuidString
@@ -941,11 +990,21 @@ extension LibraryBackupService {
             local[owner.uuidString] = total - local.values.reduce(0, +)
             var archive = parts
             archive[source.uuidString] = count - parts.values.reduce(0, +)
+            let periodKey = "restore/" + kind + "/" + owner.uuidString
+            let prior = verifiedPeriods(savedPeriods(links[periodKey]?.value), localDates, local.count)
+            let incoming = verifiedPeriods(periods, incomingDates, archive.count)
+            let union = LearningSessionRules.unionPeriods(prior + incoming)
+            // Two canonical lists are disjoint exactly when no intervals coalesced.
+            let independent = !prior.isEmpty && !incoming.isEmpty && union.count == prior.count + incoming.count
             let merged = LearningSessionRules.mergeSources(local, archive, independent: independent)
             var sum = 0
             for value in merged.values {
                 guard value >= 0, value <= Int.max - sum else { return nil }
                 sum += value
+            }
+            if archive.keys.allSatisfy({ merged[$0] != nil }), merged.count > 1,
+               !prior.isEmpty, !incoming.isEmpty, let data = try? JSONEncoder().encode(union) {
+                link(periodKey, String(decoding: data, as: UTF8.self))
             }
             remember(merged, under: owner, kind: kind)
             for (id, n) in archive where merged[id] == nil {
@@ -967,10 +1026,10 @@ extension LibraryBackupService {
                 current.reviewData = try restoredReview("word|" + current.lookupKey, current.reviewData, item.reviewData)
                 if item.lookupCount > 0, item.createdAt <= item.lastLookedUpAt,
                    current.id == item.id || (current.isInHistory && item.isInHistory) {
-                    let independent = current.createdAt <= current.lastLookedUpAt &&
-                        (item.lastLookedUpAt < current.createdAt || item.createdAt > current.lastLookedUpAt)
                     if let total = mergeCounts("lookup", owner: current.id, total: current.lookupCount,
-                                               source: item.id, count: item.lookupCount, parts: incoming, independent: independent) {
+                                               source: item.id, count: item.lookupCount, parts: incoming, periods: item.periods,
+                                               localDates: (current.createdAt, current.lastLookedUpAt),
+                                               incomingDates: (item.createdAt, item.lastLookedUpAt)) {
                         current.lookupCount = total
                         current.createdAt = min(current.createdAt, item.createdAt)
                         current.lastLookedUpAt = max(current.lastLookedUpAt, item.lastLookedUpAt)
@@ -1015,6 +1074,7 @@ extension LibraryBackupService {
             record.aiProviderIdentifier = item.aiProviderIdentifier
             context.insert(record)
             remember(incoming, under: record.id)
+            keepPeriods("lookup/" + record.id.uuidString, item.periods, (item.createdAt, item.lastLookedUpAt), incoming.count + 1)
             restored.words += 1
         }
 
@@ -1023,9 +1083,12 @@ extension LibraryBackupService {
         var existingEncounters = try context.fetch(FetchDescriptor<WordEncounterRecord>())
         var usedEncounterIDs = Set(existingEncounters.map(\.id))
         var existingEncounterIDs = usedEncounterIDs
+        let fingerprints = Dictionary(records.books.map { ($0.id, $0.fileFingerprint) }, uniquingKeysWith: { first, _ in first })
+        var detached: [UUID: WordEncounterRecord] = [:]
         var encountersByKey: [String: WordEncounterRecord] = [:]
         var perWord: [String: Int] = [:]
         for existing in existingEncounters {
+            if existing.bookID == nil { detached[existing.id] = existing }
             encountersByKey[existing.encounterKey] = existing
             perWord[existing.lookupKey, default: 0] += 1
         }
@@ -1034,13 +1097,31 @@ extension LibraryBackupService {
         // that now share a key are one place: counts add up, the times span both.
         let newestFirst = (records.encounters ?? []).sorted { $0.lastSeenAt > $1.lastSeenAt }
         for item in newestFirst where wordKeys.contains(item.lookupKey) {
-            let mappedBookID = item.bookID.flatMap { bookIDMap[$0] }
+            // Keep missing books distinct without exposing a nonexistent book to the reader.
+            let fingerprint = (item.bookID.flatMap { fingerprints[$0] } ?? item.detachedFingerprint)?.trimmedOrNil
+            let mappedBookID = item.bookID.flatMap { bookIDMap[$0] } ?? fingerprint.flatMap { booksByFingerprint[$0]?.id }
             let key = WordEncounterRules.key(
                 lookupKey: item.lookupKey,
-                bookID: mappedBookID?.uuidString,
+                bookID: mappedBookID?.uuidString ?? fingerprint,
                 pageIndex: item.pageIndex,
                 sentence: item.sentence
             )
+            if let prior = detached[item.id], let fingerprint, let target = mappedBookID,
+               booksByFingerprint[fingerprint]?.id == target, encountersByKey[key] == nil,
+               prior.lookupKey == item.lookupKey, prior.pageIndex == item.pageIndex,
+               WordEncounterRules.key(lookupKey: prior.lookupKey, bookID: target.uuidString,
+                                      pageIndex: prior.pageIndex, sentence: prior.sentence) == key {
+                // Old versions lost the book ID entirely. Match those only by the original
+                // encounter UUID, word, page and sentence and the verified incoming book.
+                let saved = links["restore/book/" + item.id.uuidString]?.value
+                guard saved == nil || saved == fingerprint else { continue }
+                encountersByKey.removeValue(forKey: prior.encounterKey)
+                prior.bookID = target
+                prior.bookTitle = booksByFingerprint[fingerprint]?.title
+                prior.encounterKey = key
+                encountersByKey[key] = prior
+                detached.removeValue(forKey: item.id)
+            }
             let count = max(1, item.seenCount)
             let parts = confirmedParts(item.seenParts, id: item.id, count: count) ?? [:]
             if let same = encountersByKey[key] {
@@ -1048,10 +1129,10 @@ extension LibraryBackupService {
                     cropFiles.append(CropRestore(name: name, local: same.cropFileName) { same.cropFileName = $0 })
                 }
                 guard same.id == item.id || existingEncounterIDs.insert(item.id).inserted else { continue }
-                let independent = item.firstSeenAt <= item.lastSeenAt && same.firstSeenAt <= same.lastSeenAt &&
-                    (item.lastSeenAt < same.firstSeenAt || item.firstSeenAt > same.lastSeenAt)
                 if let total = mergeCounts("encounter", owner: same.id, total: same.seenCount, source: item.id,
-                                           count: count, parts: parts, independent: independent) {
+                                           count: count, parts: parts, periods: item.periods,
+                                           localDates: (same.firstSeenAt, same.lastSeenAt),
+                                           incomingDates: (item.firstSeenAt, item.lastSeenAt)) {
                     same.seenCount = total
                     same.firstSeenAt = min(same.firstSeenAt, item.firstSeenAt)
                     same.lastSeenAt = max(same.lastSeenAt, item.lastSeenAt)
@@ -1086,7 +1167,9 @@ extension LibraryBackupService {
             )
             record.lastSeenAt = item.lastSeenAt
             record.seenCount = count
+            if mappedBookID == nil, let fingerprint { link("restore/book/" + record.id.uuidString, fingerprint) }
             remember(parts, under: record.id, kind: "encounter")
+            keepPeriods("encounter/" + record.id.uuidString, item.periods, (item.firstSeenAt, item.lastSeenAt), parts.count + 1)
             if let crop = item.cropFileName, LearningMediaStore.isValid(crop) {
                 cropFiles.append(CropRestore(name: crop, local: nil) { record.cropFileName = $0 })
             }

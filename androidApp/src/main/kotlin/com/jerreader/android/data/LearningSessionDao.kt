@@ -133,6 +133,9 @@ interface LearningSessionDao {
     @Query("SELECT value FROM learning_links WHERE `key`=:key")
     suspend fun value(key: String): String?
 
+    @Query("SELECT * FROM learning_links WHERE `key` GLOB 'restore/*'")
+    suspend fun restoreLinks(): List<LearningLink>
+
     @Query("""SELECT * FROM learning_links WHERE `key` LIKE 'resume:%' OR `key` LIKE 'paused:%'
         OR `key` LIKE 'legacy:%' OR `key` LIKE 'returning:%' OR `key` LIKE 'pausedWord:%'""")
     suspend fun scheduleLinks(): List<LearningLink>

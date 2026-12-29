@@ -24,6 +24,7 @@ import com.jerreader.android.library.ScreenshotComicStore
 import com.jerreader.shared.learning.WordEncounterRules
 import com.jerreader.shared.learning.LearningSessionRules
 import com.jerreader.android.data.LearningReceipt
+import com.jerreader.android.data.LearningLink
 import com.jerreader.android.learning.GrammarNoteCodec
 import com.jerreader.android.learning.ReadingActivity
 import com.jerreader.android.learning.ReadingDay
@@ -534,6 +535,7 @@ class LibraryBackupService(
             }
         }
 
+        val links = database.sessionDao().restoreLinks().associate { it.key to it.value }
         val bookRefs = JSONArray(database.bookDao().allBooks().map { JSONObject().put("id", it.id).put("fingerprint", it.fingerprint) })
         if (LibraryBackupScope.READING in scopes) {
             val dao = database.readerRecordDao()
@@ -543,7 +545,9 @@ class LibraryBackupService(
                     .put("bookRefs", bookRefs)
                     .put("activity", JSONArray(database.bookDao().allBooks().map(::readingJson)))
                     .put("bookmarks", JSONArray(dao.allBookmarks().map(::bookmarkJson)))
-                    .put("annotations", JSONArray(dao.allAnnotations().map(::annotationJson)))
+                    .put("annotations", JSONArray(dao.allAnnotations().map { note ->
+                        annotationJson(note).putOpt("noteSourceId", links["restore/note/" + note.id])
+                    }))
             )
         }
 
@@ -562,14 +566,20 @@ class LibraryBackupService(
                         .put("words", JSONArray(dao.allWords().filterNot { it.lookupKey.startsWith("demo|") }.map { word ->
                             wordJson(word).apply {
                                 val confirmed = word.confirmedParts(parts[word.lookupKey])
-                                if (confirmed.isNotEmpty()) put("lookupParts", JSONObject(confirmed))
+                                if (confirmed.isNotEmpty()) {
+                                    put("lookupParts", JSONObject(confirmed))
+                                    links["restore/lookup/" + word.lookupKey]?.let { put("periods", JSONArray(it)) }
+                                }
                             }
                         }))
                         .put("favorites", JSONArray(favoriteRows.map(::favoriteJson)))
                         .put("encounters", JSONArray(encounterRows.map { place ->
                             encounterJson(place).apply {
                                 val confirmed = place.confirmedParts(seen[place.id])
-                                if (confirmed.isNotEmpty()) put("seenParts", JSONObject(confirmed))
+                                if (confirmed.isNotEmpty()) {
+                                    put("seenParts", JSONObject(confirmed))
+                                    links["restore/seen/" + place.id]?.let { put("periods", JSONArray(it)) }
+                                }
                             }
                         })),
                     database.learningAiDao(), database
@@ -830,6 +840,10 @@ class LibraryBackupService(
                     bookIdMap[book.id] = byFingerprint[book.fingerprint]?.id ?: book.id
                 }
                 fun mapped(bookId: String?) = bookId?.let { bookIdMap[it] ?: it }
+                val origins = database.sessionDao().restoreLinks().associate { it.key to it.value }.toMutableMap()
+                suspend fun link(key: String, value: String) {
+                    if (origins.put(key, value) != value) database.sessionDao().save(LearningLink(key, value))
+                }
                 pendingReading?.let { payload ->
                     pendingActivity = payload.optJSONArray("activity").toObjectList()
                     val dao = database.readerRecordDao()
@@ -841,9 +855,8 @@ class LibraryBackupService(
                                 id + row.bookmarkKey.removePrefix(row.bookId) else row.bookmarkKey
                             row.copy(bookId = id, bookmarkKey = key)
                         }
-                    val annotationRows = payload.optJSONArray("annotations")
-                        .toObjectList()
-                        .map(::annotationEntity).map { row ->
+                    val annotationJSON = payload.optJSONArray("annotations").toObjectList()
+                    val annotationRows = annotationJSON.map(::annotationEntity).map { row ->
                             val id = mapped(row.bookId)!!
                             row.copy(bookId = id, annotationKey =
                                 com.jerreader.android.reader.annotationKey(id, row.locatorJson, row.selectedText))
@@ -858,22 +871,28 @@ class LibraryBackupService(
                         com.jerreader.android.reader.annotationKey(it.bookId, it.locatorJson, it.selectedText)
                     }.toMutableMap()
                     var insertedAnnotations = 0
-                    for (row in annotationRows) {
+                    for ((index, row) in annotationRows.withIndex()) {
+                        val source = annotationJSON[index].optStringOrNull("noteSourceId")?.takeIf { it.isNotBlank() } ?: row.id
                         val local = atSelection[row.annotationKey]
                         if (local == null) {
                             val note = if (row.id in ids) row.copy(id = java.util.UUID.randomUUID().toString()) else row
                             if (dao.insertAnnotationsIgnoringExisting(listOf(note)).single() < 0) continue
                             ids.add(note.id)
+                            if (note.id != source) link("restore/note/" + note.id, source)
                             atSelection[row.annotationKey] = note
                         } else {
                             val dated = minOf(row.updatedAtEpochMillis, local.updatedAtEpochMillis) > 0
                             if (row.noteText.isBlank()) continue
                             // Keep independent notes intact, including when a merged backup is replayed.
                             val divider = "\n\n——\n\n"
+                            val origin = "restore/note/" + local.id
+                            val owner = origins[origin] ?: local.id
                             val saved = when {
-                                local.noteText.isBlank() ->
+                                local.noteText.isBlank() -> {
+                                    if (owner != source) link(origin, source)
                                     local.copy(noteText = row.noteText, updatedAtEpochMillis = row.updatedAtEpochMillis)
-                                local.id != row.id || divider in local.noteText || divider in row.noteText -> {
+                                }
+                                owner != source || divider in local.noteText || divider in row.noteText -> {
                                     val versions = local.noteText.split(divider).toMutableList()
                                     for (text in row.noteText.split(divider)) if (text !in versions) versions.add(text)
                                     val joined = versions.joinToString(divider)
@@ -931,6 +950,26 @@ class LibraryBackupService(
                             if (n > (prior?.pending ?: 0)) ledger.remember(LearningReceipt(key, prior?.applied ?: 0, n))
                         }
                     }
+                    suspend fun mergeCounts(key: String, local: Map<String, Int>, archive: Map<String, Int>,
+                                            start: Long, end: Long, first: Long, last: Long,
+                                            periods: JSONArray?): Map<String, Int> {
+                        val stored = origins[key]?.let { runCatching { JSONArray(it) }.getOrNull() }
+                        val a = LearningSessionRules.periods(stored?.ranges(), start, end, local.size)
+                        val b = LearningSessionRules.periods(periods?.ranges(), first, last, archive.size)
+                        val union = LearningSessionRules.unionPeriods(a + b)
+                        val distinct = a.isNotEmpty() && b.isNotEmpty() && union.size == a.size + b.size
+                        val joined = LearningSessionRules.mergeSources(local, archive, distinct)
+                        if (joined.size > 1 && joined.keys.containsAll(archive.keys) && a.isNotEmpty() && b.isNotEmpty() &&
+                            joined.values.sumOf { it.toLong() } <= Int.MAX_VALUE) {
+                            link(key, JSONArray(union).toString())
+                        }
+                        return joined
+                    }
+                    suspend fun keepPeriods(key: String, raw: JSONArray?, first: Long, last: Long, sources: Int) {
+                        if (sources <= 1 || raw == null) return
+                        val periods = LearningSessionRules.periods(raw.ranges(), first, last, sources)
+                        if (periods.size > 1) link(key, JSONArray(periods).toString())
+                    }
                     val wordRows = payload.optJSONArray("words")
                         .toObjectList()
                         .map { json ->
@@ -948,10 +987,9 @@ class LibraryBackupService(
                                 if (row.lookupCount > 0 && row.createdAtEpochMillis in 1..row.lastLookedUpAtEpochMillis &&
                                     (source == owner || (existing.isInHistory && row.isInHistory))) {
                                     val local = sources(owner, existing.lookupCount, existing.confirmedParts(parts[row.lookupKey]))
-                                    val independent = existing.createdAtEpochMillis in 1..existing.lastLookedUpAtEpochMillis &&
-                                        (row.lastLookedUpAtEpochMillis < existing.createdAtEpochMillis ||
-                                            row.createdAtEpochMillis > existing.lastLookedUpAtEpochMillis)
-                                    val joined = LearningSessionRules.mergeSources(local, archive, independent)
+                                    val joined = mergeCounts("restore/lookup/" + row.lookupKey, local, archive,
+                                        existing.createdAtEpochMillis, existing.lastLookedUpAtEpochMillis,
+                                        row.createdAtEpochMillis, row.lastLookedUpAtEpochMillis, json.optJSONArray("periods"))
                                     val total = joined.values.sumOf { it.toLong() }
                                     if (total <= Int.MAX_VALUE) {
                                         val first = joined.keys.minOf { it.toLong() }
@@ -969,6 +1007,8 @@ class LibraryBackupService(
                                 if (merged != existing) dao.upsertWord(merged)
                             } else {
                                 remember(prefix, source, archive, archive)
+                                keepPeriods("restore/lookup/" + row.lookupKey, json.optJSONArray("periods"),
+                                    row.createdAtEpochMillis, row.lastLookedUpAtEpochMillis, archive.size)
                             }
                             row.copy(sourceBookId = mapped(row.sourceBookId), reviewJson = data)
                         }
@@ -986,11 +1026,13 @@ class LibraryBackupService(
                         old.copy(bookId = book, favoriteKey = key, reviewJson = data).also { here[key] = it }
                     }
                     val archivedSeen = mutableMapOf<String, Map<String, Int>>()
+                    val archivedPeriods = mutableMapOf<String, JSONArray>()
                     val encounterRows = payload.optJSONArray("encounters")
                         .toObjectList()
                         .map { json ->
                             val row = encounterEntity(json)
                             archivedSeen[row.id] = row.confirmedParts(json.parts("seenParts"))
+                            json.optJSONArray("periods")?.let { archivedPeriods[row.id] = it }
                             row
                         }
                         .map {
@@ -1050,12 +1092,10 @@ class LibraryBackupService(
                                 insertedEncounters++
                                 remember("seen:" + incoming.id, incoming.id, archive, archive)
                                 seen[incoming.id] = archive - incoming.id
+                                keepPeriods("restore/seen/" + incoming.id, archivedPeriods[incoming.id],
+                                    incoming.firstSeenAtEpochMillis, incoming.lastSeenAtEpochMillis, archive.size)
                             }
                         } else {
-                            val independent = incoming.firstSeenAtEpochMillis in 1..incoming.lastSeenAtEpochMillis &&
-                                existing.firstSeenAtEpochMillis in 1..existing.lastSeenAtEpochMillis &&
-                                (incoming.lastSeenAtEpochMillis < existing.firstSeenAtEpochMillis ||
-                                    incoming.firstSeenAtEpochMillis > existing.lastSeenAtEpochMillis)
                             val prior = existing.confirmedParts(seen[existing.id]).toMutableMap()
                             // Legacy receipts were keyed only by the contributing encounter.
                             val legacy = "encounter:" + incoming.id
@@ -1064,7 +1104,9 @@ class LibraryBackupService(
                                 if (old in 1 until (existing.seenCount - prior.values.sum())) prior[incoming.id] = old
                             }
                             val local = sources(existing.id, existing.seenCount, prior)
-                            val joined = LearningSessionRules.mergeSources(local, archive, independent)
+                            val joined = mergeCounts("restore/seen/" + existing.id, local, archive,
+                                existing.firstSeenAtEpochMillis, existing.lastSeenAtEpochMillis,
+                                incoming.firstSeenAtEpochMillis, incoming.lastSeenAtEpochMillis, archivedPeriods[incoming.id])
                             val total = joined.values.sumOf { it.toLong() }
                             // A missing locator or translation can be filled even with unchanged counts.
                             var updated = mergeEncounters(existing, incoming)
@@ -1547,6 +1589,14 @@ private fun annotationEntity(json: JSONObject) = ReadingAnnotationEntity(
 private fun sourceParts(rows: List<LearningReceipt>) =
     rows.groupBy { it.key.substringAfter(':').substringBeforeLast(':') }
         .mapValues { (_, values) -> values.associate { it.key.substringAfterLast(':') to it.applied } }
+
+private fun JSONArray.ranges(): List<List<Long>>? = runCatching {
+    List(length()) { i ->
+        val row = getJSONArray(i)
+        require(row.length() == 2)
+        listOf(row.getLong(0), row.getLong(1))
+    }
+}.getOrNull()
 
 private fun JSONObject.parts(name: String) = optJSONObject(name)?.let { obj ->
     obj.keys().asSequence().associateWith { obj.optInt(it) }
