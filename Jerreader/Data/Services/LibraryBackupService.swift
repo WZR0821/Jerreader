@@ -47,6 +47,25 @@ enum LibraryBackupError: LocalizedError {
     }
 }
 
+extension EPUBImportService {
+    /// This fork of ZIPFoundation exposes ArchiveError, but Data.CompressionError
+    /// is internal. Recognize only the decoder's specific corrupt-data case.
+    /// Unknown errors (including a changed dependency) must fail closed.
+    static func isDamagedConversion(_ error: Error) -> Bool {
+        if let zip = error as? Archive.ArchiveError {
+            switch zip {
+            case .invalidCRC32, .localHeaderNotFound, .invalidLocalHeaderDataOffset,
+                 .invalidLocalHeaderSize, .invalidCentralDirectoryOffset, .invalidCentralDirectorySize,
+                 .invalidCentralDirectoryEntryCount, .missingEndOfCentralDirectoryRecord:
+                return true
+            default: return false
+            }
+        }
+        return String(reflecting: type(of: error)).hasSuffix(".Data.CompressionError")
+            && String(describing: error) == "corruptedData"
+    }
+}
+
 private extension EPUBImportService {
     /// Conversion produces a ZIP whose digest need not match the input. Check
     /// its members, then let the production reader resolve the actual spine.
@@ -66,7 +85,7 @@ private extension EPUBImportService {
                 let crc = try await archive.extract(entry) { _ in }
                 guard crc == entry.checksum else { return false }
             }
-        } catch is Archive.ArchiveError { return false }
+        } catch where Self.isDamagedConversion(error) { return false }
         let publication: Publication
         do {
             publication = try await openPublication(at: url, expectedFormat: comic ? .informalComic : .epub,
@@ -577,7 +596,7 @@ struct LibraryBackupService: @unchecked Sendable {
                         restoredBookName,
                         isDirectory: false
                     )
-                    try await extractValidated(
+                    let stagedHash = try await extractValidated(
                         path: Self.booksPrefix + book.localFileName,
                         from: inspected.archive,
                         to: stagedBookURL,
@@ -585,6 +604,29 @@ struct LibraryBackupService: @unchecked Sendable {
                         expectedSHA256: book.archivedFileSHA256,
                         expectedSize: book.archivedFileSize
                     )
+                    // Export hashes the bytes it finds, even if a local file has
+                    // already been damaged. For a direct import the hash saved
+                    // at import is the independent identity of the publication.
+                    let format = BookFormat(rawValue: local?.sourceFormat ?? book.sourceFormat)
+                    let ext = stagedBookURL.pathExtension.lowercased()
+                    if (format == .epub && ext == "epub") || format == .pdf || ext == "pdf" {
+                        guard stagedHash == book.fileFingerprint.lowercased() else {
+                            throw LibraryBackupError.unverifiedBook(local?.title ?? book.title)
+                        }
+                        // Also permits verified originals from pre-digest archives.
+                        book.archivedFileSHA256 = stagedHash
+                    } else if format == .text || format == .docx {
+                        // The generated EPUB never shares the source hash. Verify
+                        // its content even when there is no surviving shelf row.
+                        do {
+                            let importer = EPUBImportService(rootDirectoryURL: rootDirectoryURL)
+                            guard try await importer.readableConversion(at: stagedBookURL, comic: false) else {
+                                throw LibraryBackupError.unverifiedBook(book.title)
+                            }
+                        } catch {
+                            throw LibraryBackupError.unverifiedBook(local?.title ?? book.title)
+                        }
+                    }
                     if needsImport {
                         book.localFileName = restoredBookName
                     }
@@ -633,6 +675,7 @@ struct LibraryBackupService: @unchecked Sendable {
                             let repair = try await Task.detached(priority: .utility) { [book] in
                                 try await planRepair(snapshot, from: book, staged: stagedBookURL, books: directories.books)
                             }.value
+                            try Task.checkCancellation()
                             if let repair { repairs.append(repair) }
                             else { try? fileManager.removeItem(at: stagedBookURL) }
                         }
@@ -704,6 +747,7 @@ struct LibraryBackupService: @unchecked Sendable {
             }
             // No suspension between the final identity check, switching the
             // shelf references and saving. A failed save removes only our copies.
+            try Task.checkCancellation()
             if !repairs.isEmpty {
                 let latest = try context.fetch(FetchDescriptor<BookRecord>())
                 let byID = Dictionary(latest.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -837,17 +881,17 @@ struct LibraryBackupService: @unchecked Sendable {
                     // Legacy archives have no copy hash. Leave a readable local
                     // original alone when its own source fingerprint agrees.
                     let hash = try digest(at: current).sha256
-                    if hash == archived || hash == copy.fingerprint.lowercased() { return nil }
+                    if hash == copy.fingerprint.lowercased() { return nil }
                     guard direct else { throw uncertain }
                 }
             }
             guard archived != nil, current.pathExtension.lowercased() == staged.pathExtension.lowercased()
             else { throw uncertain }
-            if converted {
+            if converted && type == .comic {
                 let savedPages = ScreenshotComicMarker.isScreenshotComic(fileFingerprint: copy.fingerprint)
                     ? screenshotComicStore().record(for: copy.id)?.pages.map(\.sha256) : nil
                 guard try await importer.readableConversion(
-                    at: staged, comic: type == .comic, expectedPages: savedPages
+                    at: staged, comic: true, expectedPages: savedPages
                 ) else { throw uncertain }
             }
         } catch { throw uncertain }
@@ -1158,6 +1202,7 @@ struct LibraryBackupService: @unchecked Sendable {
         }
     }
 
+    @discardableResult
     private func extractValidated(
         path: String,
         from archive: Archive,
@@ -1165,7 +1210,7 @@ struct LibraryBackupService: @unchecked Sendable {
         maximumBytes: UInt64,
         expectedSHA256: String?,
         expectedSize: Int64?
-    ) async throws {
+    ) async throws -> String {
         guard let entry = try? await archive.get(path),
               entry.type == .file
         else {
@@ -1188,6 +1233,7 @@ struct LibraryBackupService: @unchecked Sendable {
         {
             throw LibraryBackupError.archiveUnreadable
         }
+        return value.sha256
     }
 
     private func digest(at url: URL) throws -> (sha256: String, size: Int64) {
