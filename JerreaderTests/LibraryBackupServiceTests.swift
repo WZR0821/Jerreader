@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 @preconcurrency import ReadiumShared
 import ReadiumZIPFoundation
@@ -609,6 +610,18 @@ final class LibraryBackupServiceTests: XCTestCase {
     func testConvertedTXTRestore() async throws { try await exerciseConverted("txt") }
     func testConvertedDOCXRestore() async throws { try await exerciseConverted("docx") }
 
+    // Foundation can return the ZIP entry's cached modification date during
+    // the run loop in which the test atomically replaced it with a broken file.
+    private func diskIdentity(_ path: URL) throws -> String {
+        var info = stat()
+        let status = path.withUnsafeFileSystemRepresentation { name -> Int32 in
+            guard let name else { return -1 }
+            return Darwin.lstat(name, &info)
+        }
+        guard status == 0 else { throw POSIXError(.EIO) }
+        return "\(info.st_ino)/\(info.st_mtimespec.tv_sec)/\(info.st_mtimespec.tv_nsec)"
+    }
+
     private func exerciseConverted(_ kind: String) async throws {
         let root = temporaryDirectory()
         let defaults = isolatedDefaults()
@@ -712,7 +725,11 @@ final class LibraryBackupServiceTests: XCTestCase {
                 try bytes.prefix(bytes.count / 2).write(to: before, options: .atomic)
             }
             let previous = mode == "missing" ? nil : try Data(contentsOf: before)
-            let time = try? before.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            let time = mode == "missing" ? nil : try diskIdentity(before)
+            if mode == "damaged" {
+                let cached = try before.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                print("MTIME-QA \(kind) cachedSeconds=\(cached?.timeIntervalSince1970 ?? -1) replaced=\(time ?? "-")")
+            }
             _ = try await service.importArchive(from: archive, context: context)
             let verify = ModelContext(container)
             let rows = try verify.fetch(FetchDescriptor<BookRecord>())
@@ -726,14 +743,16 @@ final class LibraryBackupServiceTests: XCTestCase {
             let notes = try verify.fetch(FetchDescriptor<ReadingAnnotationRecord>())
             XCTAssertEqual(notes.map(\.id), [note.id])
             XCTAssertEqual(notes.first?.noteText, "备份之后")
-            let modified = try after.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            let modified = try diskIdentity(after)
             let reopened = try await read(row)
             XCTAssertEqual(reopened.count, pages.count)
             XCTAssertEqual(try Data(contentsOf: after), bytes)
-            XCTAssertEqual(try after.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, modified)
+            XCTAssertEqual(try diskIdentity(after), modified)
             if let previous {
                 XCTAssertEqual(try Data(contentsOf: before), previous)
-                XCTAssertEqual(try before.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, time)
+                let kept = try diskIdentity(before)
+                XCTAssertEqual(kept, time)
+                print("MTIME-QA \(kind) \(mode) before=\(time ?? "-") after=\(kept)")
             }
             print("REPAIR-QA \(kind) \(mode) links=\(reopened.count) progress=\(row.lastReadProgress) notes=\(notes.count)")
         }
@@ -750,7 +769,7 @@ final class LibraryBackupServiceTests: XCTestCase {
             try context.save()
             let path = books.appendingPathComponent(book.localFileName)
             let payload = try Data(contentsOf: path)
-            let time = try path.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            let time = try diskIdentity(path)
             XCTAssertNotEqual(payload, bytes)
             _ = try await service.importArchive(from: archive, context: context)
             XCTAssertEqual(book.localFileName, newer.archive.localFileName)
@@ -758,7 +777,7 @@ final class LibraryBackupServiceTests: XCTestCase {
             XCTAssertEqual(kept.count, 4)
             XCTAssertEqual(store.record(for: book.id)?.pages.count, 4)
             XCTAssertEqual(try Data(contentsOf: path), payload)
-            XCTAssertEqual(try path.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, time)
+            XCTAssertEqual(try diskIdentity(path), time)
             print("REPAIR-QA \(kind) newer links=\(kept.count)")
         }
     }
@@ -807,10 +826,20 @@ final class LibraryBackupServiceTests: XCTestCase {
         XCTAssertFalse(db.hasChanges)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: books.path).sorted(), before)
         XCTAssertEqual(book.localFileName, item.localFileName)
+        let saved = try ModelContext(container).fetch(FetchDescriptor<BookRecord>()).map(\.localFileName)
+        XCTAssertEqual(saved, [item.localFileName])
+        print("ROLLBACK-QA retained=\(book.localFileName) saved=\(saved) original=\(item.localFileName)")
         XCTAssertEqual(try Data(contentsOf: path), broken)
         _ = try await service.importArchive(from: good, context: db)
         XCTAssertNotEqual(book.localFileName, item.localFileName)
         XCTAssertEqual(try Data(contentsOf: path), broken)
+        let result = try ModelContext(container).fetch(FetchDescriptor<BookRecord>()).map(\.localFileName)
+        XCTAssertEqual(result, [book.localFileName])
+        let reader = EPUBPublicationService(rootDirectoryURL: root)
+        let pub = try await reader.open(book: book)
+        XCTAssertFalse(pub.readingOrder.isEmpty)
+        pub.close()
+        reader.finishBookFileAccess()
     }
 
 #if DEBUG

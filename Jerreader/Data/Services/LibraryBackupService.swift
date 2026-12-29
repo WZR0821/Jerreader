@@ -538,6 +538,14 @@ struct LibraryBackupService: @unchecked Sendable {
 
         var movedURLs: [URL] = []
         var repairs: [PendingRepair] = []
+        var switched: [(book: BookRecord, original: String)] = []
+        func undoRestore() {
+            // SwiftData rollback can leave an already retained shelf object
+            // pointing at the unsaved name. Revert it before unlinking files.
+            for (book, original) in switched.reversed() { book.localFileName = original }
+            context.rollback()
+            for url in movedURLs { try? fileManager.removeItem(at: url) }
+        }
         do {
             try fileManager.createDirectory(
                 at: stagingRoot,
@@ -709,6 +717,7 @@ struct LibraryBackupService: @unchecked Sendable {
                     let destination = directories.books.appendingPathComponent(repair.staged.lastPathComponent)
                     try fileManager.moveItem(at: repair.staged, to: destination)
                     movedURLs.append(destination)
+                    switched.append((row, copy.name))
                     row.localFileName = destination.lastPathComponent
                 }
             }
@@ -760,16 +769,10 @@ struct LibraryBackupService: @unchecked Sendable {
                 comicStates: comicStates
             )
         } catch let error as LibraryBackupError {
-            context.rollback()
-            for url in movedURLs {
-                try? fileManager.removeItem(at: url)
-            }
+            undoRestore()
             throw error
         } catch {
-            context.rollback()
-            for url in movedURLs {
-                try? fileManager.removeItem(at: url)
-            }
+            undoRestore()
             throw LibraryBackupError.storageUnavailable
         }
     }
