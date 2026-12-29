@@ -690,6 +690,79 @@ def release_tab_center(hierarchy, label, expand):
             raise RuntimeError("Release dock did not expand")
     return tab_center(hierarchy, label)[:2]
 
+def release_learning_records(command, output, version):
+    """Use the offline sample in the previous Release only. Read the notebook in both."""
+    prefix = "release-%d-" % version
+    package = command(["shell", "dumpsys", "package", PACKAGE])
+    if not re.search(r"\bversionCode=" + str(version) + r"\b", package):
+        raise RuntimeError("Wrong installed version for " + prefix)
+    evidence = [line.strip() for line in package.splitlines() if line.strip().startswith(
+        ("versionCode=", "versionName=", "dataDir=", "firstInstallTime=", "appId=", "userId="))]
+    (output / (prefix + "installed.txt")).write_text("\n".join(evidence) + "\n")
+
+    def read(label, *required, absent=None):
+        target = "/data/local/tmp/jerreader-release-learning.xml"
+        deadline = time.monotonic() + 30
+        while True:
+            command(["shell", "rm", "-f", target])
+            command(["shell", "uiautomator", "dump", target])
+            xml = command(["shell", "cat", target])
+            (output / (prefix + label + ".xml")).write_text(xml)
+            if (all(node_centers(xml, item) for item in required) and
+                    not (absent and node_centers(xml, absent))):
+                return xml
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Unexpected Release notebook state: " + prefix + label)
+            time.sleep(0.4)
+
+    def capture(label):
+        name = prefix + label + ".png"
+        temp = "/data/local/tmp/" + name
+        command(["shell", "screencap", "-p", temp])
+        command(["pull", temp, str(output / "screenshots" / ("android-" + name))])
+
+    def tap(x, y):
+        command(["shell", "input", "tap", str(x), str(y)])
+        time.sleep(0.5)
+
+    def expand(x, y):
+        tap(x, y)
+        return read("expanded", "学习", "书架")
+
+    tap(*release_tab_center(read("shelf"), "学习", expand))
+    if version == 95:
+        tap(*node_center(read("empty", "看演示"), "看演示"))
+        save = "收藏词并存入语法库"
+        tap(*node_center(read("suggestions", "找到 6 个词、2 个语法点", save), save))
+    today = read("today", "词句本", absent="整理建议")
+    tap(*node_center(today, "词句本"))
+    words = {"散歩", "約束", "守る", "試合", "手紙", "慣れる"}
+    missing = words.copy()
+    for page in range(4):
+        label = "words-%d" % page
+        xml = read(label, "语法", "新词")
+        capture(label)
+        missing -= {word for word in words if node_centers(xml, word)}
+        if not missing:
+            break
+        if page < 3:
+            # Scroll inside the list, away from the fixed tabs and the dock.
+            root = ElementTree.fromstring(xml).find("node")
+            left, top, right, bottom = map(int, re.findall(r"\d+", root.get("bounds")))
+            x = str((left + right) // 2)
+            y = lambda pct: str(top + (bottom - top) * pct // 100)
+            command(["shell", "input", "swipe", x, y(72), x, y(44), "450"])
+    if missing:
+        raise RuntimeError("Missing Release words: " + str(sorted(missing)))
+    tap(*node_center(xml, "语法"))
+    grammar = ("〜にもかかわらず", "〜そうに見える")
+    xml = read("grammar", "语法点库", *grammar)
+    capture("grammar")
+    tap(*release_tab_center(xml, "书架", expand))
+    if SMOKE_TITLE not in read("returned", "书架", "导入电子书"):
+        raise RuntimeError("Missing Release book after checking the notebook")
+    print("Release %d notebook: " % version + ", ".join(sorted(words) + list(grammar)), flush=True)
+
 def parse_start_report(text):
     """am start -W: TotalTime, WaitTime (ms) and LaunchState; refuses a start that was not ok."""
     if "Status: ok" not in text: raise RuntimeError("am start -W did not report Status: ok")
@@ -1057,6 +1130,9 @@ def main():
     release_smoke = os.environ.get("JERREADER_ANDROID_RELEASE_SMOKE") == "1"
     release_app = ROOT / RELEASE_APK
     upgrade = os.environ.get("JERREADER_ANDROID_UPGRADE_FROM")
+    check_learning = os.environ.get("JERREADER_ANDROID_UPGRADE_LEARNING") == "1"
+    if check_learning and (not upgrade or avd != guard.PAIRED_AVD or cores != 2):
+        raise RuntimeError("The Release learning check needs an in-place upgrade on the QA guest")
     if upgrade:
         if not release_smoke or scope != "classes":
             raise RuntimeError("Upgrade verification requires classes and the Release smoke")
@@ -1414,6 +1490,8 @@ def main():
                     (output / "before-upgrade.xml").write_text(before)
                     if SMOKE_TITLE not in before:
                         raise RuntimeError("No book on the previous shelf before the upgrade")
+                    if check_learning:
+                        release_learning_records(command, output, 95)
                 command(["logcat", "-b", "crash", "-c"])
                 installed = command(["install", "-r", str(release_app)], timeout=120)
                 if "Success" not in installed: raise RuntimeError("Release APK installation was not confirmed")
@@ -1461,6 +1539,10 @@ def main():
                     verify_no_release_crash(command(["logcat", "-b", "crash", "-d"]), pid,
                                             command(["shell", "pidof", PACKAGE]))
                 smoke = ["retained previous Release book before reopening"] if upgrade else []
+                if check_learning:
+                    release_learning_records(command, output, 97)
+                    still_healthy()
+                    smoke.append("retained 6 saved words and 2 grammar points from Release 95")
                 for name, mime in books:
                     label = name.rsplit(".", 1)[1]
                     command(["shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",

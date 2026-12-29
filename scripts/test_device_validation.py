@@ -17,6 +17,43 @@ import validation_plan as plans
 import validation_report as reports
 
 
+class ReleaseLearningUpgrade(unittest.TestCase):
+    def exercise(self, version, missing=False):
+        shelf = ["书架", "学习", "导入电子书", android.SMOKE_TITLE]
+        pages = [shelf]
+        if version == 95:
+            pages.extend([["看演示"], ["找到 6 个词、2 个语法点", "收藏词并存入语法库"]])
+        # The new Release must never populate a missing notebook itself.
+        pages.extend([["词句本"], ["语法", "新词", "散歩", "約束", "手紙"]])
+        last = ["语法", "新词", "守る", "試合"]
+        pages.extend([last] * 3 if missing else [last + ["慣れる"]])
+        pages.extend([["语法点库", "〜にもかかわらず", "〜そうに見える", "书架"], shelf])
+        taps = []
+
+        def command(args):
+            if args[:2] == ["shell", "dumpsys"]:
+                return "versionCode=%s minSdk=24" % version
+            if args[:2] == ["shell", "cat"]:
+                return ('<hierarchy><node bounds="[0,0][1080,2280]">' +
+                        ''.join('<node text="%s" bounds="[10,12][50,66]"/>' % s for s in pages.pop(0)) +
+                        '</node></hierarchy>')
+            if args[:3] == ["shell", "input", "tap"]:
+                taps.append(args)
+
+        with tempfile.TemporaryDirectory() as folder, patch("android_device_validation.time.sleep"):
+            android.release_learning_records(command, Path(folder), version)
+            self.assertFalse(pages)
+        return len(taps)
+
+    def test_only_previous_release_seeds_and_accepts(self):
+        self.assertEqual(self.exercise(95), 6)
+        self.assertEqual(self.exercise(97), 4)
+
+    def test_incomplete_notebook_fails(self):
+        with self.assertRaisesRegex(RuntimeError, "慣れる"):
+            self.exercise(97, missing=True)
+
+
 class DevicePlans(unittest.TestCase):
     def test_u6_retake_is_explicit_and_only_fifty_gets_ten_minutes(self):
         opts = {"mode": "android-test", "android_scope": "u6"}
