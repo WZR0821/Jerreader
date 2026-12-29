@@ -1883,8 +1883,18 @@ final class LibraryBackupServiceTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: original.url), bytes)
             let latest = try await vault.createBackup(context: next.mainContext,
                 options: split ? LibraryBackupOptions(scopes: [.reading, .learning]) : .full, kind: .automatic)
+            let ordered = try await vault.listBackups()
+            XCTAssertEqual(ordered.map { $0.url.lastPathComponent },
+                           [latest, part, original].map { $0.url.lastPathComponent })
+            let seconds = ordered.map { Int($0.createdAt.timeIntervalSince1970) }
+            let writes = try ordered.map { info in
+                try XCTUnwrap(info.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+                    .timeIntervalSince1970
+            }
             let result = try await vault.prune(using: limits)
             let remaining = try await vault.listBackups()
+            XCTAssertEqual(remaining.first?.url.lastPathComponent, latest.url.lastPathComponent)
+            print("PRUNE-ORDER \(name) manifest=\(seconds) modified=\(writes) latest=\(files.fileExists(atPath: latest.url.path))")
             XCTAssertEqual(remaining.count, split ? 2 : 3)
             XCTAssertEqual(result.removedCount, split ? 1 : 0)
             XCTAssertEqual(result.protectedCount, split ? 0 : 1)
@@ -1942,9 +1952,10 @@ final class LibraryBackupServiceTests: XCTestCase {
             let first = try await vault.createBackup(context: context, options: LibraryBackupOptions(scopes: old), kind: .manual)
             let saved = try Data(contentsOf: first.url)
             for i in 1...3 {
-                _ = try await vault.createBackup(context: context, options: LibraryBackupOptions(scopes: new),
-                                                 kind: i == 1 ? .manual : .automatic)
+                let latest = try await vault.createBackup(context: context, options: LibraryBackupOptions(scopes: new),
+                                                          kind: i == 1 ? .manual : .automatic)
                 let result = try await vault.prune(using: limits)
+                XCTAssertTrue(FileManager.default.fileExists(atPath: latest.url.path))
                 if i >= 2 { XCTAssertEqual(result.protectedCount, 1) }
                 XCTAssertEqual(try Data(contentsOf: first.url), saved)
             }
@@ -1964,7 +1975,7 @@ final class LibraryBackupServiceTests: XCTestCase {
             let words = try check.fetch(FetchDescriptor<WordLookupRecord>())
             XCTAssertEqual(words.map(\.surfaceForm), ["moon"])
             XCTAssertEqual(WordReviewState.decode(words.first?.reviewData), review)
-            print("SCOPE-QA \(name) limit=2 kept=3 archive=unchanged books=1 bookmarks=1 notes=1 words=1 reviews=1")
+            print("SCOPE-QA \(name) limit=2 kept=\(listed.count) archive=unchanged books=1 bookmarks=1 notes=1 words=1 reviews=1")
         }
     }
 

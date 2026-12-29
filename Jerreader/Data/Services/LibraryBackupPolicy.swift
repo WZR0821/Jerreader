@@ -675,7 +675,7 @@ struct LibraryBackupVault: @unchecked Sendable {
         do {
             urls = try FileManager.default.contentsOfDirectory(
                   at: directory,
-                  includingPropertiesForKeys: [.fileSizeKey],
+                  includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
                   options: []
               )
         } catch {
@@ -697,13 +697,19 @@ struct LibraryBackupVault: @unchecked Sendable {
             rootDirectoryURL: libraryRootDirectoryURL,
             defaults: defaults
         )
-        var results: [LibraryBackupArchiveInfo] = []
+        var results: [(info: LibraryBackupArchiveInfo, written: Date)] = []
         for url in urls where url.pathExtension == LibraryBackupService.fileExtension {
             if let info = try? await service.inspectArchive(at: url) {
-                results.append(info)
+                let written = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                results.append((info, written ?? info.createdAt))
             }
         }
-        return results.sorted { $0.createdAt > $1.createdAt }
+        // The manifest stores whole seconds. Within one second the pruner
+        // must not mistake the just-written backup for the oldest one.
+        return results.sorted {
+            if $0.info.createdAt == $1.info.createdAt { return $0.written > $1.written }
+            return $0.info.createdAt > $1.info.createdAt
+        }.map { $0.info }
     }
 
     @MainActor
