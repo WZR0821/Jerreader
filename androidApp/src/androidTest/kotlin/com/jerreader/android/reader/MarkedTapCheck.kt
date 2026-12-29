@@ -118,6 +118,16 @@ internal suspend fun checkMarkedTap(
 // Select these two classes in order and in separate instrumentation processes.
 // Running the ordinary reader suites in one process must not depend on a restart.
 class RestoredNoteFirstLaunchTest {
+    @Test fun mergedSourcesIntoExistingHistoriesAndLaterFields() {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val folder = File(runner.targetContext.cacheDir, "restored-source-test").apply { check(mkdirs() || isDirectory) }
+        val test = com.jerreader.android.backup.LearningBackupRoundTripTest()
+        test.setUp()
+        try { test.mergedSourcesIntoExistingHistoriesAndLaterFields(folder) } finally { test.tearDown() }
+        val pid = android.os.Process.myPid()
+        File(folder, "pid").writeText(pid.toString())
+        runner.sendStatus(2, Bundle().apply { putString("history", "DISK-11 write pid=$pid") })
+    }
     @Test fun independentEpubNotesAB() = ReaderWindowTest().epubNote(false, "AB")
     @Test fun independentEpubNotesBA() = ReaderWindowTest().epubNote(false, "BA")
     @Test fun independentPdfNotesAB() = ReaderPdfTapTranslationTest().pdfNote(false, "AB")
@@ -127,6 +137,29 @@ class RestoredNoteFirstLaunchTest {
 }
 
 class RestoredNoteFreshProcessTest {
+    @Test fun readRestoredSourcesInFreshProcess() = runBlocking<Unit> {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val context = runner.targetContext
+        val folder = File(context.cacheDir, "restored-source-test")
+        val before = File(folder, "pid").readText().toInt()
+        val pid = android.os.Process.myPid()
+        check(pid != before)
+        for (i in 0..3) {
+            val path = File(folder, "db-$i.sqlite")
+            check(path.isFile)
+            val db = androidx.room.Room.databaseBuilder(context,
+                com.jerreader.android.data.JerreaderDatabase::class.java, path.absolutePath).build()
+            try {
+                val count = db.learningDao().allWords().single().lookupCount
+                val seen = db.learningDao().allEncounters().single().seenCount
+                check(count == 11 && seen == 11)
+                runner.sendStatus(2, Bundle().apply {
+                    putString("history", "DISK-11 read pid=$pid previous=$before plan=$i lookup=$count seen=$seen")
+                })
+            } finally { db.close() }
+        }
+        folder.deleteRecursively()
+    }
     @Test fun independentEpubNotesAB() = ReaderWindowTest().epubNote(true, "AB")
     @Test fun independentEpubNotesBA() = ReaderWindowTest().epubNote(true, "BA")
     @Test fun independentPdfNotesAB() = ReaderPdfTapTranslationTest().pdfNote(true, "AB")

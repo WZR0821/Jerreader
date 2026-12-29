@@ -603,7 +603,9 @@ class LearningBackupRoundTripTest {
         }
     }
 
-    @Test fun mergedSourcesIntoExistingHistoriesAndLaterFields() = runBlocking<Unit> {
+    // Only the dedicated two-process test uses these stores. Room closes before
+    // the process marker is consumed by the second instrumentation invocation.
+    internal fun mergedSourcesIntoExistingHistoriesAndLaterFields(persistent: File) = runBlocking<Unit> {
         val scopes = setOf(LibraryBackupScope.LEARNING)
         val files = mutableMapOf<String, File>()
         val picture = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888)
@@ -649,7 +651,7 @@ class LearningBackupRoundTripTest {
         val plans = listOf(listOf("joined"), listOf("A1","joined"), listOf("B1","joined"), listOf("B10","joined"),
             listOf("A1","B1","A10"), listOf("A10","B1","A1"), listOf("B1","equal"), listOf("B1","B10"))
         for ((i, plan) in plans.withIndex()) {
-            val disk = File(root, "db-$i.sqlite")
+            val disk = File(if (i < 4) persistent else root, "db-$i.sqlite")
             var target = side("read-$i", disk = disk)
             val expected = when (i) { 6 -> 1; 7 -> 10; else -> 11 }
             var id: String? = null
@@ -660,6 +662,7 @@ class LearningBackupRoundTripTest {
                 }
                 if (stage == "export") {
                     val again = snapshot(target, scopes)
+                    target.database.close()
                     target = side("fresh-$i")
                     target.service.restore(Uri.fromFile(again))
                 }
