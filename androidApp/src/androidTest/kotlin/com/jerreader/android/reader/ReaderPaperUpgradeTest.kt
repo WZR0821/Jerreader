@@ -32,7 +32,13 @@ class ReaderPaperUpgradeTest {
     private fun paper(level: Int, index: Int) = ReaderPaper(level = level,
         plain = 63 + 5 * level + index, blurred = 31 + 6 * level + index)
 
-    @Test fun persistentReaderPaper() = checkStoredPaper(false)
+    @Test fun persistentReaderPaper() {
+        val args = InstrumentationRegistry.getArguments()
+        args.getString("installedPaperLevel")?.let {
+            return checkInstalledPaper(it.toInt(), checkNotNull(args.getString("paperPhase")))
+        }
+        checkStoredPaper(false)
+    }
 
     internal fun checkStoredPaper(reopen: Boolean) {
         @Suppress("DEPRECATION")

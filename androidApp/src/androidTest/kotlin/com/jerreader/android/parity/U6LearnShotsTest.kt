@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.getOrNull
 import com.jerreader.android.ui.learningListStateKey
 import com.jerreader.android.ui.interfaceDensity
+import com.jerreader.android.ui.learningSourceOpener
 import com.jerreader.android.data.PersonalCardNote
 import com.jerreader.android.data.LearningLink
 import android.content.Intent
@@ -526,6 +527,88 @@ class U6LearnShotsTest : U6ShotsCase() {
     // The managed large-font selector makes the safe runner set 1.5 before launch.
     @Test fun largeDarkLearningPages() = dockGeometry(true)
 
+    @Test fun grammarKeyboardActions() = grammarKeyboard(false)
+
+    // This selector uses the runner's existing 1.5 system font preset.
+    @Test fun contextualLargeFont() = grammarKeyboard(true)
+
+    private fun grammarKeyboard(large: Boolean) = eachAppearance(large) {
+        val scale = instrumentation.targetContext.resources.configuration.fontScale
+        check(kotlin.math.abs(scale - if (large) 1.5f else 1f) < .02f)
+        val previous = learningSourceOpener
+        try {
+            for (keyboard in listOf(true, false)) {
+                val mode = if (keyboard) "ime" else "closed"
+                for ((i, action) in listOf("回到原书原句", "编辑", "删除").withIndex()) {
+                    // Start each tap from the same focused search, independent of
+                    // whether showing a sheet or a confirmation dismissed the IME.
+                    var book = ""
+                    var location = ""
+                    open("词句本") {
+                        val dao = database.learningDao()
+                        val source = dao.allGrammarNotes().first { it.bookId != null && it.locatorJson != null }
+                        book = checkNotNull(source.bookId)
+                        location = checkNotNull(source.locatorJson)
+                        repeat(16) { n ->
+                            dao.upsertGrammarNote(source.copy(id = "audit-grammar-$n", title = "检验语法 $n",
+                                sentence = "雨が降ったら。", explanation = "条件表达", tags = "练习",
+                                locatorJson = if (n == 15) location else null, updatedAt = 1000L - n))
+                        }
+                    }
+                    check(tap("语法") && enter("检验语法"))
+                    check(waitUntil(6) { imeBottom() > 0 && nodes.findNode { it.isEditable && it.isFocused } != null })
+                    if (!keyboard) {
+                        back()
+                        check(waitUntil(6) { imeBottom() == 0 })
+                    }
+                    val label = "grammar-$mode-$i"
+                    val card = measureList(label, keyboard)
+                    var button: Rect? = null
+                    nodes.findNode { node ->
+                        if (node.isVisibleToUser && (node.text?.toString() == action || node.contentDescription?.toString() == action)) {
+                            clickable(node)?.takeIf { it.isEnabled }?.let {
+                                val rect = bounds(it)
+                                if (rect.top >= card.first - 1 && rect.bottom <= card.second + 1 && !rect.isEmpty) button = rect
+                            }
+                        }
+                        false
+                    }
+                    val rect = checkNotNull(button) { "$label missing $action in $card" }
+                    val screen = instrumentation.targetContext.resources.displayMetrics
+                    check(rect.top >= 0 && rect.bottom <= screen.heightPixels - imeBottom() &&
+                        rect.left >= 0 && rect.right <= screen.widthPixels)
+                    check((imeBottom() > 0) == keyboard)
+                    val opened = java.util.concurrent.atomic.AtomicBoolean(false)
+                    learningSourceOpener = { _, _, id, locator, _ ->
+                        opened.set(id == book && locator == location)
+                        true
+                    }
+                    val down = SystemClock.uptimeMillis()
+                    for (type in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), type,
+                            rect.exactCenterX(), rect.exactCenterY(), 0)
+                        event.source = InputDevice.SOURCE_TOUCHSCREEN
+                        try { check(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+                    }
+                    when (action) {
+                        "回到原书原句" -> check(waitUntil(5) { opened.get() })
+                        "编辑" -> check(waitFor("保存语法") && containing("检验语法 15") != null)
+                        "删除" -> check(waitFor("删除这条语法收藏？"))
+                    }
+                    if (i != 0) {
+                        shot("N", "grammar-action", "$mode-$i", darkToo = true)
+                        check(tap("取消"))
+                    }
+                    instrumentation.sendStatus(2, Bundle().apply {
+                        putString("grammarAction", "$label font=$scale card=$card action=$action bounds=$rect tapped=true")
+                    })
+                }
+            }
+        } finally {
+            learningSourceOpener = previous
+        }
+    }
+
     private fun dockGeometry(large: Boolean) = eachAppearance(large) {
         val scale = instrumentation.targetContext.resources.configuration.fontScale
         check((scale > 1.3f) == large) { "fontScale=$scale" }
@@ -616,7 +699,7 @@ class U6LearnShotsTest : U6ShotsCase() {
         instrumentation.sendStatus(2, Bundle().apply { putString("jerreaderReviewScroll", "$actual/$max") })
     }
 
-    private fun measureList(label: String, keyboard: Boolean) {
+    private fun measureList(label: String, keyboard: Boolean): Pair<Float, Float> {
         var node: SemanticsNode? = null
         fun visit(item: SemanticsNode) {
             if (item.config.getOrNull(learningListStateKey) != null && !item.boundsInWindow.isEmpty) node = item
@@ -639,6 +722,7 @@ class U6LearnShotsTest : U6ShotsCase() {
         val ime = imeBottom()
         check((ime > 0) == keyboard) { "$label ime=$ime" }
         var result = ""
+        var lastBounds = 0f to 0f
         checkNotNull(scenario).onActivity { activity ->
             val layout = list.layoutInfo
             val last = layout.visibleItemsInfo.last()
@@ -646,6 +730,10 @@ class U6LearnShotsTest : U6ShotsCase() {
             val screen = activity.window.decorView.height
             val density = activity.interfaceDensity
             val bottom = target.boundsInWindow.top + last.offset + last.size - layout.viewportStartOffset
+            lastBounds = bottom - last.size to bottom
+            if (label.startsWith("grammar-")) {
+                check(last.key == "audit-grammar-15" && list.canScrollBackward)
+            }
             val gap = (screen - bottom - ime) / density
             val endInset = layout.afterContentPadding / density
             val navigation = activity.window.decorView.rootWindowInsets
@@ -662,6 +750,7 @@ class U6LearnShotsTest : U6ShotsCase() {
         }
         instrumentation.sendStatus(2, Bundle().apply { putString("jerreaderDock", result) })
         shot("L", "audit-dock", label, darkToo = true)
+        return lastBounds
     }
 
     @Test

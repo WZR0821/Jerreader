@@ -83,7 +83,7 @@ fun GrammarNotebookScreen(graph: AppGraph) {
     // Empty, the guidance moves onto the empty card instead of lying on the scene.
     val bare = search.isEmpty() && filtered.isEmpty() && visible.isEmpty()
     val guidance = "在解析结果中保存已有解释，可在这里编辑标题、语言、解释和标签。"
-    LearningPage {
+    LearningPage(Modifier.imePadding(), bottomPadding = com.jerreader.shared.ui.LocalDockClearance.current) {
         // Keep the first visible key when the asynchronous note list arrives.
         // Inserting an item above "search" would leave the guidance offscreen.
         item(key = "search") {

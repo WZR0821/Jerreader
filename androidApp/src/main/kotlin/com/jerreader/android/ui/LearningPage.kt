@@ -89,6 +89,7 @@ import kotlinx.coroutines.delay
 fun LearningPage(
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
+    bottomPadding: Dp = maxOf(25.dp, com.jerreader.shared.ui.LocalDockClearance.current),
     content: LazyListScope.() -> Unit
 ) {
     LearningTypography {
@@ -96,7 +97,7 @@ fun LearningPage(
             LazyColumn(
                 Modifier.widthIn(max = 720.dp).fillMaxSize().measureLearningList(state),
                 state = state,
-                contentPadding = PaddingValues(start = 20.dp, top = 16.dp, end = 20.dp, bottom = maxOf(25.dp, com.jerreader.shared.ui.LocalDockClearance.current)),
+                contentPadding = PaddingValues(start = 20.dp, top = 16.dp, end = 20.dp, bottom = bottomPadding),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 content = content
             )
