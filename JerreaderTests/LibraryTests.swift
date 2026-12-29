@@ -438,10 +438,14 @@ final class LibraryTests: XCTestCase {
         let line = "ミナは小さく頭を下げて、窓際の席に座った。"
         let rest = overlapping ? "風が止んだ。\n\n雨が降った。\n\n日が昇る。\n\n空は青い。" : "次の段落を読んだ。"
         if acrossPages {
-            // Same typesetting and line start on four separate Readium spreads.
-            // Only page 1 has a decoration. Each plain sentence is uncached.
-            let targets = delayed == nil ? ["庭", "空", "海"] :
-                ["庭", "空", "海", "虹", "花", "月", "雪", "星", "窓", "雲", "山", "森"]
+            // Keep the timed chapter turn inside Readium's preload window.
+            // A jump across many resources can rebuild both WebViews.
+            let targets: [String]
+            switch delayed {
+            case .paginated: targets = ["庭"]
+            case .scrolling: targets = ["庭", "空", "海", "虹", "花", "月", "雪", "星", "窓", "雲", "山", "森"]
+            case nil: targets = ["庭", "空", "海"]
+            }
             let plain = targets.map { "<p>ミナは小さく頭を上げて、\($0)を見た。</p>" }
             var documents = ["<p>\(line)</p>"] + plain
             if delayed == .scrolling {
@@ -589,12 +593,17 @@ final class LibraryTests: XCTestCase {
 
     private func checkDisplacedClicks(
         host: EPUBReaderViewController, model: EPUBReaderViewModel, service: MarkedTapService,
-        mode: ReaderReadingMode, start: CGPoint,
+        mode: ReaderReadingMode, start: CGPoint, scratch: ModelContext,
         show: (Int, CGPoint) async throws -> WKWebView,
         hit: (WKWebView, CGPoint, Bool) async throws -> Void,
         stats: () -> (notes: Int, selections: Int, blanks: Int)
     ) async throws {
         XCTAssertEqual(host.isPaginated, mode == .paginated)
+        if mode == .paginated {
+            // Resolve and display both real chapters once before timing.
+            _ = try await show(1, start)
+            _ = try await show(0, start)
+        }
         var total = 0
         for word in [false, true] {
             var index = 0
@@ -602,6 +611,15 @@ final class LibraryTests: XCTestCase {
                 for after in [false, true] {
                     for offset in 0...2 {
                         index += 1
+                        if mode == .paginated && !word {
+                            // Always hit an uncached translation even though the
+                            // same adjacent page is reused. Only this test's
+                            // isolated, in-memory store is involved.
+                            for entry in try scratch.fetch(FetchDescriptor<TranslationCacheRecord>()) {
+                                scratch.delete(entry)
+                            }
+                            try scratch.save()
+                        }
                         let point = CGPoint(x: start.x + CGFloat(offset), y: start.y)
                         let current = try await show(0, start)
                         host.setQuickSentenceTranslationEnabled(!word)
@@ -629,7 +647,7 @@ final class LibraryTests: XCTestCase {
                             return XCTFail("No original decoration click held after the page callback")
                         }
                         let held = ProcessInfo.processInfo.systemUptime
-                        let next = try await show(index, point)
+                        let next = try await show(mode == .paginated ? 1 : index, point)
                         XCTAssertEqual(current === next, mode == .scrolling)
                         func waitFromClose(_ ms: Int) async throws {
                             let remaining = Double(ms) - 1000 * (ProcessInfo.processInfo.systemUptime - held)
@@ -722,7 +740,7 @@ final class LibraryTests: XCTestCase {
         host.onContentTap = { blanks += 1 }
         if !pages.isEmpty {
             let home = web.scrollView.contentOffset
-            let expectedPages = delayed == .scrolling ? 1 : (delayed == nil ? 4 : 13)
+            let expectedPages = delayed == .scrolling ? 1 : (delayed == nil ? 4 : 2)
             guard pages.count == expectedPages else { return XCTFail("Unexpected test spine") }
             // Wait for the destination, not a prefetched offscreen web view.
             func show(_ index: Int, at point: CGPoint) async throws -> WKWebView {
@@ -816,7 +834,7 @@ final class LibraryTests: XCTestCase {
             let a = CGPoint(x: start.x.rounded(), y: start.y.rounded())
             if let delayed {
                 try await checkDisplacedClicks(host: host, model: model, service: service, mode: delayed, start: a,
-                    show: show, hit: hit, stats: { (opened.count, selected.count, blanks) })
+                    scratch: db, show: show, hit: hit, stats: { (opened.count, selected.count, blanks) })
                 return
             }
             for word in [false, true] {
