@@ -8,6 +8,39 @@ import UniformTypeIdentifiers
 import XCTest
 @testable import Jerreader
 
+#if DEBUG
+private final class RestoreDigestProbe: @unchecked Sendable {
+    struct Sample {
+        var bytes = 0, chunks = 0, main = 0, responsive = 0, lastBeat = 0
+        var start = ProcessInfo.processInfo.systemUptime, last = 0.0
+    }
+    private var samples: [URL: Sample] = [:]
+    private let lock = NSLock()
+
+    func chunk(_ url: URL, _ bytes: Int, _ main: Bool) {
+        let index = lock.withLock {
+            var sample = samples[url] ?? Sample()
+            sample.bytes += bytes
+            if sample.lastBeat == sample.chunks && sample.chunks > 0 { sample.responsive += 1 }
+            sample.chunks += 1
+            sample.main += main ? 1 : 0
+            sample.last = ProcessInfo.processInfo.systemUptime
+            samples[url] = sample
+            return sample.chunks
+        }
+        // Count a heartbeat only if the main queue ran it before another
+        // chunk of this file was hashed. Never block or delay the worker.
+        DispatchQueue.main.async {
+            self.lock.withLock {
+                self.samples[url]?.lastBeat = index
+            }
+        }
+    }
+
+    func snapshot() -> [URL: Sample] { lock.withLock { samples } }
+}
+#endif
+
 @MainActor
 final class LibraryBackupServiceTests: XCTestCase {
     func testAnUnknownStorefrontFallsBackButAMissingPreferenceKeepsTheCurrentTheme() {
@@ -569,6 +602,261 @@ final class LibraryBackupServiceTests: XCTestCase {
             XCTAssertFalse(text.contains("删除"))
         }
     }
+
+    func testConvertedComicRestore() async throws { try await exerciseConverted("epub") }
+    func testScreenshotComicRestore() async throws { try await exerciseConverted("screenshot") }
+    func testPhotoComicRestore() async throws { try await exerciseConverted("photo") }
+    func testConvertedTXTRestore() async throws { try await exerciseConverted("txt") }
+    func testConvertedDOCXRestore() async throws { try await exerciseConverted("docx") }
+
+    private func exerciseConverted(_ kind: String) async throws {
+        let root = temporaryDirectory()
+        let defaults = isolatedDefaults()
+        defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
+        let books = try LibraryPaths.prepareDirectories(rootDirectoryURL: root).books
+        let importer = EPUBImportService(rootDirectoryURL: root)
+        let store = ScreenshotComicStore(rootDirectoryURL: root)
+        func picture(_ index: Int) throws -> ScreenshotPreparedPicture {
+            let url = root.appendingPathComponent("image-\(index).png")
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 340, height: 540), format: format)
+            try image.pngData { c in
+                UIColor.white.setFill()
+                c.fill(CGRect(x: 0, y: 0, width: 340, height: 540))
+                UIColor.blue.setFill()
+                for y in stride(from: 10, to: 500, by: 54) {
+                    c.fill(CGRect(x: (y + index * 67) % 205, y: y, width: 128, height: 35))
+                }
+            }.write(to: url)
+            return try ScreenshotComicPipeline.prepare(ScreenshotSourcePicture(
+                fileURL: url, fileName: url.lastPathComponent, selectionIndex: index
+            ))
+        }
+        let book: BookRecord
+        if let source = ScreenshotComicSource(rawValue: kind) {
+            let created = try await importer.writeScreenshotComic(
+                try (0 ..< 3).map(picture), webtoon: false, title: kind, language: "ja",
+                direction: .rightToLeft, source: source
+            )
+            book = BookRecord(title: kind, author: "", sourceFormat: BookFormat.comic.rawValue,
+                              localFileName: created.archive.localFileName,
+                              coverFileName: created.archive.coverFileName,
+                              fileFingerprint: ScreenshotComicMarker.newFingerprint(source: source))
+            XCTAssertEqual(created.addedPages, 3)
+            XCTAssertTrue(store.save(created.record, for: book.id))
+        } else {
+            let url = root.appendingPathComponent("生成书.\(kind)")
+            switch kind {
+            case "epub":
+                try await writeBackupComicEPUB(to: url, pages: 3)
+            case "txt":
+                try "第一章　朝\n\n窓の外には雨が降っていた。".write(to: url, atomically: true, encoding: .utf8)
+            default:
+                let xml = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body><w:p><w:r><w:t>窓の外には雨が降っていた。</w:t></w:r></w:p></w:body></w:document>
+                """
+                try await createArchive(at: url, entries: ["word/document.xml": Data(xml.utf8)])
+            }
+            let item = try await importer.importBook(from: url, existingFingerprints: [], asComic: kind == "epub")
+            book = BookRecord(title: item.title, author: item.author, language: item.language,
+                              sourceFormat: item.sourceFormat.rawValue, localFileName: item.localFileName,
+                              coverFileName: item.coverFileName, fileFingerprint: item.fileFingerprint)
+            XCTAssertEqual(item.sourceFormat, kind == "epub" ? .comic : (kind == "txt" ? .text : .docx))
+        }
+        let container = try makeContainer()
+        let context = container.mainContext
+        context.insert(book)
+        try context.save()
+        let bytes = try Data(contentsOf: books.appendingPathComponent(book.localFileName))
+        XCTAssertNotEqual(EPUBImportService.sha256Hex(bytes), book.fileFingerprint)
+        let archive = root.appendingPathComponent("old." + LibraryBackupService.fileExtension)
+        let service = LibraryBackupService(rootDirectoryURL: root, defaults: defaults)
+        _ = try await service.exportArchive(context: context, to: archive, options: .full)
+
+        func read(_ item: BookRecord) async throws -> [String] {
+            let service = EPUBPublicationService(rootDirectoryURL: root)
+            let pub = try await service.open(book: item)
+            defer { pub.close(); service.finishBookFileAccess() }
+            var locators: [String] = []
+            for link in pub.readingOrder {
+                let data = await ComicEPUBInspector.data(of: pub, link: link)
+                XCTAssertFalse(try XCTUnwrap(data).isEmpty)
+                let locator = Locator(href: link.url(), mediaType: link.mediaType ?? .xhtml, title: kind,
+                                      locations: .init(progression: 0.63, totalProgression: 0.63))
+                locators.append(try XCTUnwrap(locator.readerJSONString))
+            }
+            return locators
+        }
+        let pages = try await read(book)
+        let json = try XCTUnwrap(pages.first)
+        if book.format == .comic { XCTAssertEqual(pages.count, 3) }
+        book.lastReadProgress = 0.63
+        book.lastReadLocatorJSON = json
+        book.lastOpenedAt = Date()
+        let bookmark = ReadingBookmarkRecord(bookmarkKey: "local", bookID: book.id, bookTitle: book.title,
+            locatorJSON: json, chapterTitle: kind, progress: 0.63)
+        let note = ReadingAnnotationRecord(annotationKey: "note", bookID: book.id, bookTitle: book.title,
+            locatorJSON: json, selectedText: "雨", noteText: "备份之后", chapterTitle: kind, progress: 0.63)
+        context.insert(bookmark)
+        context.insert(note)
+        try context.save()
+
+        for mode in ["missing", "damaged", "healthy"] {
+            let before = books.appendingPathComponent(book.localFileName)
+            if mode == "missing" { try FileManager.default.removeItem(at: before) }
+            if mode == "damaged" {
+                // Keep ZIP signature and the first entries, lose the central directory.
+                try bytes.prefix(bytes.count / 2).write(to: before, options: .atomic)
+            }
+            let previous = mode == "missing" ? nil : try Data(contentsOf: before)
+            let time = try? before.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            _ = try await service.importArchive(from: archive, context: context)
+            let verify = ModelContext(container)
+            let rows = try verify.fetch(FetchDescriptor<BookRecord>())
+            XCTAssertEqual(rows.map(\.id), [book.id])
+            let row = try XCTUnwrap(rows.first)
+            let after = books.appendingPathComponent(row.localFileName)
+            XCTAssertEqual(after == before, mode == "healthy")
+            XCTAssertEqual(row.lastReadProgress, 0.63)
+            XCTAssertEqual(row.lastReadLocatorJSON, json)
+            XCTAssertEqual(try verify.fetch(FetchDescriptor<ReadingBookmarkRecord>()).map(\.id), [bookmark.id])
+            let notes = try verify.fetch(FetchDescriptor<ReadingAnnotationRecord>())
+            XCTAssertEqual(notes.map(\.id), [note.id])
+            XCTAssertEqual(notes.first?.noteText, "备份之后")
+            let modified = try after.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            let reopened = try await read(row)
+            XCTAssertEqual(reopened.count, pages.count)
+            XCTAssertEqual(try Data(contentsOf: after), bytes)
+            XCTAssertEqual(try after.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, modified)
+            if let previous {
+                XCTAssertEqual(try Data(contentsOf: before), previous)
+                XCTAssertEqual(try before.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, time)
+            }
+            print("REPAIR-QA \(kind) \(mode) links=\(reopened.count) progress=\(row.lastReadProgress) notes=\(notes.count)")
+        }
+        if let source = ScreenshotComicSource(rawValue: kind) {
+            let target = try await importer.screenshotComicAppendTarget(
+                localFileName: book.localFileName, record: store.record(for: book.id)
+            )
+            let newer = try await importer.writeScreenshotComic(
+                [try picture(3)], webtoon: false, title: kind, language: "ja",
+                direction: .rightToLeft, source: source, appendingTo: target
+            )
+            XCTAssertTrue(store.save(newer.record, for: book.id))
+            book.localFileName = newer.archive.localFileName
+            try context.save()
+            let path = books.appendingPathComponent(book.localFileName)
+            let payload = try Data(contentsOf: path)
+            let time = try path.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            XCTAssertNotEqual(payload, bytes)
+            _ = try await service.importArchive(from: archive, context: context)
+            XCTAssertEqual(book.localFileName, newer.archive.localFileName)
+            let kept = try await read(book)
+            XCTAssertEqual(kept.count, 4)
+            XCTAssertEqual(store.record(for: book.id)?.pages.count, 4)
+            XCTAssertEqual(try Data(contentsOf: path), payload)
+            XCTAssertEqual(try path.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, time)
+            print("REPAIR-QA \(kind) newer links=\(kept.count)")
+        }
+    }
+
+    func testRejectedConvertedRepairNamesBookAndRollsBackFiles() async throws {
+        let root = temporaryDirectory()
+        let defaults = isolatedDefaults()
+        defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
+        let books = try LibraryPaths.prepareDirectories(rootDirectoryURL: root).books
+        let source = root.appendingPathComponent("雨天.txt")
+        try "雨の日は家で本を読みます。".write(to: source, atomically: true, encoding: .utf8)
+        let item = try await EPUBImportService(rootDirectoryURL: root).importBook(from: source, existingFingerprints: [])
+        let book = BookRecord(title: "雨天", author: "", sourceFormat: item.sourceFormat.rawValue,
+                              localFileName: item.localFileName, fileFingerprint: item.fileFingerprint)
+        let container = try makeContainer()
+        let db = container.mainContext
+        db.insert(book)
+        try db.save()
+        let path = books.appendingPathComponent(item.localFileName)
+        let service = LibraryBackupService(rootDirectoryURL: root, defaults: defaults)
+        let good = root.appendingPathComponent("good." + LibraryBackupService.fileExtension)
+        let bad = root.appendingPathComponent("bad." + LibraryBackupService.fileExtension)
+        _ = try await service.exportArchive(context: db, to: good, options: .full)
+        let broken = Data("truncated".utf8)
+        try broken.write(to: path, options: .atomic)
+        _ = try await service.exportArchive(context: db, to: bad, options: .full)
+        let before = try FileManager.default.contentsOfDirectory(atPath: books.path).sorted()
+        var reached = false
+        do {
+            _ = try await service.importArchive(from: bad, context: db)
+            XCTFail("A matching digest for an unreadable conversion is insufficient")
+        } catch let error as LibraryBackupError {
+            guard case .unverifiedBook("雨天") = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(error.localizedDescription.contains("雨天"))
+            print("REPAIR-QA warning=\(error.localizedDescription)")
+        }
+        do {
+            _ = try await service.importArchive(from: good, context: db) { _ in
+                reached = true
+                XCTAssertNotEqual(book.localFileName, item.localFileName)
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            XCTFail("The failed save must undo the change of file")
+        } catch LibraryBackupError.storageUnavailable {}
+        XCTAssertTrue(reached)
+        XCTAssertFalse(db.hasChanges)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: books.path).sorted(), before)
+        XCTAssertEqual(book.localFileName, item.localFileName)
+        XCTAssertEqual(try Data(contentsOf: path), broken)
+        _ = try await service.importArchive(from: good, context: db)
+        XCTAssertNotEqual(book.localFileName, item.localFileName)
+        XCTAssertEqual(try Data(contentsOf: path), broken)
+    }
+
+#if DEBUG
+    func testLargeDuplicateBooksHashOffMainWithMainQueueProgress() async throws {
+        let root = temporaryDirectory()
+        let defaults = isolatedDefaults()
+        defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
+        let books = try LibraryPaths.prepareDirectories(rootDirectoryURL: root).books
+        let container = try makeContainer()
+        let db = container.mainContext
+        let size: Int64 = 32 * 1024 * 1024
+        var samples: [(URL, String, Date, Int)] = []
+        for i in 1 ... 3 {
+            let path = books.appendingPathComponent("large-\(i).epub")
+            try await writeVerticalJapaneseEPUB(to: path, uncompressedTestBytes: size)
+            let data = try Data(contentsOf: path)
+            let sha = EPUBImportService.sha256Hex(data)
+            let time = try XCTUnwrap(path.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+            db.insert(BookRecord(title: "large \(i)", author: "", localFileName: path.lastPathComponent, fileFingerprint: sha))
+            samples.append((path, sha, time, data.count))
+        }
+        try db.save()
+        let archive = root.appendingPathComponent("large." + LibraryBackupService.fileExtension)
+        var service = LibraryBackupService(rootDirectoryURL: root, defaults: defaults)
+        _ = try await service.exportArchive(context: db, to: archive, options: LibraryBackupOptions(scopes: [.library]))
+        let probe = RestoreDigestProbe()
+        service.digestChunkObserver = { probe.chunk($0, $1, $2) }
+        _ = try await service.importArchive(from: archive, context: db)
+        let stats = probe.snapshot()
+        let names = Set(try db.fetch(FetchDescriptor<BookRecord>()).map(\.localFileName))
+        XCTAssertEqual(stats.count, 6)
+        XCTAssertEqual(stats.values.reduce(0) { $0 + $1.bytes }, 2 * samples.reduce(0) { $0 + $1.3 })
+        for (path, stat) in stats {
+            print("DIGEST-QA \(path.lastPathComponent) bytes=\(stat.bytes) chunks=\(stat.chunks) main=\(stat.main) mainBetweenChunks=\(stat.responsive) ms=\(Int(1000 * (stat.last - stat.start)))")
+            XCTAssertGreaterThanOrEqual(stat.bytes, Int(size))
+            XCTAssertEqual(stat.main, 0)
+            XCTAssertGreaterThan(stat.responsive, 0)
+        }
+        for (path, sha, time, count) in samples {
+            XCTAssertTrue(names.contains(path.lastPathComponent))
+            XCTAssertEqual(stats[path]?.bytes, count)
+            XCTAssertEqual(EPUBImportService.sha256Hex(try Data(contentsOf: path)), sha)
+            XCTAssertEqual(try path.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, time)
+        }
+    }
+#endif
 
     func testExportRefusesMissingRequiredPublication() async throws {
         let workspace = temporaryDirectory()

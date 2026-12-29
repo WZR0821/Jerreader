@@ -1,5 +1,7 @@
 import CryptoKit
 import Foundation
+import ImageIO
+@preconcurrency import ReadiumShared
 import ReadiumZIPFoundation
 import SwiftData
 
@@ -10,6 +12,7 @@ enum LibraryBackupError: LocalizedError {
     case incompatibleArchive
     case invalidSelection
     case missingBookFile(String)
+    case unverifiedBook(String)
     case archiveEntryTooLarge
     case storageUnavailable
     case backupFolderUnavailable
@@ -28,6 +31,8 @@ enum LibraryBackupError: LocalizedError {
             return "请至少选择一项要备份的内容。"
         case let .missingBookFile(title):
             return "“\(title)”的本地书籍文件已经缺失，无法生成完整备份。"
+        case let .unverifiedBook(title):
+            return "未能安全修复《\(title)》。已保留原书记录和批注，请检查本地副本或改用另一份完好备份。"
         case .archiveEntryTooLarge:
             return "备份中包含异常大的文件，已停止恢复以保护本机存储。"
         case .storageUnavailable:
@@ -39,6 +44,56 @@ enum LibraryBackupError: LocalizedError {
         case .operationInProgress:
             return "另一项备份操作正在进行，请稍后再试。"
         }
+    }
+}
+
+private extension EPUBImportService {
+    /// Conversion produces a ZIP whose digest need not match the input. Check
+    /// its members, then let the production reader resolve the actual spine.
+    func readableConversion(at url: URL, comic: Bool, expectedPages: [String]? = nil) async throws -> Bool {
+        guard fileManager.isReadableFile(atPath: url.path) else { throw BookImportError.inaccessibleFile }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        guard try file.read(upToCount: 4) == Data([0x50, 0x4b, 3, 4]) else { return false }
+        do {
+            let archive = try await Archive(url: url, accessMode: .read)
+            var remaining = UInt64(8 * 1024 * 1024 * 1024)
+            for entry in try await archive.entries() where entry.type != .directory {
+                try Task.checkCancellation()
+                guard entry.type == .file, entry.uncompressedSize <= 300 * 1024 * 1024,
+                      entry.uncompressedSize <= remaining else { throw LibraryBackupError.archiveEntryTooLarge }
+                remaining -= entry.uncompressedSize
+                let crc = try await archive.extract(entry) { _ in }
+                guard crc == entry.checksum else { return false }
+            }
+        } catch is Archive.ArchiveError { return false }
+        let publication: Publication
+        do {
+            publication = try await openPublication(at: url, expectedFormat: comic ? .informalComic : .epub,
+                                                    invalidError: comic ? .invalidComic : .invalidEPUB)
+        } catch BookImportError.invalidComic { return false }
+        catch BookImportError.invalidEPUB { return false }
+        catch BookImportError.unsupportedFormat { return false }
+        defer { publication.close() }
+        guard !publication.readingOrder.isEmpty else { return false }
+        if let expectedPages, expectedPages.count != publication.readingOrder.count { return false }
+        for (index, link) in publication.readingOrder.enumerated() {
+            try Task.checkCancellation()
+            guard let data = await ComicEPUBInspector.data(of: publication, link: link), !data.isEmpty else { return false }
+            if comic {
+                if let expectedPages, Self.sha256Hex(data) != expectedPages[index] { return false }
+                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                      CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                          kCGImageSourceCreateThumbnailFromImageAlways: true,
+                          kCGImageSourceThumbnailMaxPixelSize: 32
+                      ] as CFDictionary) != nil else { return false }
+            } else {
+                let parser = XMLParser(data: data)
+                parser.shouldResolveExternalEntities = false
+                guard parser.parse() else { return false }
+            }
+        }
+        return true
     }
 }
 
@@ -147,6 +202,9 @@ struct LibraryBackupService: @unchecked Sendable {
     private let media: LearningMediaStore
 
     private var fileManager: FileManager { .default }
+#if DEBUG
+    var digestChunkObserver: (@Sendable (URL, Int, Bool) -> Void)?
+#endif
 
     init(
         rootDirectoryURL: URL? = nil,
@@ -479,6 +537,7 @@ struct LibraryBackupService: @unchecked Sendable {
         defer { try? fileManager.removeItem(at: stagingRoot) }
 
         var movedURLs: [URL] = []
+        var repairs: [PendingRepair] = []
         do {
             try fileManager.createDirectory(
                 at: stagingRoot,
@@ -559,23 +618,16 @@ struct LibraryBackupService: @unchecked Sendable {
                     if needsImport {
                         records.books[index] = book
                     } else {
-                        // Missing files also need restoring when the shelf row survived.
-                        // A direct import can be verified against the original fingerprint.
-                        // A converted book's source hash does not identify the generated copy.
-                        if let local, Self.isSafeLeafName(local.localFileName) {
-                            let current = directories.books.appendingPathComponent(local.localFileName)
-                            let present = fileManager.fileExists(atPath: current.path)
-                            let verifiedOriginal = book.archivedFileSHA256 == local.fileFingerprint
-                            let damaged = try present && verifiedOriginal &&
-                                digest(at: current).sha256 != local.fileFingerprint
-                            if (!present && book.archivedFileSHA256 != nil) || damaged {
-                                let destination = directories.books.appendingPathComponent(restoredBookName)
-                                try fileManager.moveItem(at: stagedBookURL, to: destination)
-                                movedURLs.append(destination)
-                                local.localFileName = restoredBookName
-                            }
+                        // Never hand SwiftData objects to the file worker or mutate
+                        // them while an await could let another import take place.
+                        if let local {
+                            let snapshot = LocalCopy(local)
+                            let repair = try await Task.detached(priority: .utility) { [book] in
+                                try await planRepair(snapshot, from: book, staged: stagedBookURL, books: directories.books)
+                            }.value
+                            if let repair { repairs.append(repair) }
+                            else { try? fileManager.removeItem(at: stagedBookURL) }
                         }
-                        try? fileManager.removeItem(at: stagedBookURL)
                         if let validatedCoverURL {
                             try? fileManager.removeItem(at: validatedCoverURL)
                         }
@@ -642,6 +694,24 @@ struct LibraryBackupService: @unchecked Sendable {
                     record.cropFileName = nil
                 }
             }
+            // No suspension between the final identity check, switching the
+            // shelf references and saving. A failed save removes only our copies.
+            if !repairs.isEmpty {
+                let latest = try context.fetch(FetchDescriptor<BookRecord>())
+                let byID = Dictionary(latest.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                for repair in repairs {
+                    let copy = repair.copy
+                    guard let row = byID[copy.id], !row.isDeleted,
+                          row.fileFingerprint == copy.fingerprint, row.sourceFormat == copy.format,
+                          row.localFileName == copy.name,
+                          try fileVersion(repair.current, title: copy.title) == repair.version
+                    else { throw LibraryBackupError.unverifiedBook(copy.title) }
+                    let destination = directories.books.appendingPathComponent(repair.staged.lastPathComponent)
+                    try fileManager.moveItem(at: repair.staged, to: destination)
+                    movedURLs.append(destination)
+                    row.localFileName = destination.lastPathComponent
+                }
+            }
             try commit(context)
 
             // After the books are in, so each record finds its book; a bad
@@ -702,6 +772,83 @@ struct LibraryBackupService: @unchecked Sendable {
             }
             throw LibraryBackupError.storageUnavailable
         }
+    }
+
+    private struct LocalCopy: Sendable {
+        let id: UUID
+        let title, name, format, fingerprint: String
+
+        @MainActor init(_ row: BookRecord) {
+            id = row.id
+            title = row.title
+            name = row.localFileName
+            format = row.sourceFormat
+            fingerprint = row.fileFingerprint
+        }
+    }
+
+    private struct FileVersion: Equatable, Sendable {
+        let inode, size: UInt64
+        let modified: Date
+    }
+
+    private struct PendingRepair: Sendable {
+        let copy: LocalCopy
+        let current, staged: URL
+        let version: FileVersion?
+    }
+
+    private func fileVersion(_ url: URL, title: String) throws -> FileVersion? {
+        do {
+            let attrs = try fileManager.attributesOfItem(atPath: url.path)
+            guard attrs[.type] as? FileAttributeType == .typeRegular,
+                  let inode = attrs[.systemFileNumber] as? NSNumber,
+                  let size = attrs[.size] as? NSNumber, let modified = attrs[.modificationDate] as? Date
+            else { throw LibraryBackupError.unverifiedBook(title) }
+            return FileVersion(inode: inode.uint64Value, size: size.uint64Value, modified: modified)
+        } catch CocoaError.fileReadNoSuchFile { return nil }
+        catch CocoaError.fileNoSuchFile { return nil }
+        catch { throw LibraryBackupError.unverifiedBook(title) }
+    }
+
+    private func planRepair(
+        _ copy: LocalCopy, from backup: BackupBook, staged: URL, books: URL
+    ) async throws -> PendingRepair? {
+        let uncertain = LibraryBackupError.unverifiedBook(copy.title)
+        guard Self.isSafeLeafName(copy.name) else { throw uncertain }
+        let current = books.appendingPathComponent(copy.name)
+        let version = try fileVersion(current, title: copy.title)
+        let archived = backup.archivedFileSHA256?.lowercased()
+        let direct = archived == copy.fingerprint.lowercased()
+        let type = BookFormat(rawValue: copy.format)
+        let converted = type == .docx || type == .text ||
+            (type == .comic && current.pathExtension.lowercased() == "cbz" && !direct)
+        let importer = EPUBImportService(rootDirectoryURL: rootDirectoryURL)
+        do {
+            if version != nil {
+                // A regenerated book or an appended screenshot comic may be
+                // newer than this archive but still use the same source ID.
+                if converted {
+                    if try await importer.readableConversion(at: current, comic: type == .comic) { return nil }
+                } else {
+                    // Legacy archives have no copy hash. Leave a readable local
+                    // original alone when its own source fingerprint agrees.
+                    let hash = try digest(at: current).sha256
+                    if hash == archived || hash == copy.fingerprint.lowercased() { return nil }
+                    guard direct else { throw uncertain }
+                }
+            }
+            guard archived != nil, current.pathExtension.lowercased() == staged.pathExtension.lowercased()
+            else { throw uncertain }
+            if converted {
+                let savedPages = ScreenshotComicMarker.isScreenshotComic(fileFingerprint: copy.fingerprint)
+                    ? screenshotComicStore().record(for: copy.id)?.pages.map(\.sha256) : nil
+                guard try await importer.readableConversion(
+                    at: staged, comic: type == .comic, expectedPages: savedPages
+                ) else { throw uncertain }
+            }
+        } catch { throw uncertain }
+        return PendingRepair(copy: copy, current: current, staged: staged, version: version)
     }
 
     /// Copies crop files from the archive into the learning media directory.
@@ -1029,7 +1176,7 @@ struct LibraryBackupService: @unchecked Sendable {
         } catch {
             throw LibraryBackupError.archiveUnreadable
         }
-        let value = try digest(at: destinationURL)
+        let value = try await Task.detached(priority: .utility) { try digest(at: destinationURL) }.value
         if let expectedSize, value.size != expectedSize {
             throw LibraryBackupError.archiveUnreadable
         }
@@ -1047,6 +1194,9 @@ struct LibraryBackupService: @unchecked Sendable {
             var hasher = SHA256()
             var size: Int64 = 0
             while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty {
+#if DEBUG
+                digestChunkObserver?(url, data.count, Thread.isMainThread)
+#endif
                 hasher.update(data: data)
                 size += Int64(data.count)
             }

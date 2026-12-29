@@ -316,7 +316,8 @@ final class LibraryTests: XCTestCase {
     // with actual in-memory annotation, translation, and word-window state.
     private func checkMarkedWindows(
         _ surface: any PublicationReaderController, _ book: BookRecord, _ mark: ReadingAnnotationRecord,
-        root: URL, label: String, tap: () async throws -> Void, plain: () async throws -> Void
+        root: URL, label: String, pairedTap: ((Bool, Int) async throws -> Void)? = nil,
+        tap: () async throws -> Void, plain: () async throws -> Void
     ) async throws {
         let suite = "MarkedTap." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -343,11 +344,26 @@ final class LibraryTests: XCTestCase {
         let wired = try XCTUnwrap(model.controller)
         let gated = try XCTUnwrap(surface as? any ReaderWindowTapGated)
         model.wireWindowTapGate(on: surface)
-        surface.onAnnotationActivated = wired.onAnnotationActivated
+        var opened: [UUID] = []
+        let activate = wired.onAnnotationActivated
+        surface.onAnnotationActivated = { id in opened.append(id); activate?(id) }
         var selections = 0
         surface.onSelectedText = { value in selections += 1; wired.onSelectedText?(value) }
-        for prior in ["none", "translation", "word", "close"] {
-            let closeOnly = prior == "close"
+        var cases: [(String, Bool, Bool, Int)] = [("none", false, true, 0)]
+        if pairedTap == nil {
+            cases += [("translation", false, true, 0), ("word", false, true, 0), ("translation", true, true, 0)]
+        } else {
+            for kind in ["translation", "word"] {
+                for close in [true, false] {
+                    for first in [false, true] {
+                        for delay in [0, 300, 800] { cases.append((kind, close, first, delay)) }
+                    }
+                }
+            }
+        }
+        for (number, entry) in cases.enumerated() {
+            let (prior, closeOnly, noteFirst, delay) = entry
+            opened.removeAll()
             gated.windowOutsideTapSetting = { closeOnly ? .closeOnly : .lookupNew }
             surface.setQuickSentenceTranslationEnabled(prior != "word")
             if prior == "word" {
@@ -355,7 +371,7 @@ final class LibraryTests: XCTestCase {
                 XCTAssertNotNil(model.wordWindow)
             } else if prior != "none" {
                 model.requestTranslation(for: ReaderSelectionPayload(
-                    text: "Previous window number \(prior).", locatorJSON: nil, frame: nil))
+                    text: "Previous window number \(number).", locatorJSON: nil, frame: nil))
                 for _ in 0..<80 {
                     if case .success = model.translationState { break }
                     try await Task.sleep(for: .milliseconds(40))
@@ -365,14 +381,16 @@ final class LibraryTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(400))
             XCTAssertEqual(model.isWindowOpen, prior != "none")
             let before = await service.calls
-            try await tap()
+            if let pairedTap, prior != "none" { try await pairedTap(noteFirst, delay) }
+            else { try await tap() }
             try await Task.sleep(for: .milliseconds(850))
             let after = await service.calls
             XCTAssertEqual(model.presentedAnnotationEditor?.annotationID, closeOnly ? nil : mark.id, prior)
+            XCTAssertEqual(opened, closeOnly ? [] : [mark.id], "\(prior) close=\(closeOnly) noteFirst=\(noteFirst) delay=\(delay)")
             XCTAssertFalse(model.isWindowOpen, prior)
             XCTAssertEqual(selections, 0, prior)
             XCTAssertEqual(before, after, prior)
-            print("MARK-QA \(label) prior=\(prior) mark=\(mark.id) editor=\(String(describing: model.presentedAnnotationEditor?.annotationID)) calls=\(before)->\(after) window=\(model.isWindowOpen)")
+            print("MARK-QA \(label) prior=\(prior) close=\(closeOnly) noteFirst=\(noteFirst) delay=\(delay) mark=\(mark.id) opened=\(opened.count) editor=\(String(describing: model.presentedAnnotationEditor?.annotationID)) calls=\(before)->\(after) window=\(model.isWindowOpen) selected=\(selections)")
             model.presentedAnnotationEditor = nil
         }
         try await Task.sleep(for: .milliseconds(400))
@@ -493,7 +511,13 @@ final class LibraryTests: XCTestCase {
                 XCTAssertEqual(blanks, 0, context)
             }
         }
-        try await checkMarkedWindows(host, book, note, root: root, label: "epub") {
+        try await checkMarkedWindows(host, book, note, root: root, label: "epub", pairedTap: { noteFirst, delay in
+            if noteFirst { _ = try await web.evaluateJavaScript(click) }
+            else { host.navigator(host.navigator, didTapAt: point) }
+            if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+            if noteFirst { host.navigator(host.navigator, didTapAt: point) }
+            else { _ = try await web.evaluateJavaScript(click) }
+        }) {
             _ = try await web.evaluateJavaScript(click)
             host.navigator(host.navigator, didTapAt: point)
         } plain: {
@@ -2603,7 +2627,8 @@ func writeVerticalJapaneseEPUB(
     to destinationURL: URL,
     title: String = "縦書きの本",
     repetitions: Int = 1,
-    calibreRoot: Bool = false
+    calibreRoot: Bool = false,
+    uncompressedTestBytes: Int64 = 0
 ) async throws -> URL {
     let rootStyle = calibreRoot
         ? #" style="font-size:1.136rem; writing-mode:vertical-rl; --book-marker:calibre;""#
@@ -2688,10 +2713,22 @@ func writeVerticalJapaneseEPUB(
             return data.subdata(in: start ..< end)
         }
     }
+    if uncompressedTestBytes > 0 {
+        try await archive.addEntry(with: "OEBPS/large-test.bin", type: .file,
+                                   uncompressedSize: uncompressedTestBytes, compressionMethod: .none) { offset, size in
+            Data(repeating: 0x62, count: min(size, Int(uncompressedTestBytes - offset)))
+        }
+    }
     return destinationURL
 }
 
 // MARK: - 2.2.2 comic EPUB import completeness
+
+@MainActor
+func writeBackupComicEPUB(to url: URL, pages: Int) async throws {
+    let images = (0 ..< pages).map { ComicTestImage(path: "p\($0).png", data: comicTestPNG($0 + 20)) }
+    try await writeComicTestEPUB(to: url, documents: images.map { #"<img src="\#($0.path)" alt=""/>"# }, images: images)
+}
 
 /// Image EPUB import (2.2.2 §3): every picture becomes a page in reading
 /// order, layouts a page per picture cannot keep stay with Readium or are

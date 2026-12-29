@@ -73,6 +73,10 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     private var nativeSelectionFallbackStartSequence = 0
     private var nativeSelectionCallbackSequence = 0
     private var hasAnnotationDecorations = false
+    private enum TapSource { case page, decoration }
+    // Readium reports one activation twice, without a shared timestamp. Keep
+    // its owner until the complementary callback or the next physical touch.
+    private var closingTap: TapSource?
     private var quickSentenceTask: Task<Void, Never>?
     private var quickSentenceRequestID: UUID?
     private var quickSentenceHighlightToken: String?
@@ -232,11 +236,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             // Apply the same gesture and close-only rules in both orders.
             guard !selectionGestureGate.shouldSuppressTap(at: ProcessInfo.processInfo.systemUptime) else { return }
             let point = event.point ?? CGPoint(x: event.rect?.midX ?? navigator.view.bounds.midX, y: 0)
-            switch windowTapAction(at: point) {
-            case .closeWindow: onOutsideTapClose?(); return
-            case .none: return
-            default: break
-            }
+            guard !consumeWindowTap(at: point, source: .decoration) else { return }
             // Readium's click is the sole source of note presentations.
             // Its independent pointer callback checks the same rendered hit
             // regions before dispatching any lookup, in either delivery order.
@@ -1202,20 +1202,30 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         // 2.10.0: a window is open (or just closed): the tap goes through the
         // shared arbitration. Away from the window it only closes it, and the
         // same touch neither turns the page, looks up nor toggles the bars.
-        if isWindowOpen?() == true || millisecondsSinceWindowClosed?() != nil {
-            switch windowTapAction(at: point) {
-            case .closeWindow:
-                onOutsideTapClose?()
-                return
-            case .none:
-                return
-            default:
-                break
-            }
-        }
+        guard !consumeWindowTap(at: point, source: .page) else { return }
 
         if ReaderEdgeMode.read() == .full, isPageTurnTap(point) { return }
         startQuickHit(at: point, granularity: isQuickSentenceTranslationEnabled ? .translationUnit : .word)
+    }
+
+    private func consumeWindowTap(at point: CGPoint, source: TapSource) -> Bool {
+        if let owner = closingTap {
+            closingTap = nil
+            if source != owner { return true }
+        }
+        guard source == .decoration || isWindowOpen?() == true || millisecondsSinceWindowClosed?() != nil else {
+            return false
+        }
+        switch windowTapAction(at: point) {
+        case .closeWindow:
+            closingTap = source
+            onOutsideTapClose?()
+            return true
+        case .none:
+            return true
+        default:
+            return false
+        }
     }
 
     /// What `ReaderTapArbitration` says of a tap while a window is open or
@@ -1773,6 +1783,9 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     // Capture the resting page before WebKit accepts a touch. UIKit rounds paging
     // from the left, while vertical-rl is aligned from the right of a short last page.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // This recognizer sees touch-down even for a short tap that never
+        // becomes a long press. A second tap at exactly the same point is new.
+        if gestureRecognizer === nativeSelectionFallbackGesture { closingTap = nil }
         if gestureRecognizer === nativeSelectionFallbackGesture, usesVerticalPageSnapping,
            let (web, _) = webView(at: touch.location(in: navigator.view)) {
             let scroll = web.scrollView
