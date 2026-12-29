@@ -652,17 +652,18 @@ extension LibraryBackupService {
         }
         restored.books = restoredBookIDs.count
 
-        // Recompute identities for the books being merged, just as for the
-        // incoming rows. Old builds can store a different key for the same
-        // locator. Keep the existing IDs and text without rewriting local rows.
+        // The reader queries the stored unique key, not just this merge's
+        // in-memory index. Migrate legacy keys in the restore transaction.
+        // Reserve all occupied keys first so SwiftData never upserts another
+        // row over a pre-existing ID (including malformed legacy records).
         let localBookmarks = try context.fetch(FetchDescriptor<ReadingBookmarkRecord>())
         var usedBookmarkIDs = Set(localBookmarks.map(\.id))
         var bookmarkKeys = Set(localBookmarks.map(\.bookmarkKey))
-        let bookmarkedBooks = Set(records.bookmarks.compactMap { bookIDMap[$0.bookID] })
-        for mark in localBookmarks where bookmarkedBooks.contains(mark.bookID) {
-            if let locator = try? Locator(jsonString: mark.locatorJSON) {
-                bookmarkKeys.insert(ReadingBookmarkStore.key(bookID: mark.bookID, locator: locator))
-            }
+        let mergedBookIDs = Set(bookIDMap.values)
+        for mark in localBookmarks where mergedBookIDs.contains(mark.bookID) {
+            guard let locator = try? Locator(jsonString: mark.locatorJSON) else { continue }
+            let key = ReadingBookmarkStore.key(bookID: mark.bookID, locator: locator)
+            if bookmarkKeys.insert(key).inserted { mark.bookmarkKey = key }
         }
         for item in records.bookmarks {
             guard let bookID = bookIDMap[item.bookID],

@@ -69,21 +69,50 @@ extension EPUBImportService {
     }
 }
 
+private enum BackupComicCopy {
+    case direct, generated, inferred
+
+    static func conversion(named name: String) -> Self {
+        let lower = name.lowercased()
+        return lower.hasSuffix("-converted.cbz") || lower.hasSuffix("-mobi.cbz") ? .generated : .inferred
+    }
+
+    // Old restores stripped the origin suffix. A mismatched source hash
+    // alone is never evidence of a conversion. Require the writer's actual
+    // container layout in addition to checking Readium's entire reading order.
+    static func matchesLegacyWriter(_ entries: [Entry]) -> Bool {
+        guard entries.count > 1, let info = entries.last, info.path == "ComicInfo.xml",
+              info.isCompressed else { return false }
+        let digits = max(4, String(entries.count - 1).count)
+        for (index, entry) in entries.dropLast().enumerated() {
+            let number = String(index + 1)
+            let expected = String(repeating: "0", count: digits - number.count) + number
+            guard entry.type == .file, !entry.isCompressed,
+                  (entry.path as NSString).deletingPathExtension == expected else { return false }
+        }
+        return true
+    }
+}
+
 private extension EPUBImportService {
     /// Conversion produces a ZIP whose digest need not match the input. Check
     /// its members, then let the production reader resolve the actual spine.
-    func readableConversion(at url: URL, comic: Bool, expectedPages: [String]? = nil) async throws -> Bool {
+    func readableConversion(
+        at url: URL, comic copy: BackupComicCopy?, expectedPages: [String]? = nil
+    ) async throws -> Bool {
         guard fileManager.isReadableFile(atPath: url.path) else { throw BookImportError.inaccessibleFile }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         guard try file.read(upToCount: 4) == Data([0x50, 0x4b, 3, 4]) else { return false }
-        let numbered = comic && (url.lastPathComponent.hasSuffix("-converted.cbz")
-            || url.lastPathComponent.hasSuffix("-mobi.cbz"))
+        let comic = copy != nil
+        let numbered = comic && copy != .direct
         var pageCount: Int?
         do {
             let archive = try await Archive(url: url, accessMode: .read)
             var remaining = UInt64(8 * 1024 * 1024 * 1024)
-            for entry in try await archive.entries() where entry.type != .directory {
+            let entries = try await archive.entries()
+            if copy == .inferred && !BackupComicCopy.matchesLegacyWriter(entries) { return false }
+            for entry in entries where entry.type != .directory {
                 try Task.checkCancellation()
                 guard entry.type == .file, entry.uncompressedSize <= 300 * 1024 * 1024,
                       entry.uncompressedSize <= remaining else { throw LibraryBackupError.archiveEntryTooLarge }
@@ -96,6 +125,11 @@ private extension EPUBImportService {
                     guard let start = xml.range(of: "<PageCount>")?.upperBound,
                           let end = xml[start...].firstIndex(of: "<"),
                           let count = Int(xml[start..<end]) else { return false }
+                    if copy == .inferred {
+                        guard count == entries.count - 1,
+                              xml.hasPrefix("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<ComicInfo xmlns:xsi="),
+                              xml.hasSuffix("</Manga>\n</ComicInfo>\n") else { return false }
+                    }
                     pageCount = count
                 }
                 guard crc == entry.checksum else { return false }
@@ -493,12 +527,13 @@ struct LibraryBackupService: @unchecked Sendable {
 
             // Reopen what we actually wrote, including the bytes read after
             // snapshotting. Never replace the last good file on a failed check.
-            _ = try await verifyArchive(at: stagingURL)
+            let replacing = fileManager.fileExists(atPath: destinationURL.path)
+            _ = try await verifyArchive(at: stagingURL, allowingInferredCopies: !replacing)
             try Task.checkCancellation()
             // A valid final-name archive appears only after every entry and
             // digest has completed. Existing destinations remain untouched if
             // any earlier step fails.
-            if fileManager.fileExists(atPath: destinationURL.path) {
+            if replacing {
                 _ = try fileManager.replaceItemAt(destinationURL, withItemAt: stagingURL)
             } else {
                 try fileManager.moveItem(at: stagingURL, to: destinationURL)
@@ -815,8 +850,10 @@ struct LibraryBackupService: @unchecked Sendable {
 
     /// A manifest is enough to list a backup, never to declare its books
     /// recoverable. Check one staged copy at a time, without touching SwiftData.
-    /// The result tells the vault whether this archive protects any books.
-    func verifyArchive(at url: URL) async throws -> Bool {
+    /// A legacy conversion can be recovered into an empty shelf or saved
+    /// separately. Without independent provenance it must never authorize
+    /// pruning or replacing a backup, even if the container looks pristine.
+    func verifyArchive(at url: URL, allowingInferredCopies: Bool = false) async throws -> Bool {
         let inspected = try await inspectPayload(at: url, includesRecords: true)
         _ = try await validatedDefaults(in: inspected)
         guard inspected.manifest.resolvedScopes.contains(.library),
@@ -829,7 +866,8 @@ struct LibraryBackupService: @unchecked Sendable {
             let file = staging.appendingPathComponent(uniqueRestoredName(preservingExtensionOf: book.localFileName))
             defer { try? fileManager.removeItem(at: file) }
             do {
-                _ = try await stagePublication(book, in: inspected, at: file, local: nil)
+                _ = try await stagePublication(book, in: inspected, at: file, local: nil,
+                                               allowingInferredCopies: allowingInferredCopies)
                 if let name = book.coverFileName {
                     let path = Self.coversPrefix + name
                     if inspected.manifest.version < 2, try await inspected.archive.get(path) == nil { continue }
@@ -850,7 +888,8 @@ struct LibraryBackupService: @unchecked Sendable {
     /// Used before publishing an export, before pruning, and on both restore
     /// paths. The archive digest describes its bytes, not their original source.
     private func stagePublication(
-        _ book: BackupBook, in inspected: InspectedPayload, at url: URL, local: LocalCopy?
+        _ book: BackupBook, in inspected: InspectedPayload, at url: URL, local: LocalCopy?,
+        allowingInferredCopies: Bool = true
     ) async throws -> String {
         let hash = try await extractValidated(
             path: Self.booksPrefix + book.localFileName, from: inspected.archive, to: url,
@@ -870,10 +909,19 @@ struct LibraryBackupService: @unchecked Sendable {
             if let album, album.record.source != ScreenshotComicMarker.source(fileFingerprint: book.fileFingerprint) {
                 throw LibraryBackupError.unverifiedBook(title)
             }
+            var comic: BackupComicCopy?
+            if ext == "cbz" {
+                if original { comic = .direct }
+                else if album != nil { comic = .generated }
+                else { comic = .conversion(named: book.localFileName) }
+                guard comic != .inferred || allowingInferredCopies else {
+                    throw LibraryBackupError.unverifiedBook(title)
+                }
+            }
             do {
                 let importer = EPUBImportService(rootDirectoryURL: rootDirectoryURL)
                 guard try await importer.readableConversion(
-                    at: url, comic: ext == "cbz", expectedPages: album?.record.pages.map(\.sha256)
+                    at: url, comic: comic, expectedPages: album?.record.pages.map(\.sha256)
                 ) else { throw LibraryBackupError.unverifiedBook(title) }
             } catch {
                 try Task.checkCancellation()
@@ -940,7 +988,13 @@ struct LibraryBackupService: @unchecked Sendable {
                 // A regenerated book or an appended screenshot comic may be
                 // newer than this archive but still use the same source ID.
                 if converted {
-                    if try await importer.readableConversion(at: current, comic: type == .comic,
+                    let comic: BackupComicCopy? = type == .comic
+                        ? (savedPages == nil ? .conversion(named: copy.name) : .generated) : nil
+                    if comic == .inferred, try digest(at: current).sha256 == copy.fingerprint.lowercased() {
+                        // A healthy opaque original disproves this archive's inferred conversion.
+                        throw uncertain
+                    }
+                    if try await importer.readableConversion(at: current, comic: comic,
                                                              expectedPages: savedPages) { return nil }
                 } else {
                     // Legacy archives have no copy hash. Leave a readable local
@@ -955,7 +1009,7 @@ struct LibraryBackupService: @unchecked Sendable {
             // An appended local album can have more pages than its backup.
             // Do not repair it with a different set of pages under its newer record.
             if let savedPages {
-                guard try await importer.readableConversion(at: staged, comic: true, expectedPages: savedPages)
+                guard try await importer.readableConversion(at: staged, comic: .generated, expectedPages: savedPages)
                 else { throw uncertain }
             }
         } catch { throw uncertain }

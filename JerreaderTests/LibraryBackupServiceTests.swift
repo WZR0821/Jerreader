@@ -398,6 +398,71 @@ final class LibraryBackupServiceTests: XCTestCase {
         XCTAssertTrue(repeated.isEmpty)
     }
 
+    func testLegacyBookmarkSurvivesReopenAndTogglesAtTheRestoredLocator() async throws {
+        let root = temporaryDirectory()
+        let defaults = isolatedDefaults()
+        defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("shelf.store")
+        let archive = root.appendingPathComponent("old." + LibraryBackupService.fileExtension)
+        let service = LibraryBackupService(rootDirectoryURL: root, defaults: defaults)
+        let locator = makeLocator()
+        let json = try XCTUnwrap(locator.readerJSONString)
+        let date = Date(timeIntervalSince1970: 1000)
+        let bookID = UUID(), markID = UUID()
+        let key = ReadingBookmarkStore.key(bookID: bookID, locator: locator)
+        do {
+            let db = try makeContainer(at: file)
+            let context = db.mainContext
+            let book = BookRecord(id: bookID, title: "旧漫画", author: "作者", sourceFormat: BookFormat.comic.rawValue,
+                                  localFileName: "old.cbz", fileFingerprint: "old-comic")
+            context.insert(book)
+            context.insert(ReadingBookmarkRecord(id: markID, bookmarkKey: "local", bookID: bookID, bookTitle: book.title,
+                locatorJSON: json, chapterTitle: "第一章", progress: 0.42, createdAt: date))
+            try context.save()
+            _ = try await service.exportArchive(context: context, to: archive, options: .init(scopes: [.reading]))
+            do {
+                _ = try await service.importArchive(from: archive, context: context) { _ in
+                    throw LibraryBackupError.storageUnavailable
+                }
+                XCTFail("Injected commit failure was ignored")
+            } catch LibraryBackupError.storageUnavailable {}
+        }
+        var expected = markID
+        for pass in 1...3 {
+            let db = try makeContainer(at: file)
+            let context = db.mainContext
+            let book = try XCTUnwrap(context.fetch(FetchDescriptor<BookRecord>()).first)
+            let store = ReadingBookmarkStore(modelContext: context)
+            let prior = try XCTUnwrap(store.bookmarks(for: bookID).first)
+            XCTAssertEqual(prior.id, expected)
+            XCTAssertEqual(prior.bookmarkKey, pass == 1 ? "local" : key)
+            if pass > 1 { XCTAssertTrue(store.isBookmarked(bookID: bookID, locator: locator)) }
+            let result = try await service.importArchive(from: archive, context: context)
+            XCTAssertEqual(result.restored.bookmarks, 0)
+            let marks = store.bookmarks(for: bookID)
+            XCTAssertEqual(marks.map(\.id), [expected])
+            XCTAssertEqual(marks.first?.locatorJSON, json)
+            if expected == markID { XCTAssertEqual(marks.first?.createdAt, date) }
+            XCTAssertTrue(store.isBookmarked(bookID: bookID, locator: locator))
+            XCTAssertEqual(marks.first?.bookmarkKey, key)
+            // First reopen the migrated row itself before testing a new ID.
+            if pass == 1 {
+                print("BOOKMARK-QA pass=1 rollback=local migrated=true originalID=true locator=true createdAt=true")
+                continue
+            }
+            XCTAssertFalse(try store.toggle(book: book, locator: locator, chapterTitle: "第一章"))
+            XCTAssertFalse(store.isBookmarked(bookID: bookID, locator: locator))
+            XCTAssertEqual(store.bookmarks(for: bookID).count, 0)
+            XCTAssertTrue(try store.toggle(book: book, locator: locator, chapterTitle: "第一章"))
+            XCTAssertTrue(store.isBookmarked(bookID: bookID, locator: locator))
+            let final = store.bookmarks(for: bookID)
+            XCTAssertEqual(final.count, 1)
+            expected = try XCTUnwrap(final.first?.id)
+            print("BOOKMARK-QA pass=\(pass) reopened=true duplicateImports=\(result.restored.bookmarks) counts=\(marks.count)->0->\(final.count) bookmarked=true")
+        }
+    }
+
     func testMergeRemapsEveryRelationshipToMatchingExistingBook() throws {
         let sourceContainer = try makeContainer()
         let sourceContext = sourceContainer.mainContext
@@ -625,6 +690,9 @@ final class LibraryBackupServiceTests: XCTestCase {
         }
     }
 
+    func testLegacyUUIDDirectCBZ() async throws { try await exerciseConverted("cbz", legacy: true) }
+    func testLegacyUUIDConvertedCBZ() async throws { try await exerciseConverted("epub", legacy: true) }
+
     func testDirectCBZRestore() async throws { try await exerciseConverted("cbz") }
     func testConvertedComicRestore() async throws { try await exerciseConverted("epub") }
     func testScreenshotComicRestore() async throws { try await exerciseConverted("screenshot") }
@@ -691,7 +759,7 @@ final class LibraryBackupServiceTests: XCTestCase {
         return "\(info.st_ino)/\(info.st_mtimespec.tv_sec)/\(info.st_mtimespec.tv_nsec)"
     }
 
-    private func exerciseConverted(_ kind: String, deflateOnly: Bool = false) async throws {
+    private func exerciseConverted(_ kind: String, deflateOnly: Bool = false, legacy: Bool = false) async throws {
         let root = temporaryDirectory()
         let defaults = isolatedDefaults()
         defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
@@ -772,6 +840,11 @@ final class LibraryBackupServiceTests: XCTestCase {
         let archive = root.appendingPathComponent("old." + LibraryBackupService.fileExtension)
         let service = LibraryBackupService(rootDirectoryURL: root, defaults: defaults)
         _ = try await service.exportArchive(context: context, to: archive, options: .full)
+
+        if legacy {
+            try await checkLegacyComic(kind, source: archive, bytes: bytes, root: root.appendingPathComponent("legacy"))
+            return
+        }
 
         func read(_ item: BookRecord) async throws -> [String] {
             let service = EPUBPublicationService(rootDirectoryURL: root)
@@ -894,6 +967,118 @@ final class LibraryBackupServiceTests: XCTestCase {
         }
     }
 
+    private func checkLegacyComic(_ kind: String, source: URL, bytes: Data, root: URL) async throws {
+        let defaults = isolatedDefaults()
+        defer { clear(defaults) }
+        let files = FileManager.default
+        let service = LibraryBackupService(rootDirectoryURL: root, defaults: defaults)
+        let container = try makeContainer()
+        let context = container.mainContext
+        _ = try await service.importArchive(from: source, context: context)
+        let row = try XCTUnwrap(context.fetch(FetchDescriptor<BookRecord>()).first)
+        let books = try LibraryPaths.prepareDirectories(rootDirectoryURL: root).books
+        // Reproduce 38ff37a's uniqueRestoredName on the restored bytes.
+        XCTAssertTrue(row.localFileName.hasSuffix(kind == "cbz" ? "-direct.cbz" : "-converted.cbz"))
+        let name = UUID().uuidString.lowercased() + ".cbz"
+        try files.moveItem(at: books.appendingPathComponent(row.localFileName), to: books.appendingPathComponent(name))
+        row.localFileName = name
+        try context.save()
+        let good = root.appendingPathComponent("good." + LibraryBackupService.fileExtension)
+        try await legacyCopy(context: context, root: root, at: good)
+        let goodBytes = try Data(contentsOf: good)
+        let exported = root.appendingPathComponent("separate." + LibraryBackupService.fileExtension)
+        _ = try await service.exportArchive(context: context, to: exported)
+        let reader = EPUBImportService(rootDirectoryURL: root)
+        let original = try await reader.libraryComicPages(localFileName: name).fingerprints
+        XCTAssertEqual(original.count, 3)
+        XCTAssertNotEqual(original[0], original[1])
+        var contents = [String: Data]()
+        let archive = try await Archive(url: books.appendingPathComponent(name), accessMode: .read)
+        for entry in try await archive.entries() {
+            let temp = root.appendingPathComponent(UUID().uuidString)
+            let crc = try await archive.extract(entry, to: temp)
+            XCTAssertEqual(crc, entry.checksum)
+            contents[entry.path] = try Data(contentsOf: temp)
+        }
+        let pages = contents.keys.filter { $0 != "ComicInfo.xml" }.sorted()
+        guard pages.count == 3 else { return XCTFail("Expected three different pictures") }
+        let limits = LibraryBackupPolicy(automaticEnabled: true, intervalDays: 7, retentionDays: 0,
+            maximumBackupCount: 1, maximumTotalBytes: 0, automaticScopes: [.library], lastAutomaticBackupAt: nil)
+        func protectLastGood(_ candidate: URL, _ label: String) async throws {
+            let folder = root.appendingPathComponent("vault-" + label)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            let kept = folder.appendingPathComponent("original." + LibraryBackupService.fileExtension)
+            try files.copyItem(at: source, to: kept)
+            let saved = try Data(contentsOf: kept)
+            // Give the candidate an unambiguously newer manifest date.
+            let newer = folder.appendingPathComponent("newer." + LibraryBackupService.fileExtension)
+            try await legacyCopy(context: context, root: root, at: newer, date: Date().addingTimeInterval(3600))
+            let vault = LibraryBackupVault(backupDirectoryURL: folder, libraryRootDirectoryURL: root, defaults: defaults)
+            let listed = try await vault.listBackups()
+            XCTAssertEqual(listed.map(\.url.lastPathComponent), [newer.lastPathComponent, kept.lastPathComponent])
+            let result = try await vault.prune(using: limits)
+            XCTAssertEqual(result.removedCount, 0)
+            XCTAssertEqual(try Data(contentsOf: kept), saved)
+            XCTAssertTrue(files.fileExists(atPath: candidate.path))
+            print("LEGACY-VAULT kind=\(kind) case=\(label) candidates=\(listed.count) removed=\(result.removedCount) good=unchanged")
+        }
+        if kind == "epub" {
+            try await protectLastGood(good, "inferred")
+            do {
+                _ = try await service.exportArchive(context: context, to: good)
+                XCTFail("An inferred conversion cannot replace the only verified backup")
+            } catch LibraryBackupError.invalidBackupCopy(let title) { XCTAssertEqual(title, row.title) }
+            XCTAssertEqual(try Data(contentsOf: good), goodBytes)
+        }
+        for variant in ["swap", "gap"] {
+            let path = books.appendingPathComponent(row.localFileName)
+            XCTAssertNotNil(UUID(uuidString: path.deletingPathExtension().lastPathComponent))
+            XCTAssertEqual(path.pathExtension, "cbz")
+            var entries = contents
+            if variant == "swap" {
+                entries[pages[0]] = contents[pages[1]]
+                entries[pages[1]] = contents[pages[0]]
+            } else { entries[pages[1]] = nil }
+            let repacked = root.appendingPathComponent(variant + ".cbz")
+            try await createArchive(at: repacked, entries: entries, storeImages: variant == "gap")
+            let broken = try Data(contentsOf: repacked)
+            try broken.write(to: path, options: .atomic)
+            let version = try diskIdentity(path)
+            let actual = try await reader.libraryComicPages(localFileName: row.localFileName).fingerprints
+            XCTAssertEqual(actual, variant == "swap" ? [original[1], original[0], original[2]] : [original[0], original[2]])
+            let bad = root.appendingPathComponent(variant + "." + LibraryBackupService.fileExtension)
+            try await rejectedExportAndLegacyCopy(service, context: context, root: root, bad: bad)
+            try await protectLastGood(bad, variant)
+            for existing in [false, true] {
+                let target = existing ? root : root.appendingPathComponent("fresh-" + variant)
+                let db = existing ? container : try makeContainer()
+                let restore = LibraryBackupService(rootDirectoryURL: target, defaults: defaults)
+                let folder = try LibraryPaths.prepareDirectories(rootDirectoryURL: target).books
+                let prior = try files.contentsOfDirectory(atPath: folder.path).sorted()
+                do {
+                    _ = try await restore.importArchive(from: bad, context: db.mainContext)
+                    XCTFail("Previously repacked legacy backup accepted")
+                } catch LibraryBackupError.unverifiedBook(let title) { XCTAssertEqual(title, row.title) }
+                XCTAssertEqual(try db.mainContext.fetchCount(FetchDescriptor<BookRecord>()), existing ? 1 : 0)
+                XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path).sorted(), prior)
+                XCTAssertEqual(try diskIdentity(path), version)
+                _ = try await restore.importArchive(from: existing ? good : exported, context: db.mainContext)
+                let check = ModelContext(db)
+                let rows = try check.fetch(FetchDescriptor<BookRecord>())
+                XCTAssertEqual(rows.count, 1)
+                let repaired = try XCTUnwrap(rows.first)
+                if existing { XCTAssertEqual(repaired.id, row.id) }
+                XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(repaired.localFileName)), bytes)
+                let opened = try await EPUBImportService(rootDirectoryURL: target)
+                    .libraryComicPages(localFileName: repaired.localFileName)
+                XCTAssertEqual(opened.fingerprints, original)
+                XCTAssertEqual(try diskIdentity(path), version)
+                XCTAssertEqual(try Data(contentsOf: path), broken)
+                print("LEGACY-CBZ kind=\(kind) file=\(path.lastPathComponent) change=\(variant) decoded=\(actual.count) existing=\(existing) export=rejected bad=rejected good=restored pages=\(opened.fingerprints.count) original=unchanged")
+            }
+        }
+    }
+
     private func checkComicArchives(
         kind: String, root: URL, book: BookRecord, container: ModelContainer,
         service: LibraryBackupService, bytes: Data, note: ReadingAnnotationRecord, bookmark: ReadingBookmarkRecord
@@ -970,9 +1155,12 @@ final class LibraryBackupServiceTests: XCTestCase {
             XCTAssertEqual(notes.first?.bookID, row.id)
             XCTAssertEqual(marks.count, 1)
             XCTAssertEqual(marks.first?.bookID, row.id)
+            let locator = try Locator(jsonString: bookmark.locatorJSON)
+            XCTAssertTrue(ReadingBookmarkStore(modelContext: check).isBookmarked(bookID: row.id, locator: locator))
             if existing {
                 XCTAssertEqual(notes.first?.id, note.id)
                 XCTAssertEqual(marks.first?.id, bookmark.id)
+                XCTAssertEqual(marks.first?.createdAt, bookmark.createdAt)
             }
             let restored = folder.appendingPathComponent(row.localFileName)
             let version = try diskIdentity(restored)
@@ -1973,7 +2161,7 @@ final class LibraryBackupServiceTests: XCTestCase {
         XCTAssertNil(profile.folderURL)
     }
 
-    private func makeContainer() throws -> ModelContainer {
+    private func makeContainer(at url: URL? = nil) throws -> ModelContainer {
         try ModelContainer(
             for: BookRecord.self,
             ReadingBookmarkRecord.self,
@@ -1982,7 +2170,7 @@ final class LibraryBackupServiceTests: XCTestCase {
             WordLookupRecord.self,
             WordEncounterRecord.self,
             GrammarNoteRecord.self, LearningReceipt.self, LearningLink.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+            configurations: url.map { ModelConfiguration(url: $0) } ?? ModelConfiguration(isStoredInMemoryOnly: true)
         )
     }
 
@@ -2060,7 +2248,8 @@ final class LibraryBackupServiceTests: XCTestCase {
 
     private func createArchive(
         at url: URL,
-        entries: [String: Data]
+        entries: [String: Data],
+        storeImages: Bool = false
     ) async throws {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
@@ -2072,7 +2261,7 @@ final class LibraryBackupServiceTests: XCTestCase {
                 with: path,
                 type: .file,
                 uncompressedSize: Int64(data.count),
-                compressionMethod: .deflate
+                compressionMethod: storeImages && path != "ComicInfo.xml" ? .none : .deflate
             ) { position, size in
                 let start = min(Int(position), data.count)
                 let end = min(start + size, data.count)
