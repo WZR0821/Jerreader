@@ -180,6 +180,8 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
                 let body = app.textViews["笔记内容"]
                 XCTAssertTrue(body.waitForExistence(timeout: 5))
                 XCTAssertEqual(body.value as? String, "补写的正文")
+                XCTAssertEqual(cardElement("reader-card-service-attempts").value as? String, "0")
+                XCTAssertFalse(app.menuItems["添加备注"].exists)
                 XCTAssertFalse(mockTranslation.exists)
                 attach("note-\(format)-\(phase)")
                 print("MERGE-TAP \(format) \(phase) body=\(body.value as? String ?? "-")")

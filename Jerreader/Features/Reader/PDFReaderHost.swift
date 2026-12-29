@@ -60,6 +60,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
     private var lastHighlightLayoutSignature: PDFHighlightLayoutSignature?
     private var lastHighlightFrameInWindow: CGRect?
     private var ocrEditMenuInteraction: UIEditMenuInteraction?
+    private weak var annotationTap: UITapGestureRecognizer?
     private weak var ocrLongPressGesture: UILongPressGestureRecognizer?
     private var pendingOCRMenuPoint: CGPoint?
     private var installedPDFAnnotations: [(annotation: PDFAnnotation, page: PDFPage)] = []
@@ -202,6 +203,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
             if let ocrEditMenuInteraction {
                 oldView.removeInteraction(ocrEditMenuInteraction)
             }
+            if let annotationTap { oldView.removeGestureRecognizer(annotationTap) }
             if let ocrLongPressGesture {
                 oldView.removeGestureRecognizer(ocrLongPressGesture)
             }
@@ -217,6 +219,13 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         ocrEditMenuInteraction = menuInteraction
 
         cancelFirstTap()
+        // PDFKit can consume a saved highlight before Readium gets its tap and
+        // show its own markup menu. Intercept only marks installed by this reader.
+        let tap = UITapGestureRecognizer(target: self, action: #selector(openSavedHighlight(_:)))
+        tap.delegate = self
+        view.addGestureRecognizer(tap)
+        annotationTap = tap
+
         let longPress = PDFPageLongPress(
             target: self,
             action: #selector(handleOCRLongPress(_:))
@@ -1075,26 +1084,57 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         ])
     }
 
+    private func isSavedHighlight(_ point: CGPoint) -> Bool {
+        guard !installedPDFAnnotations.isEmpty, let pdfView, pdfView.currentSelection == nil,
+              !ReaderTapArbitration.isSystemEdge(x: point.x, width: navigator.view.bounds.width) else { return false }
+        let local = pdfView.convert(point, from: navigator.view)
+        guard let page = pdfView.page(for: local, nearest: false) else { return false }
+        return ownAnnotationID(on: page, at: pdfView.convert(local, to: page)) != nil
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === annotationTap else { return true }
+        return !(touch.view is UIControl) && isSavedHighlight(touch.location(in: navigator.view))
+    }
+
+    @objc private func openSavedHighlight(_ tap: UITapGestureRecognizer) {
+        cancelFirstTap()
+        handleReaderTap(tap.location(in: navigator.view))
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === annotationTap, let tap = other as? UITapGestureRecognizer else { return false }
+        return tap.numberOfTapsRequired > 1
+    }
+
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
+        if gestureRecognizer === annotationTap, let tap = otherGestureRecognizer as? UITapGestureRecognizer {
+            return tap.numberOfTapsRequired == 1
+        }
         // Give the OCR menu priority over native selection on broken text
         // layers. On valid pages gestureRecognizerShouldBegin declines it.
-        gestureRecognizer === ocrLongPressGesture && otherGestureRecognizer is UILongPressGestureRecognizer
+        return gestureRecognizer === ocrLongPressGesture && otherGestureRecognizer is UILongPressGestureRecognizer
     }
 
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        PDFSelectionGesturePolicy.allowsSimultaneousRecognition(
+        guard gestureRecognizer !== annotationTap else { return false }
+        return PDFSelectionGesturePolicy.allowsSimultaneousRecognition(
             otherGestureIsPagePan: otherGestureRecognizer is UIPanGestureRecognizer,
             otherGestureIsLongPress: otherGestureRecognizer is UILongPressGestureRecognizer
         )
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === annotationTap {
+            return isSavedHighlight(gestureRecognizer.location(in: navigator.view))
+        }
         guard gestureRecognizer === ocrLongPressGesture,
               let pdfView,
               let page = pdfView.page(
