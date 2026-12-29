@@ -303,10 +303,18 @@ final class LibraryBackupServiceTests: XCTestCase {
         }
         local.lookupCount += 1
         let reverse = try LibraryBackupService.snapshot(context: target.mainContext, options: LibraryBackupOptions(scopes: [.learning]))
-        _ = try LibraryBackupService.merge(records: reverse.records, scopes: [.learning], into: source.mainContext)
+        // An old aggregate without source identities still can't prove the overlap.
+        var legacy = reverse.records
+        legacy.words[0].lookupParts = nil
+        _ = try LibraryBackupService.merge(records: legacy, scopes: [.learning], into: source.mainContext)
         try source.mainContext.save()
         XCTAssertEqual(try source.mainContext.fetch(FetchDescriptor<WordLookupRecord>()).first?.lookupCount, 3)
         XCTAssertEqual(try source.mainContext.fetch(FetchDescriptor<LearningReceipt>()).first?.pending, 6)
+        for _ in 0..<2 {
+            _ = try LibraryBackupService.merge(records: reverse.records, scopes: [.learning], into: source.mainContext)
+            try source.mainContext.save()
+            XCTAssertEqual(try source.mainContext.fetch(FetchDescriptor<WordLookupRecord>()).first?.lookupCount, 6)
+        }
     }
 
     func testRestoreFailureRollsBackLearningBeforeExplicitRetry() async throws {
@@ -2078,6 +2086,103 @@ final class LibraryBackupServiceTests: XCTestCase {
                     XCTAssertEqual(store.data(for: try XCTUnwrap(place.cropFileName)), jpeg)
                 }
                 print("MERGE-WORD order=\(i) step=\(step) input=\(n) total=\(word.lookupCount) place=\(places.first?.seenCount ?? 0) last=\(places.first?.lastSeenAt.timeIntervalSince1970 ?? 0) answers=\(review.answers.count) id=\(places.first?.id.uuidString ?? "-")")
+            }
+        }
+    }
+
+    func testSourceTotalsAndLaterEncounterDetailsInPopulatedStores() async throws {
+        let root = temporaryDirectory(), defaults = isolatedDefaults()
+        defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let options = LibraryBackupOptions(scopes: [.learning])
+        let media = LearningMediaStore(directory: root.appendingPathComponent("media"))
+        let writer = LibraryBackupService(rootDirectoryURL: root, defaults: defaults, media: media)
+        let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 24)).jpegData(withCompressionQuality: 0.91) {
+            UIColor.blue.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
+        }
+        let term = WordExplanation(surfaceForm: "月", lemma: nil, reading: nil, language: .japanese,
+            partOfSpeech: nil, definitions: ["月"], usageNote: nil, sentenceContext: nil)
+        let instant = Date(timeIntervalSince1970: 1_780_000_000)
+        let locator = try XCTUnwrap(makeLocator().readerJSONString)
+        let region = #"{"x":0.1,"y":0.2,"width":0.3,"height":0.4}"#
+        let bookID = UUID()
+        func file(_ label: String) -> URL { root.appendingPathComponent(label + "." + LibraryBackupService.fileExtension) }
+        var review = WordReviewState()
+        review.grade(.known, at: instant.addingTimeInterval(500))
+        for name in ["A", "B"] {
+            let start = instant.addingTimeInterval(name == "A" ? 0 : 100)
+            let db = try makeContainer(), context = db.mainContext
+            let word = WordLookupRecord(explanation: term, createdAt: start, lastLookedUpAt: start, isFavorite: true)
+            word.reviewData = try JSONEncoder().encode(review)
+            context.insert(word)
+            var input = WordEncounterInput(lookupKey: word.lookupKey, bookID: bookID, bookTitle: "漫画",
+                                           sourceKind: .comic, sentence: "月だ。", pageIndex: 3)
+            for n in 1...10 {
+                let date = start.addingTimeInterval(Double(n - 1))
+                word.lookupCount = n
+                word.lastLookedUpAt = date
+                let mark = try WordEncounterStore.record(input, at: date, media: media, in: context)
+                XCTAssertEqual(mark.seenCount, n)
+                if n == 1 {
+                    mark.cropFileName = try media.write(jpeg)
+                    try context.save()
+                    _ = try await writer.exportArchive(context: context, to: file(name + "1"), options: options)
+                    input.locatorJSON = locator
+                    input.translation = "是月亮。"
+                    input.surface = "月"
+                    input.regionJSON = region
+                    if name == "B" {
+                        let filled = try WordEncounterStore.record(input, countsSighting: false, at: date, media: media, in: context)
+                        XCTAssertEqual(filled.seenCount, 1)
+                        _ = try await writer.exportArchive(context: context, to: file("equal"), options: options)
+                    }
+                }
+            }
+            _ = try await writer.exportArchive(context: context, to: file(name + "10"), options: options)
+        }
+        let join = try makeContainer()
+        for label in ["A1", "B10"] {
+            _ = try await writer.importArchive(from: file(label), context: join.mainContext)
+        }
+        _ = try await writer.exportArchive(context: join.mainContext, to: file("joined"), options: options)
+        let plans = [["joined"], ["A1","joined"], ["B1","joined"], ["B10","joined"],
+                     ["A1","B1","A10"], ["A10","B1","A1"], ["B1","equal"], ["B1","B10"]]
+        for (i, plan) in plans.enumerated() {
+            let url = root.appendingPathComponent("store-\(i).sqlite")
+            var db = try makeContainer(at: url)
+            let images = LearningMediaStore(directory: root.appendingPathComponent("pictures-\(i)"))
+            let reader = LibraryBackupService(rootDirectoryURL: root.appendingPathComponent("restore-\(i)"),
+                                              defaults: defaults, media: images)
+            let expected = i == 6 ? 1 : (i == 7 ? 10 : 11)
+            var id: UUID?
+            for stage in ["restore", "repeat", "reopen", "export"] {
+                if stage == "reopen" { db = try makeContainer(at: url) }
+                if stage == "export" {
+                    _ = try await reader.exportArchive(context: db.mainContext, to: file("out-\(i)"), options: options)
+                    db = try makeContainer()
+                    _ = try await reader.importArchive(from: file("out-\(i)"), context: db.mainContext)
+                }
+                if stage != "reopen" {
+                    for label in plan { _ = try await reader.importArchive(from: file(label), context: db.mainContext) }
+                }
+                let context = ModelContext(db)
+                let words = try context.fetch(FetchDescriptor<WordLookupRecord>())
+                let places = try context.fetch(FetchDescriptor<WordEncounterRecord>())
+                XCTAssertEqual(words.count, 1); XCTAssertEqual(places.count, 1)
+                let word = try XCTUnwrap(words.first), place = try XCTUnwrap(places.first)
+                if id == nil { id = place.id }
+                XCTAssertEqual(place.id, id)
+                XCTAssertEqual(word.lookupCount, expected)
+                XCTAssertEqual(place.seenCount, expected)
+                XCTAssertEqual(place.firstSeenAt, instant.addingTimeInterval(i >= 6 ? 100 : 0))
+                XCTAssertEqual(place.lastSeenAt, instant.addingTimeInterval(i == 4 || i == 5 || i == 6 ? 100 : 109))
+                XCTAssertEqual(place.translation, "是月亮。")
+                XCTAssertEqual(place.locatorJSON, locator)
+                XCTAssertEqual(place.surface, "月")
+                XCTAssertEqual(place.regionJSON, region)
+                XCTAssertEqual(images.data(for: try XCTUnwrap(place.cropFileName)), jpeg)
+                XCTAssertEqual(WordReviewState.decode(word.reviewData), review)
+                print("SOURCE-11 plan=\(i) stage=\(stage) lookup=\(word.lookupCount) seen=\(place.seenCount) last=\(place.lastSeenAt.timeIntervalSince1970) id=\(place.id) fields=ok")
             }
         }
     }

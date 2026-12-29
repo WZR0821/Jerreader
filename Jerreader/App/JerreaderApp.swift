@@ -78,11 +78,26 @@ struct JerreaderApp: App {
                         var latest = old
                         latest.annotations[0].noteText = "补写的正文"
                         latest.annotations[0].updatedAt.addTimeInterval(10)
-                        for records in [old, latest, blank, old, latest] {
+                        var sequence = [old, latest, blank, old, latest]
+                        if let order = ProcessInfo.processInfo.environment["JERREADER_NOTE_ORDER"] {
+                            let reverse = order == "BA"
+                            var first = blank, other = blank
+                            first.annotations[0].noteText = reverse ? "乙的独立笔记" : "甲的独立笔记"
+                            first.annotations[0].updatedAt.addTimeInterval(reverse ? 20 : 10)
+                            other.annotations[0].id = UUID()
+                            other.annotations[0].noteText = reverse ? "甲的独立笔记" : "乙的独立笔记"
+                            other.annotations[0].updatedAt.addTimeInterval(reverse ? 10 : 20)
+                            sequence = [first, other, first, other]
+                        }
+                        for records in sequence {
                             _ = try LibraryBackupService.merge(records: records, scopes: [.reading], into: context)
                             try context.save()
                         }
                     }
+                }
+                if ProcessInfo.processInfo.arguments.contains("--jerreader-restore-test-source"),
+                   let name = ProcessInfo.processInfo.environment["JERREADER_QUIZ_STORE"], UUID(uuidString: name) != nil {
+                    try Self.restoreTestSource(in: container.mainContext)
                 }
                 if ProcessInfo.processInfo.arguments.contains("--jerreader-cache-practice") {
                     for (key, text, result, version) in [("t", "雨がやんだ。", "雨停了。", "1"), ("e", "空", "讲解", "1|explain|test")] {
@@ -132,6 +147,34 @@ struct JerreaderApp: App {
     }
 
 #if DEBUG
+    // A real imported book and locator in the isolated UI store, with no reader stub.
+    @MainActor private static func restoreTestSource(in context: ModelContext) throws {
+        guard let mark = try context.fetch(FetchDescriptor<ReadingAnnotationRecord>()).first,
+              mark.selectedText.contains("春の朝") else { throw CocoaError(.fileReadCorruptFile) }
+        let term = WordExplanation(surfaceForm: "春の朝", lemma: nil, reading: nil, language: .japanese,
+            partOfSpeech: nil, definitions: ["春天的早晨"], usageNote: nil, sentenceContext: mark.selectedText)
+        let word = WordLookupRecord(explanation: term, sourceBookID: mark.bookID, sourceBookTitle: mark.bookTitle, isFavorite: true)
+        context.insert(word)
+        var input = WordEncounterInput(lookupKey: word.lookupKey, bookID: mark.bookID, bookTitle: mark.bookTitle,
+                                       sentence: mark.selectedText)
+        let record = try WordEncounterStore.record(input, in: context)
+        let options = LibraryBackupOptions(scopes: [.learning])
+        let old = try LibraryBackupService.snapshot(context: context, options: options).records
+        input.locatorJSON = mark.locatorJSON
+        input.translation = "春天的早晨，米娜去了图书馆。"
+        _ = try WordEncounterStore.record(input, in: context)
+        let recent = try LibraryBackupService.snapshot(context: context, options: options).records
+        context.delete(record)
+        try context.save()
+        for snapshot in [old, recent, old, recent] {
+            _ = try LibraryBackupService.merge(records: snapshot, scopes: [.learning], into: context)
+            try context.save()
+        }
+        guard let saved = try context.fetch(FetchDescriptor<WordEncounterRecord>()).first,
+              saved.seenCount == 2, saved.translation == input.translation, saved.bookID == mark.bookID,
+              saved.locatorJSON == mark.locatorJSON else { throw CocoaError(.fileReadCorruptFile) }
+    }
+
     private var learningFixtureColorScheme: ColorScheme? {
         let arguments = ProcessInfo.processInfo.arguments
         guard arguments.contains("--jerreader-learning-ui-fixture") else { return nil }

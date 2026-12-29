@@ -80,7 +80,8 @@ private struct LearningReaderCoverModifier: ViewModifier {
         ))?.first
         if let book {
 #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-fixture") {
+            if ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-fixture") &&
+                !ProcessInfo.processInfo.arguments.contains("--jerreader-restore-test-source") {
                 LearningReaderStub(book: book, request: request)
             } else {
                 EPUBReaderScreen(
