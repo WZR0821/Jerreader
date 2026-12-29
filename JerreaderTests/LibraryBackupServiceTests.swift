@@ -1767,6 +1767,139 @@ final class LibraryBackupServiceTests: XCTestCase {
         XCTAssertTrue(valid)
     }
 
+    func testPruningMatchesEachBookAndRecordAcrossArchives() async throws {
+        let root = temporaryDirectory()
+        let files = FileManager.default
+        let defaults = isolatedDefaults()
+        defer { clear(defaults); try? files.removeItem(at: root) }
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        let importer = EPUBImportService(rootDirectoryURL: root)
+        let a = try await writeVerticalJapaneseEPUB(to: root.appendingPathComponent("a.epub"))
+        let b = try await writeVerticalJapaneseEPUB(to: root.appendingPathComponent("b.epub"), repetitions: 2)
+        let first = try await importer.importBook(from: a, existingFingerprints: [])
+        let second = try await importer.importBook(from: b, existingFingerprints: [])
+        XCTAssertNotEqual(first.fileFingerprint, second.fileFingerprint)
+        let bookID = UUID(), secondID = UUID(), noteID = UUID(), markID = UUID(), wordID = UUID()
+        let stableLocator = makeLocator()
+        let stableJSON = try XCTUnwrap(stableLocator.readerJSONString)
+        let instant = Date(timeIntervalSince1970: 1_780_000_000)
+        let limits = LibraryBackupPolicy(automaticEnabled: true, intervalDays: 1, retentionDays: 0,
+            maximumBackupCount: 2, maximumTotalBytes: 0, automaticScopes: LibraryBackupOptions.full.scopes,
+            lastAutomaticBackupAt: nil)
+
+        // Independent databases deliberately reuse IDs. A link is only equal if
+        // its book's fingerprint also matches. Keep unrelated rows identical.
+        func library(_ scenario: String, changed: Bool) throws -> ModelContainer {
+            let db = try makeContainer()
+            let context = db.mainContext
+            let sample = changed && scenario == "other-book" ? second : first
+            context.insert(BookRecord(id: bookID, title: "同名", author: "", localFileName: sample.localFileName,
+                coverFileName: sample.coverFileName, fileFingerprint: sample.fileFingerprint))
+            if scenario == "other-owner" {
+                context.insert(BookRecord(id: secondID, title: "同名", author: "", localFileName: second.localFileName,
+                    coverFileName: second.coverFileName, fileFingerprint: second.fileFingerprint))
+            }
+            let marks = changed && scenario == "other-marks"
+            let locator = marks ? Locator(href: AnyURL(string: "next.xhtml")!, mediaType: .xhtml, title: "第二章", locations: .init(progression: 0.5)) : stableLocator
+            let json = marks ? (try XCTUnwrap(locator.readerJSONString)) : stableJSON
+            context.insert(ReadingBookmarkRecord(id: marks ? UUID() : markID,
+                bookmarkKey: ReadingBookmarkStore.key(bookID: bookID, locator: locator), bookID: bookID,
+                bookTitle: "同名", locatorJSON: json, chapterTitle: "", progress: 0.4, createdAt: instant))
+            let owner = changed && scenario == "other-owner" ? secondID : bookID
+            let text = marks || (changed && scenario == "edited-note") ? "笔记乙" : "笔记甲"
+            context.insert(ReadingAnnotationRecord(id: marks ? UUID() : noteID, annotationKey: "page",
+                bookID: owner, bookTitle: "同名", locatorJSON: json, selectedText: "夜", noteText: text,
+                chapterTitle: "", progress: 0.4, createdAt: instant, updatedAt: instant))
+            let term = changed && scenario == "other-word" ? "star" : "moon"
+            let word = WordLookupRecord(id: wordID, explanation: WordExplanation(surfaceForm: term, lemma: nil,
+                reading: nil, language: .english, partOfSpeech: nil, definitions: [term], usageNote: nil, sentenceContext: nil),
+                sourceBookID: bookID, isFavorite: true)
+            var state = WordReviewState()
+            state.grade(changed && ["other-review", "other-word"].contains(scenario) ? .unknown : .known,
+                        at: instant, bookID: bookID)
+            word.reviewData = try JSONEncoder().encode(state)
+            context.insert(word)
+            try context.save()
+            return db
+        }
+
+        func verify(_ urls: [URL], against source: ModelContainer, name: String) async throws {
+            let fresh = try makeContainer()
+            let target = root.appendingPathComponent("restore-" + name)
+            let service = LibraryBackupService(rootDirectoryURL: target, defaults: defaults)
+            XCTAssertTrue(try fresh.mainContext.fetch(FetchDescriptor<BookRecord>()).isEmpty)
+            for url in urls { _ = try await service.importArchive(from: url, context: fresh.mainContext) }
+            let original = ModelContext(source), restored = ModelContext(fresh)
+            let books = try restored.fetch(FetchDescriptor<BookRecord>())
+            let expected = try original.fetch(FetchDescriptor<BookRecord>())
+            XCTAssertEqual(books.count, expected.count)
+            let folder = try LibraryPaths.prepareDirectories(rootDirectoryURL: target).books
+            for book in expected {
+                let copy = try XCTUnwrap(books.first { $0.id == book.id })
+                XCTAssertEqual(copy.fileFingerprint, book.fileFingerprint)
+                let bytes = try Data(contentsOf: folder.appendingPathComponent(copy.localFileName))
+                XCTAssertEqual(EPUBImportService.sha256Hex(bytes), book.fileFingerprint)
+            }
+            func single<T: PersistentModel>(_ type: T.Type, _ context: ModelContext) throws -> T {
+                let rows = try context.fetch(FetchDescriptor<T>())
+                XCTAssertEqual(rows.count, 1)
+                return try XCTUnwrap(rows.first)
+            }
+            let mark = try single(ReadingBookmarkRecord.self, original)
+            let saved = try single(ReadingBookmarkRecord.self, restored)
+            XCTAssertEqual(saved.id, mark.id)
+            XCTAssertEqual(saved.bookID, mark.bookID)
+            XCTAssertEqual(saved.locatorJSON, mark.locatorJSON)
+            let note = try single(ReadingAnnotationRecord.self, original)
+            let annotation = try single(ReadingAnnotationRecord.self, restored)
+            XCTAssertEqual(annotation.id, note.id)
+            XCTAssertEqual(annotation.bookID, note.bookID)
+            XCTAssertEqual(annotation.locatorJSON, note.locatorJSON)
+            XCTAssertEqual(annotation.noteText, note.noteText)
+            let word = try single(WordLookupRecord.self, original)
+            let actual = try single(WordLookupRecord.self, restored)
+            XCTAssertEqual(actual.lookupKey, word.lookupKey)
+            XCTAssertEqual(actual.surfaceForm, word.surfaceForm)
+            XCTAssertEqual(actual.sourceBookID, word.sourceBookID)
+            let state = WordReviewState.decode(actual.reviewData)
+            XCTAssertEqual(state, WordReviewState.decode(word.reviewData))
+            XCTAssertEqual(state.answers.count, 1)
+            XCTAssertEqual(state.answers.first?.bookID, bookID)
+            print("COPY-QA restore=\(name) books=\(books.count) marks=1 notes=1 words=1 reviews=1 term=\(actual.surfaceForm) due=\(Int(state.dueAt.timeIntervalSince1970))")
+        }
+
+        for name in ["other-book", "other-marks", "edited-note", "other-word", "other-review", "other-owner", "split"] {
+            let vault = LibraryBackupVault(backupDirectoryURL: root.appendingPathComponent(name),
+                                          libraryRootDirectoryURL: root, defaults: defaults)
+            let old = try library(name, changed: false)
+            let original = try await vault.createBackup(context: old.mainContext, options: .full, kind: .manual)
+            let bytes = try Data(contentsOf: original.url)
+            let split = name == "split"
+            let next = split ? old : (try library(name, changed: true))
+            let part = try await vault.createBackup(context: next.mainContext,
+                options: split ? LibraryBackupOptions(scopes: [.library]) : .full, kind: .manual)
+            let interim = try await vault.prune(using: limits)
+            XCTAssertEqual(interim.removedCount, 0)
+            XCTAssertEqual(try Data(contentsOf: original.url), bytes)
+            let latest = try await vault.createBackup(context: next.mainContext,
+                options: split ? LibraryBackupOptions(scopes: [.reading, .learning]) : .full, kind: .automatic)
+            let result = try await vault.prune(using: limits)
+            let remaining = try await vault.listBackups()
+            XCTAssertEqual(remaining.count, split ? 2 : 3)
+            XCTAssertEqual(result.removedCount, split ? 1 : 0)
+            XCTAssertEqual(result.protectedCount, split ? 0 : 1)
+            if split {
+                XCTAssertFalse(files.fileExists(atPath: original.url.path))
+                try await verify([part.url, latest.url], against: old, name: name)
+            } else {
+                XCTAssertEqual(try Data(contentsOf: original.url), bytes)
+                try await verify([original.url], against: old, name: name + "-old")
+                try await verify([latest.url], against: next, name: name + "-new")
+            }
+            print("COPY-QA case=\(name) limit=2 kept=\(remaining.count) old=\(split ? "removed" : "unchanged") sha=\(EPUBImportService.sha256Hex(bytes))")
+        }
+    }
+
     func testChangingBackupScopesPreservesLastRestorableRecords() async throws {
         let cases: [(String, Set<LibraryBackupScope>, Set<LibraryBackupScope>)] = [
             ("full-settings", LibraryBackupOptions.full.scopes, [.settings]),
