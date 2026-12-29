@@ -119,11 +119,16 @@ class LearningBackupRoundTripTest {
             when (ext) {
                 "epub" -> InstrumentationRegistry.getInstrumentation().context.assets.open("calibre-visual.epub")
                     .use { input -> file.outputStream().use { input.copyTo(it) } }
-                "pdf" -> PdfDocument().use { doc ->
-                    val page = doc.startPage(PdfDocument.PageInfo.Builder(240, 320, 1).create())
-                    page.canvas.drawColor(android.graphics.Color.BLUE)
-                    doc.finishPage(page)
-                    file.outputStream().use { doc.writeTo(it) }
+                "pdf" -> {
+                    val doc = PdfDocument()
+                    try {
+                        val page = doc.startPage(PdfDocument.PageInfo.Builder(240, 320, 1).create())
+                        page.canvas.drawColor(android.graphics.Color.BLUE)
+                        doc.finishPage(page)
+                        file.outputStream().use { doc.writeTo(it) }
+                    } finally {
+                        doc.close()
+                    }
                 }
                 else -> ZipOutputStream(file.outputStream()).use { zip ->
                     for (n in 1..2) {
