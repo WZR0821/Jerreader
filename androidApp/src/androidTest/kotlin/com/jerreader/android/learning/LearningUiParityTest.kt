@@ -1902,8 +1902,12 @@ class LearningUiParityTest {
             assertEquals(2, saved.seenCount)
             assertEquals(locator, saved.locatorJson)
             assertEquals("定位恢复测试", saved.translation)
-            val intent = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN_LEARNING_WORD, lookup.lookupKey)
-            ActivityScenario.launch<MainActivity>(intent).use {
+            // The reader's own shortcut hides 回到原文. Enter through the ordinary notebook.
+            ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use {
+                tap("学习")
+                tap("词句本")
+                reveal("Locator")
+                tap("Locator")
                 waitFor("词条详情")
                 reveal("回到原文")
                 capture("note-source-detail")
