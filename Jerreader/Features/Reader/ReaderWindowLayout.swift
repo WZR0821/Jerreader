@@ -468,6 +468,8 @@ struct ReaderWindowResizing: ViewModifier {
         return ReaderWindowCorner(
             corner: corner,
             showsArc: corner == (dragged ?? far),
+            bounds: bounds,
+            availableHeight: bounds.maxY - Double(layoutState.lastFrame.minY),
             drag: { drag(corner, $0) },
             end: {
                 dragged = nil
@@ -511,6 +513,8 @@ struct ReaderWindowResizing: ViewModifier {
 private struct ReaderWindowCorner: View {
     let corner: ReaderWindowPlacement.Corner
     let showsArc: Bool
+    let bounds: ReaderWindowPlacement.Rect
+    let availableHeight: Double
     let drag: (CGSize) -> Void
     let end: () -> Void
     let reset: () -> Void
@@ -553,6 +557,10 @@ private struct ReaderWindowCorner: View {
         .accessibilityAction(named: "放大") { step(40) }
         .accessibilityAction(named: "缩小") { step(-40) }
         .accessibilityIdentifier("window-resize-handle")
+#if DEBUG
+        .accessibilityValue(ProcessInfo.processInfo.arguments.contains("--jerreader-resize-selection")
+            ? "\(bounds.width),\(availableHeight)" : "")
+#endif
         .accessibilityHidden(!showsArc)
     }
 }

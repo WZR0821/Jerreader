@@ -31,7 +31,7 @@ struct BookDeletionDialog: ViewModifier {
             Button("删除本地副本", role: .destructive, action: delete)
             Button("取消", role: .cancel, action: cancel)
         } message: {
-            Text("将同时删除书架记录、本地阅读副本和封面。此操作不会影响“文件”App 中的原文件。")
+            Text("将删除这本书的本地副本、封面、阅读进度、书签和划线笔记。原文件不受影响。如需保留，请先到「设置 → 备份与恢复」备份书籍和阅读记录。")
         }
     }
 }

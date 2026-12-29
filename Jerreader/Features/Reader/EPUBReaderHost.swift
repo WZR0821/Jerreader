@@ -227,11 +227,20 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         navigator.observeDecorationInteractions(
             inGroup: Self.annotationDecorationGroup
         ) { [weak self] event in
-            guard let id = UUID(uuidString: event.decoration.id) else { return }
+            guard let self, let id = UUID(uuidString: event.decoration.id) else { return }
+            // A decoration click can arrive before the separate page tap.
+            // Apply the same gesture and close-only rules in both orders.
+            guard !selectionGestureGate.shouldSuppressTap(at: ProcessInfo.processInfo.systemUptime) else { return }
+            let point = event.point ?? CGPoint(x: event.rect?.midX ?? navigator.view.bounds.midX, y: 0)
+            switch windowTapAction(at: point) {
+            case .closeWindow: onOutsideTapClose?(); return
+            case .none: return
+            default: break
+            }
             // Readium's click is the sole source of note presentations.
             // Its independent pointer callback checks the same rendered hit
             // regions before dispatching any lookup, in either delivery order.
-            self?.onAnnotationActivated?(id)
+            onAnnotationActivated?(id)
         }
         navigationAdapter.bind(to: navigator)
         if !isFixedLayout { paperTurn = ReaderPaperTurn(host: self) }

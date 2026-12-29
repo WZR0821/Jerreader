@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import os
 @testable import Jerreader
@@ -304,5 +305,93 @@ final class ReaderWindowInteractionTests: XCTestCase {
             input.startX = 215
             XCTAssertEqual(ReaderTapArbitration.decide(input), .none, "\(surface)")
         }
+    }
+}
+
+private struct AuditPaperProbe: View {
+    @Environment(\.readerPaper) private var paper
+    let loaded: @MainActor (Binding<ReaderPaperPreference>) -> Void
+    var body: some View {
+        ReaderPaperControls(quick: true).onAppear { loaded(paper) }
+    }
+}
+
+extension ReaderWindowInteractionTests {
+    @MainActor
+    func testReaderPaperPersistentBanks() async throws {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        let phase = version == "95" ? "seed" : (ProcessInfo.processInfo.environment["JERREADER_PAPER_PHASE"] ?? "fixture")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        window.windowLevel = .alert + 1
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        var log = "build=\(version ?? "?") pid=\(pid) phase=\(phase)\n"
+        let writer = version == "95"
+        if phase != "fixture" { XCTAssertEqual(version, writer ? "95" : "97") }
+        for level in 0...3 {
+            let suite = "Jerreader.PaperQA." + (phase == "fixture" ? UUID().uuidString : "95") + ".\(level)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            if writer { defaults.removePersistentDomain(forName: suite) }
+            defer { if phase == "fixture" { defaults.removePersistentDomain(forName: suite) } }
+            for (index, kind) in ["novel", "pdf", "comic"].enumerated() {
+                let plain = 63 + 5 * level + index
+                let blurred = 31 + 6 * level + index
+                let key = "reader.paper." + kind
+                if phase == "fixture" && !writer {
+                    // The three integer fields stored by 95, including the inactive bank.
+                    defaults.set(try JSONSerialization.data(withJSONObject: [
+                        "level": level, "plain": plain, "blurred": blurred
+                    ]), forKey: key)
+                }
+                let incoming = defaults.data(forKey: key)
+                if !writer { _ = try XCTUnwrap(incoming, "No persistent 95 record in \(suite) \(key)") }
+                var actual: ReaderPaperPreference?
+                let probe = AuditPaperProbe { binding in
+                    if writer {
+                        var old = binding.wrappedValue
+                        old.level = 0
+                        old.percent = plain
+                        old.level = 2
+                        old.percent = blurred
+                        old.level = level
+                        binding.wrappedValue = old
+                    }
+                    actual = binding.wrappedValue
+                }
+                let root = probe.modifier(ReaderPaperProvider(kind: kind)).defaultAppStorage(defaults)
+                window.rootViewController = UIHostingController(rootView: root)
+                window.makeKeyAndVisible()
+                for _ in 0..<100 where actual == nil { try await Task.sleep(for: .milliseconds(25)) }
+                let bytes = try XCTUnwrap(defaults.data(forKey: key))
+                let saved = try JSONDecoder().decode(ReaderPaperPreference.self, from: bytes)
+                let displayed = try (writer ? saved : XCTUnwrap(actual))
+                XCTAssertEqual(displayed, saved)
+                XCTAssertEqual(saved.plain, plain)
+                XCTAssertEqual(saved.blurred, blurred)
+                XCTAssertEqual(saved.level, level)
+                XCTAssertEqual(displayed.percent, level == 0 ? plain : blurred)
+                if !writer { XCTAssertEqual(bytes, incoming) }
+                log += "\(kind) \(level) \(saved.plain) \(saved.blurred) \(displayed.percent) \(bytes.base64EncodedString())\n"
+                window.rootViewController = nil
+            }
+            if writer {
+                defaults.set(Int(pid), forKey: "writtenBy")
+                XCTAssertTrue(defaults.synchronize())
+            } else if phase == "first" {
+                XCTAssertNotEqual(defaults.integer(forKey: "writtenBy"), 0)
+                defaults.set(Int(pid), forKey: "firstOpen")
+                XCTAssertTrue(defaults.synchronize())
+            } else if phase == "restart" {
+                XCTAssertNotEqual(defaults.integer(forKey: "firstOpen"), 0)
+                XCTAssertNotEqual(defaults.integer(forKey: "firstOpen"), Int(pid))
+            }
+        }
+        print("PAPER-QA \(log)")
+        let proof = XCTAttachment(string: log)
+        proof.name = "reader-paper-" + phase
+        proof.lifetime = .keepAlways
+        add(proof)
     }
 }

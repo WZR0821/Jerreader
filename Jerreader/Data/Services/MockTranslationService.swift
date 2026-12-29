@@ -110,6 +110,10 @@ struct MockTranslationService: StreamingTranslationService, StreamingContextExpl
         while end < characters.count {
             try await Task.sleep(for: pieceDelay)
 #if DEBUG
+            if end > 0 && ProcessInfo.processInfo.arguments.contains("--jerreader-resize-stream") {
+                // Leave time for a real finger drag between the first two updates.
+                if end == size { try await Task.sleep(for: .seconds(14)) }
+            }
             // Keep the last chunk in flight while measuring the first partial.
             // Otherwise the complete 4 × 80 ms answer can supersede it during growth.
             if end + size >= characters.count,
@@ -154,7 +158,11 @@ struct MockTranslationService: StreamingTranslationService, StreamingContextExpl
 #if DEBUG
         // UI tests of a window that has to scroll (`--jerreader-mock-long-translation`):
         // the answer repeats a sentence of the tester's own until it is long.
-        if ProcessInfo.processInfo.arguments.contains("--jerreader-mock-long-translation") {
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-resize-short") {
+            answer = "Mock 翻译结果"
+        } else if ProcessInfo.processInfo.arguments.contains("--jerreader-resize-ten") {
+            answer = (1...10).map { "Mock 翻译结果 \($0)" }.joined(separator: "\n")
+        } else if ProcessInfo.processInfo.arguments.contains("--jerreader-mock-long-translation") {
             answer += String(repeating: "这是一段为了检查窗口滚动而写的很长的 Mock 译文，不出自任何书籍，只用来让浮窗里的文字多过一屏。", count: 7)
         }
 #endif

@@ -788,6 +788,137 @@ final class JerreaderWindowUITests: XCTestCase {
         }
     }
 
+    func testResizedShortSelection() throws { try checkResizedSelection("short") }
+    func testResizedTenLineSelection() throws { try checkResizedSelection("ten") }
+    func testResizedStreamSelection() throws { try checkResizedSelection("stream") }
+    func testResizedMeaningSelection() throws { try checkResizedSelection("meaning") }
+
+    /// Use the native menu and the real resize corners of the sample book.
+    /// Both a completed copy and two selection ends must be observable.
+    private func checkResizedSelection(_ kind: String) throws {
+        executionTimeAllowance = 300
+        let word = kind == "meaning"
+        let stream = kind == "stream"
+        launch(quickTranslation: !word, longAnswer: stream, extra: [
+            "--jerreader-unmarked-sample", "--jerreader-resize-selection", "--jerreader-resize-" + kind
+        ])
+        defer { app.terminate() }
+        let reading = try XCTUnwrap(progress())
+        if word { tapWord() } else { translateASentence() }
+        let card = element(word ? "word-window" : "translation-card-diagnostic")
+        let text = word ? element("word-window-meanings") : mockTranslation
+        let menu = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label IN %@", ["拷贝", "Copy", "复制"]
+        )).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        XCTAssertTrue(text.waitForExistence(timeout: 8))
+        let window = app.windows.firstMatch
+        let screen = window.frame
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        var proof = ""
+        defer {
+            let log = XCTAttachment(string: proof)
+            log.name = "resized-" + kind + "-measurements"
+            log.lifetime = .keepAlways
+            add(log)
+        }
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: min(screen.width - 2, max(2, x - screen.minX)),
+                                       dy: min(screen.height - 3, max(3, y - screen.minY))))
+        }
+        func report() throws -> [Int] {
+            let value = try XCTUnwrap(text.value as? String)
+            let values = value.split(separator: ",").compactMap { Int($0) }
+            guard values.count == 7 else { throw NSError(domain: "Missing selection data " + value, code: 1) }
+            return values
+        }
+        func drag(left: Bool, wide: Bool, tall: Bool) {
+            let frame = settledFrame(of: card)
+            // Start slightly inside when growing, so the drag can reach both margins.
+            let x = left ? (wide ? frame.minX + 8 : frame.minX - 5)
+                         : (wide ? frame.maxX - 8 : frame.maxX + 5)
+            let start = point(x, frame.maxY + 5)
+            let endX = wide ? (left ? screen.minX + 2 : screen.maxX - 2)
+                            : (left ? frame.maxX - 158 : frame.minX + 158)
+            let endY = tall ? screen.maxY - 6 : frame.minY + 75
+            start.press(forDuration: 0.15, thenDragTo: point(endX, endY),
+                        withVelocity: .default, thenHoldForDuration: 0.2)
+        }
+
+        if stream { XCTAssertEqual(try report()[6], 1, "The first drag must start during streaming") }
+        drag(left: false, wide: false, tall: false)
+        let first = settledFrame(of: card)
+        if stream {
+            let partial = try report()
+            XCTAssertEqual(partial[6], 1)
+            for _ in 0..<60 {
+                if try report()[6] == 0 { break }
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+            let full = try report()
+            XCTAssertEqual(full[6], 0)
+            XCTAssertGreaterThan(full[0], partial[0])
+            XCTAssertEqual(first, settledFrame(of: card))
+            proof += "stream \(partial[0])->\(full[0]) frame=\(first)\n"
+        }
+        let bounds = try XCTUnwrap(element("window-resize-handle").value as? String)
+            .split(separator: ",").compactMap { Double($0) }
+        XCTAssertEqual(bounds.count, 2)
+        let widest = CGFloat(try XCTUnwrap(bounds.first))
+        let tallest = CGFloat(try XCTUnwrap(bounds.last))
+        XCTAssertGreaterThan(widest, 200)
+        XCTAssertGreaterThan(tallest, 108)
+        for shape in ["minimum", "maximum", "narrow-tall", "wide-short"] {
+            let wide = shape == "maximum" || shape == "wide-short"
+            let tall = shape == "maximum" || shape == "narrow-tall"
+            if wide {
+                let current = settledFrame(of: card)
+                if current.minX > (screen.width - widest) / 2 + 2 {
+                    drag(left: true, wide: true, tall: tall)
+                }
+                drag(left: false, wide: true, tall: tall)
+            } else if tall {
+                drag(left: true, wide: false, tall: true)
+            }
+            let frame = settledFrame(of: card)
+            proof += "\(shape) frame=\(frame) bounds=\(bounds) progress=\(reading)\n"
+            XCTAssertEqual(frame.width, wide ? widest : 200, accuracy: 2, shape)
+            XCTAssertEqual(frame.height, tall ? tallest : 108, accuracy: 2, shape)
+            XCTAssertEqual(frame.minY, first.minY, accuracy: 2)
+            let viewport = word ? element("word-window-scroll-view").frame :
+                CGRect(x: frame.minX, y: frame.minY + 44, width: frame.width, height: frame.height - 44)
+            var info = try report()
+            for _ in 0..<4 where info[4] == 0 || info[5] == 0 {
+                let body = viewport.intersection(frame)
+                let delta: CGFloat = text.frame.minY > body.midY ? -82 : 82
+                point(body.midX, body.midY).press(forDuration: 0.08,
+                    thenDragTo: point(body.midX, body.midY + delta), withVelocity: .slow, thenHoldForDuration: 0.2)
+                Thread.sleep(forTimeInterval: 0.4)
+                info = try report()
+            }
+            proof += "visible=\(info) text=\(text.frame) body=\(viewport)\n"
+            XCTAssertTrue(frame.contains(CGPoint(x: CGFloat(info[4]), y: CGFloat(info[5]))), proof)
+            let target = point(CGFloat(info[4]), CGFloat(info[5]))
+            target.press(forDuration: 1.2)
+            XCTAssertTrue(menu.waitForExistence(timeout: 5), proof)
+            let selected = try report()
+            proof += "selected=\(selected[1])/\(selected[0]) handles=\(selected[2])\n"
+            XCTAssertGreaterThan(selected[1], 0)
+            XCTAssertLessThan(selected[1], selected[0])
+            XCTAssertEqual(selected[2], 2)
+            attach("resized-" + kind + "-" + shape)
+            menu.tap()
+            XCTAssertTrue(menu.waitForNonExistence(timeout: 4))
+            let copied = try report()
+            XCTAssertEqual(copied[3], selected[1])
+            let after = settledFrame(of: card)
+            XCTAssertEqual(after, frame)
+            XCTAssertEqual(try XCTUnwrap(progress()), reading)
+            proof += "copied=\(copied[3]) after=\(after) progress=\(reading)\n"
+            print("RESIZE-QA \(kind) \(shape) selected \(selected) copied \(copied[3]) frame \(after) progress \(reading)")
+        }
+    }
+
     private func checkPaperCorner(_ kind: String) {
         let handle = element("window-resize-handle")
         guard handle.waitForExistence(timeout: 8) else { return XCTFail("No resize handle in " + kind) }

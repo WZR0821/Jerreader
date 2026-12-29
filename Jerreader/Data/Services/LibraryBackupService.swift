@@ -485,9 +485,9 @@ struct LibraryBackupService: @unchecked Sendable {
                 withIntermediateDirectories: true
             )
             if scopes.contains(.library) {
-                let existingFingerprints = Set(
-                    try context.fetch(FetchDescriptor<BookRecord>())
-                        .map(\.fileFingerprint)
+                let existing = Dictionary(
+                    try context.fetch(FetchDescriptor<BookRecord>()).map { ($0.fileFingerprint, $0) },
+                    uniquingKeysWith: { first, _ in first }
                 )
                 var validatedFingerprints = Set<String>()
                 for index in records.books.indices {
@@ -500,9 +500,8 @@ struct LibraryBackupService: @unchecked Sendable {
                     ).inserted else {
                         continue
                     }
-                    let needsImport = !existingFingerprints.contains(
-                        book.fileFingerprint
-                    )
+                    let local = existing[book.fileFingerprint]
+                    let needsImport = local == nil
 
                     let restoredBookName = uniqueRestoredName(
                         preservingExtensionOf: book.localFileName
@@ -560,6 +559,22 @@ struct LibraryBackupService: @unchecked Sendable {
                     if needsImport {
                         records.books[index] = book
                     } else {
+                        // Missing files also need restoring when the shelf row survived.
+                        // A direct import can be verified against the original fingerprint.
+                        // A converted book's source hash does not identify the generated copy.
+                        if let local, Self.isSafeLeafName(local.localFileName) {
+                            let current = directories.books.appendingPathComponent(local.localFileName)
+                            let present = fileManager.fileExists(atPath: current.path)
+                            let verifiedOriginal = book.archivedFileSHA256 == local.fileFingerprint
+                            let damaged = try present && verifiedOriginal &&
+                                digest(at: current).sha256 != local.fileFingerprint
+                            if (!present && book.archivedFileSHA256 != nil) || damaged {
+                                let destination = directories.books.appendingPathComponent(restoredBookName)
+                                try fileManager.moveItem(at: stagedBookURL, to: destination)
+                                movedURLs.append(destination)
+                                local.localFileName = restoredBookName
+                            }
+                        }
                         try? fileManager.removeItem(at: stagedBookURL)
                         if let validatedCoverURL {
                             try? fileManager.removeItem(at: validatedCoverURL)
@@ -568,7 +583,7 @@ struct LibraryBackupService: @unchecked Sendable {
                 }
 
                 for book in records.books
-                where !existingFingerprints.contains(book.fileFingerprint) {
+                where existing[book.fileFingerprint] == nil {
                     let stagedBook = stagingRoot.appendingPathComponent(
                         book.localFileName,
                         isDirectory: false

@@ -303,6 +303,93 @@ final class LibraryTests: XCTestCase {
         publication.close()
     }
 
+    private actor MarkedTapService: TranslationService {
+        var calls = 0
+        func translate(text: String, sourceLanguage: LanguageCode?, targetLanguage: LanguageCode) async throws -> TranslationResult {
+            calls += 1
+            return try await MockTranslationService().translate(
+                text: text, sourceLanguage: sourceLanguage, targetLanguage: targetLanguage)
+        }
+    }
+
+    // Feed the visible navigator into the same callbacks as a loaded reader,
+    // with actual in-memory annotation, translation, and word-window state.
+    private func checkMarkedWindows(
+        _ surface: any PublicationReaderController, _ book: BookRecord, _ mark: ReadingAnnotationRecord,
+        root: URL, label: String, tap: () async throws -> Void, plain: () async throws -> Void
+    ) async throws {
+        let suite = "MarkedTap." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = try ModelContainer(
+            for: BookRecord.self, TranslationCacheRecord.self, TranslationFavoriteRecord.self,
+            ReadingBookmarkRecord.self, ReadingAnnotationRecord.self, WordLookupRecord.self, WordEncounterRecord.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = store.mainContext
+        context.insert(book)
+        context.insert(mark)
+        try context.save()
+        let service = MarkedTapService()
+        let settings = TranslationSettingsStore(defaults: defaults)
+        settings.provider = .backendProxy
+        settings.backendEndpoint = "https://test.invalid/local"
+        settings.targetLanguage = .simplifiedChinese
+        let model = EPUBReaderViewModel(book: book, modelContext: context,
+            lexicalLookupService: MockLexicalLookupService(), translationSettings: settings,
+            publicationService: EPUBPublicationService(rootDirectoryURL: root),
+            backendTranslationServiceFactory: { _ in service })
+        await model.load()
+        defer { model.close() }
+        let wired = try XCTUnwrap(model.controller)
+        let gated = try XCTUnwrap(surface as? any ReaderWindowTapGated)
+        model.wireWindowTapGate(on: surface)
+        surface.onAnnotationActivated = wired.onAnnotationActivated
+        var selections = 0
+        surface.onSelectedText = { value in selections += 1; wired.onSelectedText?(value) }
+        for prior in ["none", "translation", "word", "close"] {
+            let closeOnly = prior == "close"
+            gated.windowOutsideTapSetting = { closeOnly ? .closeOnly : .lookupNew }
+            surface.setQuickSentenceTranslationEnabled(prior != "word")
+            if prior == "word" {
+                model.requestWordLookup(for: ReaderSelectionPayload(text: "shop", locatorJSON: nil, frame: nil))
+                XCTAssertNotNil(model.wordWindow)
+            } else if prior != "none" {
+                model.requestTranslation(for: ReaderSelectionPayload(
+                    text: "Previous window number \(prior).", locatorJSON: nil, frame: nil))
+                for _ in 0..<80 {
+                    if case .success = model.translationState { break }
+                    try await Task.sleep(for: .milliseconds(40))
+                }
+                guard case .success = model.translationState else { return XCTFail("Missing mock window \(label)") }
+            }
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertEqual(model.isWindowOpen, prior != "none")
+            let before = await service.calls
+            try await tap()
+            try await Task.sleep(for: .milliseconds(850))
+            let after = await service.calls
+            XCTAssertEqual(model.presentedAnnotationEditor?.annotationID, closeOnly ? nil : mark.id, prior)
+            XCTAssertFalse(model.isWindowOpen, prior)
+            XCTAssertEqual(selections, 0, prior)
+            XCTAssertEqual(before, after, prior)
+            print("MARK-QA \(label) prior=\(prior) mark=\(mark.id) editor=\(String(describing: model.presentedAnnotationEditor?.annotationID)) calls=\(before)->\(after) window=\(model.isWindowOpen)")
+            model.presentedAnnotationEditor = nil
+        }
+        try await Task.sleep(for: .milliseconds(400))
+        surface.setQuickSentenceTranslationEnabled(true)
+        let before = await service.calls
+        try await plain()
+        for _ in 0..<100 {
+            if await service.calls > before { break }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        let after = await service.calls
+        XCTAssertEqual(selections, 1)
+        XCTAssertEqual(after, before + 1)
+        surface.onSelectedText = nil
+        surface.onAnnotationActivated = nil
+    }
+
     func testOneMarkedEPUBTouchIsOnlyANoteInEitherCallbackOrder() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -406,6 +493,17 @@ final class LibraryTests: XCTestCase {
                 XCTAssertEqual(blanks, 0, context)
             }
         }
+        try await checkMarkedWindows(host, book, note, root: root, label: "epub") {
+            _ = try await web.evaluateJavaScript(click)
+            host.navigator(host.navigator, didTapAt: point)
+        } plain: {
+            host.applyAnnotations([])
+            try await Task.sleep(for: .milliseconds(350))
+            host.navigator(host.navigator, didTapAt: point)
+        }
+        host.isWindowOpen = nil
+        host.millisecondsSinceWindowClosed = nil
+        host.onSelectedText = { _ in requests += 1 }
         // An unmarked tap at the exact same point must still select text.
         host.applyAnnotations([])
         host.navigator(host.navigator, didTapAt: point)
@@ -1923,6 +2021,26 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(payloads.count, 2)
         XCTAssertEqual(activated.count, 2)
 
+        // Exercise PDFKit's real page transform and panned viewport. Never reuse
+        // the screen coordinates measured before zooming or moving this page.
+        let scale = pdfView.scaleFactor
+        pdfView.autoScales = false
+        pdfView.scaleFactor = min(pdfView.maxScaleFactor, scale * 1.45)
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertGreaterThan(pdfView.scaleFactor, scale)
+        let scroller = try XCTUnwrap(pdfView.subviews.compactMap { $0 as? UIScrollView }.first)
+        let x = scroller.contentOffset.x
+        let extent = scroller.contentSize.width - scroller.bounds.width
+        scroller.setContentOffset(CGPoint(x: min(extent, max(0, x + (x < extent / 2 ? 22 : -22))),
+                                          y: scroller.contentOffset.y), animated: false)
+        XCTAssertGreaterThan(abs(x - scroller.contentOffset.x), 2)
+        print("PDF-QA scale=\(scale)->\(pdfView.scaleFactor) x=\(x)->\(scroller.contentOffset.x)")
+        try await checkMarkedWindows(reader, book, ownHighlight, root: root, label: "pdf") {
+            _ = tap(atPagePoint: CGPoint(x: 120, y: 268))
+        } plain: {
+            _ = tap(atPagePoint: CGPoint(x: 150, y: 424))
+        }
         window.rootViewController = nil
         window.isHidden = true
         controller = nil

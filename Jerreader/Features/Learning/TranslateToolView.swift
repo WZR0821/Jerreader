@@ -2108,12 +2108,59 @@ final class JerreaderParagraphTextView: UITextView {
         fatalError("init(coder:) has not been implemented")
     }
 
+#if DEBUG
+    private var copiedSelectionLength = 0
+    override func copy(_ sender: Any?) {
+        let probing = ProcessInfo.processInfo.arguments.contains("--jerreader-resize-selection")
+        guard probing, let range = selectedTextRange, let part = text(in: range), !part.isEmpty else {
+            super.copy(sender)
+            return
+        }
+        let count = UIPasteboard.general.changeCount
+        super.copy(sender)
+        if UIPasteboard.general.changeCount != count && UIPasteboard.general.string == part {
+            copiedSelectionLength = part.utf16.count
+        }
+    }
+
+    // Expose only geometry and lengths for the generated test sample. Use
+    // UITextInput to avoid changing the text engine when reading geometry.
+    private func windowSelectionReport() -> String {
+        var viewport = bounds
+        var parent = superview
+        while let container = parent {
+            if container.clipsToBounds || container is UIScrollView {
+                viewport = viewport.intersection(convert(container.bounds, from: container))
+            }
+            parent = container.superview
+        }
+        let full = textStorage.length - (showsStreamingDot ? 2 : 0)
+        let rects = selectedTextRange.map { selectionRects(for: $0) } ?? []
+        let handles = [rects.contains { $0.containsStart }, rects.contains { $0.containsEnd }].filter { $0 }.count
+        var point = CGPoint.zero
+        if !viewport.isNull && viewport.height >= 6,
+           let pos = closestPosition(to: CGPoint(x: viewport.minX + 23, y: viewport.minY + min(9, viewport.height * 0.5))) {
+            let caret = caretRect(for: pos)
+            let line = viewport.intersection(caret.insetBy(dx: -4, dy: 0))
+            if !line.isNull && line.height >= 4 {
+                point = convert(CGPoint(x: line.midX, y: line.midY), to: nil)
+            }
+        }
+        return [full, selectedRange.length, handles, copiedSelectionLength,
+                Int(point.x.rounded()), Int(point.y.rounded()), showsStreamingDot ? 1 : 0]
+            .map { String($0) }.joined(separator: ",")
+    }
+#endif
+
     /// The label carries the text; the value would read it a second time.
     /// (A UI test of 原文点词对照 asks for where each character is instead.)
     override var accessibilityValue: String? {
         get {
 #if DEBUG
             let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("--jerreader-resize-selection") {
+                return windowSelectionReport()
+            }
             if arguments.contains("--jerreader-d26-layout"),
                arguments.contains("--jerreader-mock-translation-ui-test"),
                arguments.contains("--jerreader-mock-long-translation"),

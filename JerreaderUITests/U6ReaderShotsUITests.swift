@@ -1133,6 +1133,11 @@ final class U6ReaderShotsUITests: U6ShotsCase {
             else if !tap(title, "a seed book") { return }
             if wait(button("返回书架"), "failure page", timeout: 30) {
                 pause(1)
+                let help = app.staticTexts.matching(NSPredicate(
+                    format: "label CONTAINS %@ AND label CONTAINS %@ AND NOT (label CONTAINS %@)",
+                    "保留书架记录", "备份与恢复", "删除"
+                )).firstMatch
+                XCTAssertTrue(help.waitForExistence(timeout: 4))
                 shot("D02", "open-failed")
             }
         }

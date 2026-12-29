@@ -44,6 +44,14 @@ final class U6HomeShotsUITests: U6ShotsCase {
         }
     }
 
+    private func verifyDeletionNotice() {
+        let notice = app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@",
+            "阅读进度、书签和划线笔记", "备份与恢复", "备份书籍和阅读记录"
+        )).firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 4), "Explain consequences before deleting a book")
+    }
+
     func testShelfAndDeskCancel() {
         launch()
         for (target, state) in [(spine(3), "shelf"), (element("home-quote"), "desk")] {
@@ -51,6 +59,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
             target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.2)
             guard tap(button("删除"), state + " 删除"),
                   wait(button("删除本地副本"), state + " 删除确认") else { continue }
+            verifyDeletionNotice()
             attachFrame("H04", "delete-confirm", state)
             cancel()
             XCTAssertTrue(button("删除本地副本").waitForNonExistence(timeout: 3))
@@ -96,6 +105,7 @@ final class U6HomeShotsUITests: U6ShotsCase {
                 shot("H03", "card-menu", "more")
                 button("删除").tap()
                 if wait(button("删除本地副本"), "删除确认") {
+                    verifyDeletionNotice()
                     shot("H04", "delete-confirm")
                     cancel()
                 }

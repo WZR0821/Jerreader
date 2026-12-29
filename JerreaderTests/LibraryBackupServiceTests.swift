@@ -3,6 +3,7 @@ import Foundation
 @preconcurrency import ReadiumShared
 import ReadiumZIPFoundation
 import SwiftData
+import UIKit
 import UniformTypeIdentifiers
 import XCTest
 @testable import Jerreader
@@ -492,6 +493,81 @@ final class LibraryBackupServiceTests: XCTestCase {
         )
         try targetContext.save()
         XCTAssertTrue(second.isEmpty)
+    }
+
+    func testRestoreRepairsMissingEPUBAndBrokenComicKeepingNewerLocalMarks() async throws {
+        let defaults = isolatedDefaults()
+        defer { clear(defaults) }
+        for comic in [false, true] {
+            let root = temporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let directories = try LibraryPaths.prepareDirectories(rootDirectoryURL: root)
+            let importer = EPUBImportService(rootDirectoryURL: root)
+            let fileName: String
+            if comic {
+                let page = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 160)).pngData { c in
+                    UIColor.cyan.setFill()
+                    c.fill(CGRect(x: 0, y: 0, width: 120, height: 160))
+                }
+                let cbz = try await importer.writeComicArchive(
+                    title: "恢复测试", author: nil, language: "ja", direction: .leftToRight,
+                    fingerprint: "fixture", pageCount: 2
+                ) { @Sendable _ in (page, "png") }
+                fileName = cbz.localFileName
+            } else {
+                fileName = "sample.epub"
+                _ = try await writeVerticalJapaneseEPUB(to: directories.books.appendingPathComponent(fileName))
+            }
+            let original = directories.books.appendingPathComponent(fileName)
+            let bytes = try Data(contentsOf: original)
+            let fingerprint = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            let container = try makeContainer()
+            let context = container.mainContext
+            let book = BookRecord(title: "测试书", author: "测试", sourceFormat: comic ? "comic" : "epub",
+                                  localFileName: fileName, fileFingerprint: fingerprint)
+            context.insert(book)
+            try context.save()
+            let archive = root.appendingPathComponent("recover." + LibraryBackupService.fileExtension)
+            let service = LibraryBackupService(rootDirectoryURL: root, defaults: defaults)
+            _ = try await service.exportArchive(context: context, to: archive, options: .full)
+            let json = try XCTUnwrap(makeLocator().readerJSONString)
+            let bookmark = ReadingBookmarkRecord(bookmarkKey: "local", bookID: book.id, bookTitle: book.title,
+                locatorJSON: json, chapterTitle: "第一章", progress: 0.3)
+            let mark = ReadingAnnotationRecord(annotationKey: "mark", bookID: book.id, bookTitle: book.title,
+                locatorJSON: json, selectedText: "test", noteText: "保留手写笔记", chapterTitle: "第一章", progress: 0.3)
+            context.insert(bookmark)
+            context.insert(mark)
+            try context.save()
+            if comic { try Data("broken".utf8).write(to: original, options: .atomic) }
+            else { try FileManager.default.removeItem(at: original) }
+            _ = try await service.importArchive(from: archive, context: context)
+            let repaired = directories.books.appendingPathComponent(book.localFileName)
+            XCTAssertEqual(try Data(contentsOf: repaired), bytes)
+            let date = try repaired.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            if comic {
+                let pages = try await importer.libraryComicPages(localFileName: book.localFileName)
+                XCTAssertEqual(pages.hrefs.count, 2)
+                XCTAssertEqual(try Data(contentsOf: original), Data("broken".utf8))
+            } else {
+                let publication = try await EPUBPublicationService(rootDirectoryURL: root).open(book: book)
+                XCTAssertFalse(publication.readingOrder.isEmpty)
+                publication.close()
+            }
+            _ = try await service.importArchive(from: archive, context: context)
+            let verify = ModelContext(container)
+            XCTAssertEqual(try verify.fetch(FetchDescriptor<BookRecord>()).map(\.id), [book.id])
+            XCTAssertEqual(try verify.fetch(FetchDescriptor<BookRecord>()).first?.localFileName, repaired.lastPathComponent)
+            XCTAssertEqual(try verify.fetch(FetchDescriptor<ReadingBookmarkRecord>()).map(\.id), [bookmark.id])
+            XCTAssertEqual(try verify.fetch(FetchDescriptor<ReadingAnnotationRecord>()).map(\.id), [mark.id])
+            XCTAssertEqual(try verify.fetch(FetchDescriptor<ReadingAnnotationRecord>()).first?.noteText, "保留手写笔记")
+            XCTAssertEqual(try Data(contentsOf: repaired), bytes)
+            XCTAssertEqual(try repaired.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, date)
+        }
+        for failure in [ReaderError.missingBookFile, .invalidComic] {
+            let text = try XCTUnwrap(failure.errorDescription)
+            XCTAssertTrue(text.contains("保留书架记录") && text.contains("备份与恢复"))
+            XCTAssertFalse(text.contains("删除"))
+        }
     }
 
     func testExportRefusesMissingRequiredPublication() async throws {
