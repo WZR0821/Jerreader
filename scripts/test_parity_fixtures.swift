@@ -120,6 +120,13 @@ private struct SentencePracticeFixture: Decodable {
 }
 
 private struct BackupPruneFixture: Decodable {
+    struct Protection: Decodable {
+        let name: String
+        let kept: [Set<String>?]
+        let candidatesOldestFirst: [Set<String>?]
+        let canDelete: [Int]
+    }
+    let protection: [Protection]
     struct Backup: Decodable { let name: String; let createdAtMs: Int64; let sizeBytes: Int64 }
     struct Case: Decodable {
         let name: String
@@ -971,6 +978,13 @@ struct ParityFixtureTests {
             expect(plan.remaining.map(\.name), testCase.remaining, testCase.name + ": remaining")
             expect(plan.isOverLimit, testCase.isOverLimit, testCase.name + ": over limit")
         }
+        for check in prune.protection {
+            let offsets = LibraryBackupPruner.deletableIndices(
+                kept: check.kept, candidatesOldestFirst: check.candidatesOldestFirst
+            )
+            expect(offsets, check.canDelete, check.name)
+        }
+        print("checked \(prune.protection.count) last-copy protections")
         print("checked \(prune.cases.count) backup-prune cases")
 
         try checkReadingCompanion()

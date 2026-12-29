@@ -380,6 +380,15 @@ class ParityFixturesTest {
     @Test
     fun backupPruningMatchesFixtures() {
         val root = fixture("backup_prune.json")
+        fun evidence(list: JSONArray) = (0 until list.length()).map {
+            if (list.isNull(it)) null else list.getJSONArray(it).strings().toSet()
+        }
+        root.getJSONArray("protection").objects().forEach { case ->
+            val expected = case.getJSONArray("canDelete")
+            assertEquals((0 until expected.length()).map { expected.getInt(it) },
+                LibraryBackupPruner.deletableIndices(evidence(case.getJSONArray("kept")),
+                    evidence(case.getJSONArray("candidatesOldestFirst"))), case.getString("name"))
+        }
         val now = root.getLong("nowMs")
         root.getJSONArray("cases").objects().forEach { case ->
             val name = case.getString("name")

@@ -466,7 +466,7 @@ struct LibraryBackupSettingsView: View {
                 }
             }
         } footer: {
-            Text("列表直接读取当前文件夹。到期、超出份数或容量时会从最旧的开始清理，并尽量保留最新一份。")
+            Text("从最旧的备份开始清理。若书籍、阅读或学习记录没有其他可恢复的备份，会保留旧备份，可能超过保留限制。")
         }
     }
 
@@ -552,8 +552,12 @@ struct LibraryBackupSettingsView: View {
             }
             await refreshBackups()
             var body = "已保存 \(output.0.url.lastPathComponent)，文件大小 \(byteCount(output.0.fileSize))。"
+            body += output.0.comicOrderWarning
             if output.1.removedCount > 0 {
                 body += " 同时按保留规则清理了 \(output.1.removedCount) 份旧备份。"
+            }
+            if output.1.protectedCount > 0 {
+                body += " 部分内容没有其他可核实的备份，已保留相关旧备份。"
             }
             message = BackupMessage(title: "手动备份完成", body: body)
         } catch {
@@ -609,8 +613,8 @@ struct LibraryBackupSettingsView: View {
             var comicText = result.comicStates.summary.map { " " + $0 } ?? ""
             if result.screenshotFailures > 0 { comicText += " \(result.screenshotFailures) 份成册记录未恢复，请检查储存空间或备份后重新恢复。" }
             message = BackupMessage(
-                title: "恢复完成",
-                body: restoredText + settingsText + policyText + comicText + folderText
+                title: result.archive.unverifiedOrder.isEmpty ? "恢复完成" : "请核对漫画页序",
+                body: restoredText + result.archive.comicOrderWarning + settingsText + policyText + comicText + folderText
             )
         } catch {
             message = BackupMessage(

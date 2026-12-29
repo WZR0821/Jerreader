@@ -27,6 +27,25 @@ enum LibraryBackupPruner {
         var isOverLimit: Bool
     }
 
+    /// A nil entry failed verification. An empty set is a verified archive
+    /// with no irreplaceable records. Keep the newest missing copy first.
+    static func deletableIndices(
+        kept: [Set<String>?], candidatesOldestFirst: [Set<String>?],
+        requiredIfInvalid: (Int) -> Set<String>? = { _ in nil }
+    ) -> [Int] {
+        let verified = kept.compactMap { $0 }
+        guard !verified.isEmpty else { return [] }
+        var covered = verified.reduce(into: Set<String>()) { $0.formUnion($1) }
+        var deletions = [Int]()
+        for i in candidatesOldestFirst.indices.reversed() {
+            let actual = candidatesOldestFirst[i]
+            guard let required = actual ?? requiredIfInvalid(i) else { continue }
+            if required.isSubset(of: covered) { deletions.append(i) }
+            else if let actual { covered.formUnion(actual) }
+        }
+        return deletions.reversed()
+    }
+
     /// A day is a fixed 24 hours here, as on Android, so the two apps agree
     /// on which archive is too old even across a daylight-saving change.
     static func plan<Backup>(

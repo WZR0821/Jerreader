@@ -289,5 +289,37 @@
       "remaining": [],
       "isOverLimit": false
     }
+  ],
+  "protection": [
+    {
+      "name": "settings cannot replace the last full archive",
+      "kept": [[], []], "candidatesOldestFirst": [["library", "bookmarks", "notes", "words", "reviews"]],
+      "canDelete": []
+    },
+    {
+      "name": "books cannot replace notes or learning",
+      "kept": [["library"], ["library"]], "candidatesOldestFirst": [["library", "notes", "reviews"]],
+      "canDelete": []
+    },
+    {
+      "name": "retain the newest verified copy of each missing kind",
+      "kept": [[], []], "candidatesOldestFirst": [["notes", "words"], ["notes"], ["words"]],
+      "canDelete": [0]
+    },
+    {
+      "name": "broken survivors do not authorize pruning",
+      "kept": [null, null], "candidatesOldestFirst": [["library"], ["library"]],
+      "canDelete": []
+    },
+    {
+      "name": "a broken archive cannot replace a good one",
+      "kept": [[], null], "candidatesOldestFirst": [["notes", "reviews"], null],
+      "canDelete": []
+    },
+    {
+      "name": "separate verified copies cover the old archive",
+      "kept": [["library"], ["notes", "reviews"]], "candidatesOldestFirst": [["library", "notes", "reviews"], []],
+      "canDelete": [0, 1]
+    }
   ]
 }

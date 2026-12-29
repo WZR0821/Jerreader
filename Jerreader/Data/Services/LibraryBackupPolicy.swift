@@ -408,6 +408,7 @@ struct LibraryBackupPruneResult: Equatable, Sendable {
     let reclaimedBytes: Int64
     let remainingBytes: Int64
     let isOverLimit: Bool
+    var protectedCount: Int = 0
 }
 
 /// Keeps a selected Files/iCloud Drive folder usable across app launches.
@@ -768,27 +769,37 @@ struct LibraryBackupVault: @unchecked Sendable {
             createdAt: \.createdAt,
             size: \.fileSize
         )
-        // The shared age/count/size plan is unchanged. Before acting on
-        // its deletions, prove that a survivor can actually restore books.
-        // A manifest (or a settings-only snapshot) is not that proof.
-        var verifiedSurvivor = false
-        var hasLibrarySurvivor = false
+        var deletions = [Int]()
         if !plan.removed.isEmpty {
-            let needsLibrary = plan.removed.contains { $0.scopes.contains(.library) && $0.summary.books > 0 }
             let service = LibraryBackupService(rootDirectoryURL: libraryRootDirectoryURL, defaults: defaults)
-            for candidate in plan.remaining {
+            var verified = [URL: Set<String>]()
+            for candidate in plan.remaining + plan.removed {
                 try Task.checkCancellation()
-                guard let hasBooks = try? await service.verifyArchive(at: candidate.url) else { continue }
-                verifiedSurvivor = true
-                hasLibrarySurvivor = hasBooks
-                if !needsLibrary || hasBooks { break }
+                verified[candidate.url] = try? await service.verifiedContents(at: candidate.url)
+            }
+            deletions = LibraryBackupPruner.deletableIndices(
+                kept: plan.remaining.map { verified[$0.url] },
+                candidatesOldestFirst: plan.removed.map { verified[$0.url] }
+            ) { index in
+                // An unreadable book may still have recoverable annotations.
+                // Its manifest can require more protection, never prove a replacement.
+                let old = plan.removed[index]
+                guard !old.scopes.contains(.learning) else { return nil }
+                var needed = Set<String>()
+                if old.scopes.contains(.library) { needed.insert("library") }
+                if old.scopes.contains(.reading) {
+                    needed.insert("reading")
+                    if old.summary.bookmarks > 0 { needed.insert("bookmarks") }
+                    if old.summary.annotations > 0 { needed.insert("annotations"); needed.insert("notes") }
+                }
+                return needed
             }
         }
         var removedCount = 0
         var reclaimedBytes: Int64 = 0
-        for backup in plan.removed where verifiedSurvivor {
+        for index in deletions {
             try Task.checkCancellation()
-            if backup.scopes.contains(.library), backup.summary.books > 0, !hasLibrarySurvivor { continue }
+            let backup = plan.removed[index]
             guard (try? FileManager.default.removeItem(at: backup.url)) != nil else { continue }
             removedCount += 1
             reclaimedBytes += backup.fileSize
@@ -810,7 +821,8 @@ struct LibraryBackupVault: @unchecked Sendable {
             removedCount: removedCount,
             reclaimedBytes: reclaimedBytes,
             remainingBytes: remainingBytes,
-            isOverLimit: isOverLimit
+            isOverLimit: isOverLimit,
+            protectedCount: plan.removed.count - deletions.count
         )
     }
 

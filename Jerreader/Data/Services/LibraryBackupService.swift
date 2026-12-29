@@ -13,6 +13,7 @@ enum LibraryBackupError: LocalizedError {
     case invalidSelection
     case missingBookFile(String)
     case unverifiedBook(String)
+    case conflictingComicPages(String)
     case invalidBackupCopy(String)
     case archiveEntryTooLarge
     case storageUnavailable
@@ -34,6 +35,8 @@ enum LibraryBackupError: LocalizedError {
             return "“\(title)”的本地书籍文件已经缺失，无法生成完整备份。"
         case let .invalidBackupCopy(title):
             return "《\(title)》未通过校验，本次没有生成备份。已有备份已保留。"
+        case let .conflictingComicPages(title):
+            return "《\(title)》的本机漫画与备份的页面内容或顺序不同，无法确认哪份正确。未修复，原书和备份均已保留。"
         case let .unverifiedBook(title):
             return "未能安全修复《\(title)》。已保留原书记录和批注，请检查本地副本或改用另一份完好备份。"
         case .archiveEntryTooLarge:
@@ -207,6 +210,13 @@ struct LibraryBackupArchiveInfo: Equatable, Sendable, Identifiable {
     let scopes: Set<LibraryBackupScope>
     let summary: LibraryBackupSummary
     let fileSize: Int64
+    var unverifiedOrder: [String] = []
+
+    var comicOrderWarning: String {
+        guard let title = unverifiedOrder.first else { return "" }
+        let count = unverifiedOrder.count == 1 ? "" : "等\(unverifiedOrder.count)本"
+        return " 《\(title)》\(count)缺少原始页序记录，请检查漫画页序并保留原备份。"
+    }
 
     var versionText: String {
         return appVersion
@@ -551,8 +561,18 @@ struct LibraryBackupService: @unchecked Sendable {
             appBuild: appBuild,
             scopes: options.scopes,
             summary: payload.summary,
-            fileSize: fileSize(at: destinationURL)
+            fileSize: fileSize(at: destinationURL),
+            unverifiedOrder: options.includes(.library) ? payload.records.books.compactMap {
+                Self.needsComicOrderCheck($0) ? $0.title : nil
+            } : []
         )
+    }
+
+    private static func needsComicOrderCheck(_ book: BackupBook) -> Bool {
+        book.localFileName.lowercased().hasSuffix(".cbz") &&
+            BackupComicCopy.conversion(named: book.localFileName) == .inferred &&
+            !ScreenshotComicMarker.isScreenshotComic(fileFingerprint: book.fileFingerprint) &&
+            book.archivedFileSHA256?.lowercased() != book.fileFingerprint.lowercased()
     }
 
     // MARK: - Inspect and restore
@@ -590,6 +610,7 @@ struct LibraryBackupService: @unchecked Sendable {
 
         var movedURLs: [URL] = []
         var repairs: [PendingRepair] = []
+        var unverifiedOrder = [String]()
         var switched: [(book: BookRecord, original: String)] = []
         func undoRestore() {
             // SwiftData rollback can leave an already retained shelf object
@@ -634,6 +655,7 @@ struct LibraryBackupService: @unchecked Sendable {
                         book, in: inspected, at: stagedBookURL, local: snapshot
                     )
                     if needsImport {
+                        if Self.needsComicOrderCheck(book) { unverifiedOrder.append(book.title) }
                         book.localFileName = restoredBookName
                     }
 
@@ -681,7 +703,10 @@ struct LibraryBackupService: @unchecked Sendable {
                                 try await planRepair(snapshot, from: book, staged: stagedBookURL, books: directories.books)
                             }.value
                             try Task.checkCancellation()
-                            if let repair { repairs.append(repair) }
+                            if let repair {
+                                if Self.needsComicOrderCheck(book) { unverifiedOrder.append(book.title) }
+                                repairs.append(repair)
+                            }
                             else { try? fileManager.removeItem(at: stagedBookURL) }
                         }
                         if let validatedCoverURL {
@@ -807,7 +832,8 @@ struct LibraryBackupService: @unchecked Sendable {
                 appBuild: inspected.manifest.appBuild,
                 scopes: scopes,
                 summary: inspected.manifest.summary,
-                fileSize: fileSize(at: sourceURL)
+                fileSize: fileSize(at: sourceURL),
+                unverifiedOrder: unverifiedOrder
             )
             return LibraryBackupRestoreResult(
                 archive: info,
@@ -854,10 +880,43 @@ struct LibraryBackupService: @unchecked Sendable {
     /// separately. Without independent provenance it must never authorize
     /// pruning or replacing a backup, even if the container looks pristine.
     func verifyArchive(at url: URL, allowingInferredCopies: Bool = false) async throws -> Bool {
+        let contents = try await verifiedContents(at: url, allowingInferredCopies: allowingInferredCopies)
+        return contents.contains("library")
+    }
+
+    /// Only a fully verified archive can stand in for another. A reading-only
+    /// snapshot has book references but no publications. A selection with
+    /// empty tables cannot replace notes, bookmarks or review data.
+    func verifiedContents(at url: URL, allowingInferredCopies: Bool = false) async throws -> Set<String> {
         let inspected = try await inspectPayload(at: url, includesRecords: true)
         _ = try await validatedDefaults(in: inspected)
-        guard inspected.manifest.resolvedScopes.contains(.library),
-              let records = inspected.records, !records.books.isEmpty else { return false }
+        guard let records = inspected.records else { throw LibraryBackupError.archiveUnreadable }
+        let scopes = inspected.manifest.resolvedScopes
+        var contents = Set<String>()
+        if scopes.contains(.reading) {
+            contents.insert("reading")
+            if !records.bookmarks.isEmpty { contents.insert("bookmarks") }
+            if !records.annotations.isEmpty { contents.insert("annotations") }
+            if records.annotations.contains(where: { !$0.noteText.isEmpty }) { contents.insert("notes") }
+            if records.books.contains(where: { $0.lastReadLocatorJSON != nil || $0.lastReadProgress > 0 || $0.activityData != nil }) {
+                contents.insert("progress")
+            }
+        }
+        if scopes.contains(.learning) {
+            if !records.words.isEmpty { contents.insert("words") }
+            if !records.favorites.isEmpty { contents.insert("favorites") }
+            if records.grammarNotes?.isEmpty == false { contents.insert("grammar") }
+            if records.encounters?.isEmpty == false { contents.insert("encounters") }
+            if records.cardNotes?.isEmpty == false { contents.insert("cardNotes") }
+            if !records.learningFoundation.isEmpty { contents.insert("practice") }
+            if records.words.contains(where: { $0.reviewData != nil }) ||
+                records.favorites.contains(where: { $0.reviewData != nil }) ||
+                records.fsrsStates?.isEmpty == false || records.scheduleLinks?.isEmpty == false {
+                contents.insert("reviews")
+            }
+        }
+        guard scopes.contains(.library), !records.books.isEmpty else { return contents }
+        contents.insert("library")
         let staging = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fileManager.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: staging) }
@@ -882,7 +941,7 @@ struct LibraryBackupService: @unchecked Sendable {
                 throw LibraryBackupError.invalidBackupCopy(book.title)
             }
         }
-        return true
+        return contents
     }
 
     /// Used before publishing an export, before pruning, and on both restore
@@ -995,7 +1054,19 @@ struct LibraryBackupService: @unchecked Sendable {
                         throw uncertain
                     }
                     if try await importer.readableConversion(at: current, comic: comic,
-                                                             expectedPages: savedPages) { return nil }
+                                                             expectedPages: savedPages) {
+                        // A legacy UUID and a self-consistent ZIP cannot establish
+                        // page order. Compare Readium's actual pages independently
+                        // when both copies decode. Neither wins a disagreement.
+                        if type == .comic, savedPages == nil,
+                           comic == .inferred || Self.needsComicOrderCheck(backup) {
+                            let localPages = try await importer.libraryComicPages(localFileName: copy.name)
+                            guard try await importer.readableConversion(
+                                at: staged, comic: .generated, expectedPages: localPages.fingerprints
+                            ) else { throw LibraryBackupError.conflictingComicPages(copy.title) }
+                        }
+                        return nil
+                    }
                 } else {
                     // Legacy archives have no copy hash. Leave a readable local
                     // original alone when its own source fingerprint agrees.
@@ -1012,6 +1083,8 @@ struct LibraryBackupService: @unchecked Sendable {
                 guard try await importer.readableConversion(at: staged, comic: .generated, expectedPages: savedPages)
                 else { throw uncertain }
             }
+        } catch LibraryBackupError.conflictingComicPages(let title) {
+            throw LibraryBackupError.conflictingComicPages(title)
         } catch { throw uncertain }
         return PendingRepair(copy: copy, current: current, staged: staged, version: version)
     }

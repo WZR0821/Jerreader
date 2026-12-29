@@ -144,6 +144,25 @@ data class LibraryBackupPrunePlan(
  * strict for a single backup must not leave the user with nothing to restore.
  */
 object LibraryBackupPruner {
+    /** Null means unreadable. A verified settings-only archive covers no user records. */
+    fun deletableIndices(
+        kept: List<Set<String>?>,
+        candidatesOldestFirst: List<Set<String>?>,
+        requiredIfInvalid: (Int) -> Set<String>? = { null }
+    ): List<Int> {
+        val verified = kept.filterNotNull()
+        if (verified.isEmpty()) return emptyList()
+        val covered = verified.flatten().toMutableSet()
+        val deletions = mutableListOf<Int>()
+        for (i in candidatesOldestFirst.indices.reversed()) {
+            val actual = candidatesOldestFirst[i]
+            val required = actual ?: requiredIfInvalid(i) ?: continue
+            if (covered.containsAll(required)) deletions.add(i)
+            else if (actual != null) covered.addAll(actual)
+        }
+        return deletions.asReversed()
+    }
+
     fun plan(
         backups: List<LibraryBackupArchiveInfo>,
         policy: LibraryBackupPolicy,
