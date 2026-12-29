@@ -32,29 +32,40 @@ class ReaderPaperUpgradeTest {
     private fun paper(level: Int, index: Int) = ReaderPaper(level = level,
         plain = 63 + 5 * level + index, blurred = 31 + 6 * level + index)
 
-    @Test fun persistentReaderPaper() {
+    @Test fun persistentReaderPaper() = checkStoredPaper(false)
+
+    internal fun checkStoredPaper(reopen: Boolean) {
         @Suppress("DEPRECATION")
         val version = context.packageManager.getPackageInfo(context.packageName, 0).versionCode.toLong()
-        val phase = if (version == 95L) "seed" else
-            InstrumentationRegistry.getArguments().getString("paperPhase") ?: "fixture"
-        require(phase in setOf("seed", "first", "restart", "fixture"))
-        if (phase != "fixture") check(version == if (phase == "seed") 95L else 97L)
         val marker = context.getSharedPreferences("qa95.paper.pid", 0)
         val pid = Process.myPid()
+        val argument = InstrumentationRegistry.getArguments().getString("paperPhase")
+        val phase = when {
+            version == 95L -> "seed"
+            argument != null -> argument
+            reopen -> "restart"
+            else -> "first"
+        }
+        require(phase in setOf("seed", "first", "restart"))
+        if (argument != null || version == 95L) check(version == if (phase == "seed") 95L else 97L)
         if (phase == "restart") {
             val first = marker.getInt("first", 0)
             check(first > 0 && first != pid) { "Expected a fresh process after $first, got $pid" }
         }
         val writing = phase == "seed"
-        if (phase == "first" || phase == "restart") check(marker.getInt("writer", 0) != 0)
+        if (argument != null) check(marker.getInt("writer", 0) != 0)
         val before = (0..3).map { level ->
-            if (phase == "fixture") {
-                val editor = context.getSharedPreferences(suite(level), 0).edit().clear()
-                kinds.forEachIndexed { i, key ->
-                    val old = paper(level, i)
-                    editor.putInt("$key.level", level).putInt("$key.plain", old.plain).putInt("$key.blurred", old.blurred)
+            if (!writing && argument == null) {
+                // Original, unedited SharedPreferences files emitted by b3bc664. Supply
+                // them only on the first launch, before the reader asks for this suite.
+                val raw = runner.context.assets.open("reader95/paper-$level.xml").use { it.readBytes() }
+                val file = file(level)
+                if (phase == "first" && !file.exists()) {
+                    file.parentFile!!.mkdirs()
+                    check(file.createNewFile())
+                    file.writeBytes(raw)
                 }
-                check(editor.commit())
+                check(raw.contentEquals(file.readBytes())) { "Changed between reader processes" }
             }
             if (!writing) file(level).readBytes() else byteArrayOf()
         }
@@ -115,4 +126,10 @@ class ReaderPaperUpgradeTest {
         if (writing) check(marker.edit().putInt("writer", pid).commit())
         if (phase == "first") check(marker.edit().putInt("first", pid).commit())
     }
+}
+
+// Order these two classes in a single guest. The second receipt is valid only
+// after the first run has saved the PID, never after seeding fresh preferences.
+class ReaderPaperRelaunchTest {
+    @Test fun reopeningPersistedReaderPaper() = ReaderPaperUpgradeTest().checkStoredPaper(true)
 }

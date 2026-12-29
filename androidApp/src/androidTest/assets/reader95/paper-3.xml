@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <int name="comic.level" value="3" />
+    <int name="novel.level" value="3" />
+    <int name="novel.plain" value="78" />
+    <int name="pdf.plain" value="79" />
+    <int name="pdf.blurred" value="50" />
+    <int name="comic.blurred" value="51" />
+    <int name="novel.blurred" value="49" />
+    <int name="pdf.level" value="3" />
+    <int name="comic.plain" value="80" />
+</map>

@@ -597,10 +597,12 @@ class ReaderWindowTest {
         capture("audit-selection-$id")
         val action = Rect().also(copy::getBoundsInScreen)
         tap(PointF(action.exactCenterX(), action.exactCenterY()))
-        waitUntil("$id copy did not copy the selection", activity) {
-            val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
-            clipboard.primaryClip?.getItemAt(0)?.text?.toString() == selected &&
-                text()?.let { it.textSelectionEnd <= it.textSelectionStart } == true
+        waitUntilOffMain("$id copy did not copy the selection") {
+            val copied = withContext(Dispatchers.Main) {
+                val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
+                clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+            }
+            copied == selected && text()?.let { it.textSelectionEnd <= it.textSelectionStart } == true
         }
         instrumentation.sendStatus(2, Bundle().apply {
             putString("jerreaderSelection", "$id frame=$box copied=${selected.length}/${full.length}")
