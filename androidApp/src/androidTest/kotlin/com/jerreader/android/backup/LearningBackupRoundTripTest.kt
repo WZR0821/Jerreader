@@ -112,7 +112,9 @@ class LearningBackupRoundTripTest {
         return side(directory.name, folder = folder)
     }
 
-    private suspend fun seedVault(source: Side): Map<String, String> {
+    private data class VaultSeed(val files: Map<String, String>, val review: WordReviewState)
+
+    private suspend fun seedVault(source: Side): VaultSeed {
         val rows = listOf("epub", "pdf", "cbz").map { ext ->
             val file = publicationStore.resolvePublication("moon.$ext")
             file.parentFile!!.mkdirs()
@@ -153,11 +155,22 @@ class LearningBackupRoundTripTest {
         check(reader.toggleBookmark("epub|moon", "epub", "月夜", locator, "章", "月", 0.4))
         reader.saveAnnotation("epub", "月夜", locator, "月", "保留笔记", "yellow", "章", 0.4)
         val key = source.repository.recordLookup(word("月", "月が出た。"), "epub", "月夜", favorite = true).lookupKey
-        checkNotNull(source.repository.gradeWord(key, ReviewGrade.KNOWN, baseTime, "epub"))
-        return rows.associate { it.id to it.fingerprint }
+        val graded = checkNotNull(source.repository.gradeWord(key, ReviewGrade.KNOWN, baseTime, "epub"))
+        // A correct answer advances the schedule. The manual mark is a separate action.
+        assertNull(graded.mark)
+        assertTrue(graded.answers.single().known)
+        assertEquals("epub", graded.answers.single().bookId)
+        assertEquals(baseTime, graded.answers.single().at)
+        assertTrue(graded.dueAt > baseTime)
+        assertEquals(graded, WordReviewCodec.decode(source.repository.lookupRecord(key)?.reviewJson))
+        source.repository.setMark(key, MARK_KNOWN)
+        val before = WordReviewCodec.decode(source.repository.lookupRecord(key)?.reviewJson)
+        assertEquals(graded.copy(mark = MARK_KNOWN), before)
+        logVault("SEED grade=known automaticMark=null manualMark=${before.mark} answers=${before.answers.size} due=${before.dueAt}")
+        return VaultSeed(rows.associate { it.id to it.fingerprint }, before)
     }
 
-    private suspend fun checkRestored(tag: String, archive: File, expected: Map<String, String>, books: File? = null) {
+    private suspend fun checkRestored(tag: String, archive: File, expected: VaultSeed, books: File? = null) {
         val store = ImmutablePublicationStore(context, File(root, "restore-$tag"))
         val target = side("check-$tag", store)
         assertTrue(target.database.bookDao().allBooks().isEmpty())
@@ -166,12 +179,15 @@ class LearningBackupRoundTripTest {
         val actual = target.database.bookDao().allBooks().associate {
             it.id to PublicationIntegrity.capture(store.resolvePublication(it.publicationFileName)).sha256
         }
-        assertEquals(expected, actual)
+        assertEquals(expected.files, actual)
         assertEquals("epub", target.database.readerRecordDao().allBookmarks().single().bookId)
         assertEquals("保留笔记", target.database.readerRecordDao().allAnnotations().single().noteText)
         val saved = target.database.learningDao().allWords().single()
         assertEquals("月", saved.surfaceForm)
-        assertEquals(MARK_KNOWN, WordReviewCodec.decode(saved.reviewJson).mark)
+        val after = WordReviewCodec.decode(saved.reviewJson)
+        assertEquals(MARK_KNOWN, after.mark)
+        assertEquals(expected.review, after)
+        logVault("REVIEW $tag mark=${after.mark} answers=${after.answers.size} due=${after.dueAt} state=unchanged")
         logVault("RESTORE $tag books=3 bookmarks=1 notes=1 words=1 reviews=1")
     }
 
