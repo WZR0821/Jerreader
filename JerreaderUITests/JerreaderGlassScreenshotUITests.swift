@@ -132,6 +132,10 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
     func testIndependentEpubNotesBA() throws { try checkRestoredHighlight(pdf: false, order: "BA") }
     func testIndependentPdfNotesAB() throws { try checkRestoredHighlight(pdf: true, order: "AB") }
     func testIndependentPdfNotesBA() throws { try checkRestoredHighlight(pdf: true, order: "BA") }
+    func testEmptyEpubNotesBA() throws { try checkRestoredHighlight(pdf: false, order: "emptyBA") }
+    func testEmptyEpubNotesAB() throws { try checkRestoredHighlight(pdf: false, order: "emptyAB") }
+    func testEmptyPdfNotesBA() throws { try checkRestoredHighlight(pdf: true, order: "emptyBA") }
+    func testEmptyPdfNotesAB() throws { try checkRestoredHighlight(pdf: true, order: "emptyAB") }
     func testMergedLookupCountsAfterRestart() throws {
         app = XCUIApplication()
         app.launchArguments = ["--jerreader-learning-ui-fixture", "--jerreader-learning-ui-empty",
@@ -155,7 +159,10 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
 
     func testOpenRestoredWordSource() throws { try checkRestoredHighlight(pdf: false, source: true) }
 
-    private func checkRestoredHighlight(pdf: Bool, order: String? = nil, source: Bool = false) throws {
+    func testOpenWordAfterLearningThenLibrary() throws { try checkRestoredHighlight(pdf: false, source: true, split: "direct") }
+    func testOpenWordAfterLearningThenReimport() throws { try checkRestoredHighlight(pdf: false, source: true, split: "reimport") }
+
+    private func checkRestoredHighlight(pdf: Bool, order: String? = nil, source: Bool = false, split: String? = nil) throws {
         executionTimeAllowance = 180
         let format = pdf ? "pdf" : "epub"
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
@@ -208,7 +215,7 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
                 let body = app.textViews["笔记内容"]
                 XCTAssertTrue(body.waitForExistence(timeout: 5))
                 if let order {
-                    let expected = order == "AB" ? ["甲的独立笔记", "乙的独立笔记"] : ["乙的独立笔记", "甲的独立笔记"]
+                    let expected = order.hasSuffix("AB") ? ["甲的独立笔记", "乙的独立笔记"] : ["乙的独立笔记", "甲的独立笔记"]
                     XCTAssertEqual(body.value as? String, expected.joined(separator: "\n\n——\n\n"))
                 } else {
                     XCTAssertEqual(body.value as? String, "补写的正文")
@@ -218,7 +225,8 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
                 XCTAssertFalse(mockTranslation.exists)
                 if let order {
                     attach("note-\(format)-\(order)-\(phase)")
-                    print("NOTE-11 \(format) \(order) \(phase) both=1 requests=0")
+                    let marker = order.hasPrefix("empty") ? "NOTE-12" : "NOTE-11"
+                    print("\(marker) \(format) \(order) \(phase) both=1 requests=0")
                 } else {
                     attach("note-\(format)-\(phase)")
                     print("MERGE-TAP \(format) \(phase) body=\(body.value as? String ?? "-")")
@@ -229,7 +237,12 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         }
         if source {
             app.launchArguments = args.filter { $0 != "--jerreader-sample-book-ui-test" }
-                + ["--jerreader-learning-ui-open", "--jerreader-restore-test-source"]
+                + ["--jerreader-learning-ui-open"]
+            if let split {
+                app.launchEnvironment["JERREADER_SOURCE_STORE"] = app.launchEnvironment["JERREADER_QUIZ_STORE"]
+                app.launchEnvironment["JERREADER_QUIZ_STORE"] = UUID().uuidString
+                app.launchEnvironment["JERREADER_QUIZ_REPLAY"] = "book-" + split
+            } else { app.launchArguments.append("--jerreader-restore-test-source") }
             app.launch()
             let tab = app.buttons["词句本"].firstMatch
             XCTAssertTrue(tab.waitForExistence(timeout: 20))
@@ -244,15 +257,17 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
                 app.swipeUp()
             }
             XCTAssertTrue(open.isHittable)
-            attach("note-source-detail")
+            let prefix = split.map { "note-source-" + $0 } ?? "note-source"
+            attach(prefix + "-detail")
             open.tap()
             XCTAssertFalse(app.staticTexts["learning-reader-stub-title"].exists)
             XCTAssertTrue(readerSettings.waitForExistence(timeout: 60))
             let first = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "春の朝、ミナは駅前の小さな図書館へ向かった。")).firstMatch
             XCTAssertTrue(first.waitForExistence(timeout: 20))
             XCTAssertTrue(first.frame.intersects(app.windows.firstMatch.frame))
-            attach("note-source-reader")
-            print("RETURN-11 reader=Readium sentence=\(first.label.prefix(20))")
+            attach(prefix + "-reader")
+            if let split { print("RETURN-12 mode=\(split) reader=Readium sentence=\(first.label.prefix(20))") }
+            else { print("RETURN-11 reader=Readium sentence=\(first.label.prefix(20))") }
             app.terminate()
         }
     }

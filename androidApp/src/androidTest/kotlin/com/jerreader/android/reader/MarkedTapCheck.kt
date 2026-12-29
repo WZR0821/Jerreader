@@ -128,6 +128,10 @@ class RestoredNoteFirstLaunchTest {
         File(folder, "pid").writeText(pid.toString())
         runner.sendStatus(2, Bundle().apply { putString("history", "DISK-11 write pid=$pid") })
     }
+    @Test fun emptyEpubNotesBA() = ReaderWindowTest().epubNote(false, "emptyBA")
+    @Test fun emptyEpubNotesAB() = ReaderWindowTest().epubNote(false, "emptyAB")
+    @Test fun emptyPdfNotesBA() = ReaderPdfTapTranslationTest().pdfNote(false, "emptyBA")
+    @Test fun emptyPdfNotesAB() = ReaderPdfTapTranslationTest().pdfNote(false, "emptyAB")
     @Test fun independentEpubNotesAB() = ReaderWindowTest().epubNote(false, "AB")
     @Test fun independentEpubNotesBA() = ReaderWindowTest().epubNote(false, "BA")
     @Test fun independentPdfNotesAB() = ReaderPdfTapTranslationTest().pdfNote(false, "AB")
@@ -160,6 +164,10 @@ class RestoredNoteFreshProcessTest {
         }
         folder.deleteRecursively()
     }
+    @Test fun emptyEpubNotesBA() = ReaderWindowTest().epubNote(true, "emptyBA")
+    @Test fun emptyEpubNotesAB() = ReaderWindowTest().epubNote(true, "emptyAB")
+    @Test fun emptyPdfNotesBA() = ReaderPdfTapTranslationTest().pdfNote(true, "emptyBA")
+    @Test fun emptyPdfNotesAB() = ReaderPdfTapTranslationTest().pdfNote(true, "emptyAB")
     @Test fun independentEpubNotesAB() = ReaderWindowTest().epubNote(true, "AB")
     @Test fun independentEpubNotesBA() = ReaderWindowTest().epubNote(true, "BA")
     @Test fun independentPdfNotesAB() = ReaderPdfTapTranslationTest().pdfNote(true, "AB")
@@ -180,7 +188,8 @@ internal fun restoredNoteScenario(
     val context = runner.targetContext
     val graph = (context.applicationContext as JerreaderApplication).graph
     val tag = if (order == null) format else "$format-$order"
-    val labels = if (order == "BA") listOf("乙的独立笔记", "甲的独立笔记") else listOf("甲的独立笔记", "乙的独立笔记")
+    val empty = order?.startsWith("empty") == true
+    val labels = if (order?.endsWith("BA") == true) listOf("乙的独立笔记", "甲的独立笔记") else listOf("甲的独立笔记", "乙的独立笔记")
     val expected = if (order == null) "补写的正文" else labels.joinToString("\n\n——\n\n")
     val marker = File(context.cacheDir, "restored-note-$tag.txt")
     val pid = android.os.Process.myPid()
@@ -209,14 +218,24 @@ internal fun restoredNoteScenario(
                 val note = save(activity, bookId)
                 val folder = File(context.cacheDir, "restore-${note.id}").apply { mkdirs() }
                 try {
-                    val ids = listOf(note.id, java.util.UUID.randomUUID().toString())
-                    val versions = if (order == null) listOf("", "旧笔记", "补写的正文") else labels
+                    val other = java.util.UUID.randomUUID().toString()
+                    val ids = if (empty) listOf(note.id, other, note.id) else listOf(note.id, other)
+                    val versions = when {
+                        order == null -> listOf("", "旧笔记", "补写的正文")
+                        empty -> listOf("") + labels
+                        else -> labels
+                    }
                     val archives = versions.mapIndexed { i, text ->
                         if (order == null) {
                             dao.updateAnnotation(note.id, text, note.color, note.updatedAtEpochMillis + 1000L * i)
                         } else {
-                            dao.deleteAnnotation(note.id)
-                            val time = note.updatedAtEpochMillis + if (text.startsWith("甲")) 1000L else 2000L
+                            dao.deleteAnnotation(if (i == 0) note.id else ids[i - 1])
+                            val offset = when {
+                                text.isEmpty() -> 0L
+                                empty -> if (text.startsWith("乙")) 1000L else 2000L
+                                else -> if (text.startsWith("甲")) 1000L else 2000L
+                            }
+                            val time = note.updatedAtEpochMillis + offset
                             dao.upsertAnnotation(note.copy(id = ids[i], noteText = text, updatedAtEpochMillis = time))
                         }
                         val file = File(folder, "$i.jerbackup.zip")
@@ -224,7 +243,24 @@ internal fun restoredNoteScenario(
                         file
                     }
                     dao.deleteAnnotation(if (order == null) note.id else ids.last())
-                    for (file in archives + archives) graph.backupService.restore(Uri.fromFile(file))
+                    for ((step, file) in (archives + archives).withIndex()) {
+                        graph.backupService.restore(Uri.fromFile(file))
+                        if (empty && (step == 1 || step == 5)) {
+                            val row = dao.allAnnotations().single { it.bookId == bookId }
+                            check(row.id == note.id && row.noteText == (if (step == 1) labels.first() else expected))
+                            val zip = File(folder, "export-$step.jerbackup.zip")
+                            zip.outputStream().use { graph.backupService.writeArchiveTo(it, setOf(LibraryBackupScope.READING)) }
+                            java.util.zip.ZipFile(zip).use { archive ->
+                                val json = archive.getInputStream(archive.getEntry("reading/records.json")).bufferedReader().use { it.readText() }
+                                val all = org.json.JSONObject(json).getJSONArray("annotations")
+                                check((0 until all.length()).map { all.getJSONObject(it) }.single { it.getString("id") == note.id }
+                                    .getString("noteSourceId") == other)
+                            }
+                            dao.deleteAnnotation(note.id)
+                            graph.backupService.restore(Uri.fromFile(zip))
+                            check(dao.allAnnotations().single { it.bookId == bookId }.noteText == row.noteText)
+                        }
+                    }
                 } finally { folder.deleteRecursively() }
                 marker.writeText("$pid\n$bookId\n${note.id}")
             }
@@ -242,7 +278,7 @@ internal fun restoredNoteScenario(
             runner.sendStatus(2, Bundle().apply {
                 val record = if (order == null) "MERGE-TAP $format $stage pid=$pid id=" + editor.second +
                     " body=" + editor.third + " requests=0" else
-                    "NOTE-11 $format $order $stage both=1 requests=0 pid=$pid id=" + editor.second
+                    (if (empty) "NOTE-12 " else "NOTE-11 ") + "$format $order $stage both=1 requests=0 pid=$pid id=" + editor.second
                 putString("noteTap", record)
             })
             withContext(Dispatchers.Main) { activity.dismissAnnotationEditorForTesting() }

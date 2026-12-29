@@ -80,18 +80,40 @@ struct JerreaderApp: App {
                         latest.annotations[0].updatedAt.addTimeInterval(10)
                         var sequence = [old, latest, blank, old, latest]
                         if let order = ProcessInfo.processInfo.environment["JERREADER_NOTE_ORDER"] {
-                            let reverse = order == "BA"
+                            let reverse = order.hasSuffix("BA")
                             var first = blank, other = blank
                             first.annotations[0].noteText = reverse ? "乙的独立笔记" : "甲的独立笔记"
                             first.annotations[0].updatedAt.addTimeInterval(reverse ? 20 : 10)
                             other.annotations[0].id = UUID()
                             other.annotations[0].noteText = reverse ? "甲的独立笔记" : "乙的独立笔记"
                             other.annotations[0].updatedAt.addTimeInterval(reverse ? 10 : 20)
-                            sequence = [first, other, first, other]
+                            if order.hasPrefix("empty") {
+                                // The blank belongs to the second writer. Swap authors and relative dates.
+                                other.annotations[0].id = blank.annotations[0].id
+                                first.annotations[0].id = UUID()
+                                first.annotations[0].updatedAt = blank.annotations[0].updatedAt.addingTimeInterval(reverse ? 10 : 20)
+                                other.annotations[0].updatedAt = blank.annotations[0].updatedAt.addingTimeInterval(reverse ? 20 : 10)
+                                sequence = [blank, first, other, blank, first, other]
+                            } else { sequence = [first, other, first, other] }
                         }
-                        for records in sequence {
+                        let emptyFirst = ProcessInfo.processInfo.environment["JERREADER_NOTE_ORDER"]?.hasPrefix("empty") == true
+                        for (index, records) in sequence.enumerated() {
                             _ = try LibraryBackupService.merge(records: records, scopes: [.reading], into: context)
                             try context.save()
+                            if emptyFirst && (index == 1 || index == sequence.count - 1) {
+                                let exported = try LibraryBackupService.snapshot(context: context, options: .init(scopes: [.reading])).records
+                                guard exported.annotations.count == 1, exported.annotations[0].id == blank.annotations[0].id,
+                                      exported.annotations[0].noteSourceID == sequence[1].annotations[0].id
+                                else { throw CocoaError(.fileReadCorruptFile) }
+                                let copy = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+                                _ = try LibraryBackupService.merge(records: exported, scopes: [.library, .reading], into: copy.mainContext)
+                                try copy.mainContext.save()
+                                let check = try LibraryBackupService.snapshot(context: copy.mainContext, options: .init(scopes: [.reading])).records
+                                guard check.annotations.count == 1, check.annotations[0].noteSourceID == sequence[1].annotations[0].id,
+                                      check.annotations[0].noteText == exported.annotations[0].noteText else { throw CocoaError(.fileReadCorruptFile) }
+                                _ = try LibraryBackupService.merge(records: check, scopes: [.reading], into: context)
+                                try context.save()
+                            }
                         }
                     }
                 }
@@ -148,7 +170,8 @@ struct JerreaderApp: App {
 
 #if DEBUG
     // A real imported book and locator in the isolated UI store, with no reader stub.
-    @MainActor private static func restoreTestSource(in context: ModelContext) throws {
+    @discardableResult
+    @MainActor private static func restoreTestSource(in context: ModelContext) throws -> BackupRecords {
         guard let mark = try context.fetch(FetchDescriptor<ReadingAnnotationRecord>()).first,
               mark.selectedText.contains("春の朝") else { throw CocoaError(.fileReadCorruptFile) }
         let term = WordExplanation(surfaceForm: "春の朝", lemma: nil, reading: nil, language: .japanese,
@@ -173,6 +196,46 @@ struct JerreaderApp: App {
         guard let saved = try context.fetch(FetchDescriptor<WordEncounterRecord>()).first,
               saved.seenCount == 2, saved.translation == input.translation, saved.bookID == mark.bookID,
               saved.locatorJSON == mark.locatorJSON else { throw CocoaError(.fileReadCorruptFile) }
+        return old
+    }
+
+    // The first launch created the real book and locator. The second uses a separate empty store.
+    @MainActor private static func restoreSplitSource(_ mode: String, into target: ModelContext) async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let from = UUID(uuidString: env["JERREADER_SOURCE_STORE"] ?? ""),
+              let to = UUID(uuidString: env["JERREADER_QUIZ_STORE"] ?? ""), from != to,
+              try target.fetchCount(FetchDescriptor<BookRecord>()) == 0 else { throw CocoaError(.fileReadCorruptFile) }
+        let tmp = FileManager.default.temporaryDirectory
+        let schema = Schema(versionedSchema: JerreaderSchemaV7.self)
+        let source = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema,
+            url: tmp.appendingPathComponent("quiz-" + from.uuidString + ".store"), cloudKitDatabase: .none)])
+        let old = try restoreTestSource(in: source.mainContext)
+        let full = try LibraryBackupService.snapshot(context: source.mainContext, options: .init(scopes: [.library, .learning, .reading])).records
+        guard let item = full.encounters?.first, let original = full.books.first, item.bookID == original.id,
+              let first = old.encounters?.first, item.id == first.id, first.locatorJSON == nil else { throw CocoaError(.fileReadCorruptFile) }
+        _ = try LibraryBackupService.merge(records: old, scopes: [.learning], into: target)
+        try target.save()
+        let detached = try target.fetch(FetchDescriptor<WordEncounterRecord>())
+        guard detached.count == 1, detached[0].bookID == nil, detached[0].seenCount == 1 else { throw CocoaError(.fileReadCorruptFile) }
+        var expected = original.id
+        if mode == "book-reimport" {
+            let imported = try await EPUBImportService().importBook(from: tmp.appendingPathComponent("Jerreader 测试书.txt"),
+                                                                    existingFingerprints: [])
+            guard imported.fileFingerprint == original.fileFingerprint else { throw CocoaError(.fileReadCorruptFile) }
+            let book = BookRecord(title: imported.title, author: imported.author, sourceFormat: imported.sourceFormat.rawValue,
+                localFileName: imported.localFileName, coverFileName: imported.coverFileName, fileFingerprint: imported.fileFingerprint)
+            expected = book.id
+            target.insert(book)
+            try target.save()
+        }
+        for _ in 0..<2 {
+            _ = try LibraryBackupService.merge(records: full, scopes: [.library, .learning, .reading], into: target)
+            try target.save()
+        }
+        let rows = try target.fetch(FetchDescriptor<WordEncounterRecord>())
+        guard rows.count == 1, rows[0].id == item.id, rows[0].bookID == expected, rows[0].seenCount == 2,
+              rows[0].translation == item.translation, rows[0].locatorJSON == item.locatorJSON,
+              try target.fetchCount(FetchDescriptor<BookRecord>()) == 1 else { throw CocoaError(.fileReadCorruptFile) }
     }
 
     private var learningFixtureColorScheme: ColorScheme? {
@@ -189,7 +252,11 @@ struct JerreaderApp: App {
                let data = ProcessInfo.processInfo.environment["JERREADER_QUIZ_REPLAY"] {
                 Text(replayFailure ?? "正在回放本机题组").task {
                     do {
-                        try await LearningUIFixture.replay(data, in: modelContainer.mainContext)
+                        if data == "book-direct" || data == "book-reimport" {
+                            try await Self.restoreSplitSource(data, into: modelContainer.mainContext)
+                        } else {
+                            try await LearningUIFixture.replay(data, in: modelContainer.mainContext)
+                        }
                         replayReady = true
                     } catch { replayFailure = "回放失败 " + String(describing: error) }
                 }

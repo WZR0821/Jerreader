@@ -605,6 +605,112 @@ class LearningBackupRoundTripTest {
 
     // Only the dedicated two-process test uses these stores. Room closes before
     // the process marker is consumed by the second instrumentation invocation.
+    @Test fun learningThenLibraryReattachesEncounterAcrossBookIds() = runBlocking<Unit> {
+        val source = side("book-source")
+        val file = publication("epub")
+        val book = BookEntity(id = "book-source", title = "月", author = null, language = "ja",
+            publicationFileName = file.name, coverFileName = null, fingerprint = PublicationIntegrity.capture(file).sha256,
+            fileSize = file.length(), publicationLastModified = file.lastModified(), importedAtEpochMillis = 1,
+            lastOpenedAtEpochMillis = null, locatorJson = null, preferencesJson = null, sourceFormat = "epub")
+        source.database.bookDao().insert(book)
+        val word = source.repository.recordLookup(word("月", null), book.id, book.title, favorite = true)
+        val input = EncounterInput(book.id, book.title, "月だ。", sourceKind = SOURCE_COMIC, pageIndex = 3)
+        val original = source.repository.recordEncounter(word.lookupKey, input)
+        val old = snapshot(source, setOf(LibraryBackupScope.LEARNING))
+        val bitmap = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888)
+        val bytes = java.io.ByteArrayOutputStream()
+        check(bitmap.compress(Bitmap.CompressFormat.JPEG, 91, bytes))
+        bitmap.recycle()
+        val jpeg = bytes.toByteArray()
+        val filled = input.copy(translation = "是月亮。", locatorJson = """{"href":"chapter.xhtml","type":"application/xhtml+xml"}""",
+            regionJson = """{"x":0.1,"y":0.2,"width":0.3,"height":0.4}""", cropFileName = source.media.write(jpeg))
+        val later = source.repository.recordEncounter(word.lookupKey, filled)
+        assertEquals(filled.cropFileName, later.cropFileName)
+        val full = snapshot(source, setOf(LibraryBackupScope.LIBRARY, LibraryBackupScope.READING, LibraryBackupScope.LEARNING))
+        for (mode in listOf("direct", "reimport")) {
+            val store = ImmutablePublicationStore(context, File(root, "books-$mode"))
+            val target = side(mode, store)
+            val dao = target.database.learningDao()
+            target.service.restore(Uri.fromFile(old))
+            assertTrue(target.database.bookDao().allBooks().isEmpty())
+            assertEquals(1, dao.allEncounters().single().seenCount)
+            assertNull(dao.allEncounters().single().locatorJson)
+            val expected = if (mode == "direct") book.id else "reimported"
+            if (mode == "reimport") {
+                val copy = store.resolvePublication(file.name).apply { parentFile!!.mkdirs() }
+                file.copyTo(copy)
+                check(copy.setReadOnly())
+                target.database.bookDao().insert(book.copy(id = expected, publicationLastModified = copy.lastModified()))
+            }
+            for (pass in 1..2) {
+                target.service.restore(Uri.fromFile(full))
+                assertEquals(expected, target.database.bookDao().allBooks().single().id)
+                val saved = dao.allEncounters().single()
+                assertEquals(original.id, saved.id)
+                assertEquals(expected, saved.bookId)
+                assertEquals(WordEncounterRules.key(word.lookupKey, expected, 3, input.sentence), saved.encounterKey)
+                assertEquals(2, saved.seenCount)
+                assertEquals(filled.translation, saved.translation)
+                assertEquals(filled.locatorJson, saved.locatorJson)
+                assertEquals(filled.regionJson, saved.regionJson)
+                assertArrayEquals(jpeg, target.media.read(saved.cropFileName))
+                logVault("BOOK-12 mode=$mode pass=$pass original=" + book.id + " actual=$expected seen=2 fields=ok jpeg=" + jpeg.size)
+            }
+        }
+    }
+
+    @Test fun threeIndependentPeriodsInEveryOrder() = runBlocking<Unit> {
+        val scopes = setOf(LibraryBackupScope.LEARNING)
+        val files = mutableMapOf<String, File>()
+        for ((label, hour) in listOf("A" to 9, "B" to 12, "C" to 15)) {
+            val source = side(label)
+            val dao = source.database.learningDao()
+            val start = 1_780_012_800_000L + hour * 3600_000L
+            val lookup = source.repository.recordLookup(word("月", null), favorite = true)
+            val place = source.repository.recordEncounter(lookup.lookupKey, EncounterInput(null, null, "月だ。"))
+            for (n in if (label == "B") listOf(1, 10) else listOf(1)) {
+                val end = start + (n - 1) * 1000L
+                dao.upsertWord(lookup.copy(lookupCount = n, createdAtEpochMillis = start, lastLookedUpAtEpochMillis = end))
+                dao.upsertEncounter(place.copy(seenCount = n, firstSeenAtEpochMillis = start, lastSeenAtEpochMillis = end))
+                files[if (n == 1) label else "B10"] = snapshot(source, scopes)
+            }
+        }
+        for (plan in listOf("ABC", "ACB", "BAC", "BCA", "CAB", "CBA")) {
+            var db = side(plan)
+            suspend fun verify(stage: String, count: Int) {
+                val dao = db.database.learningDao()
+                val lookup = dao.allWords().single()
+                val place = dao.allEncounters().single()
+                assertEquals(count, lookup.lookupCount)
+                assertEquals(count, place.seenCount)
+                val links = db.database.sessionDao()
+                val periods = checkNotNull(links.value("restore/lookup/" + lookup.lookupKey))
+                assertEquals(3, JSONArray(periods).length())
+                assertEquals(periods, links.value("restore/seen/" + place.id))
+                logVault("GAP-12 plan=$plan stage=$stage lookup=" + lookup.lookupCount + " seen=" + place.seenCount + " ranges=3")
+            }
+            for (pass in 1..2) {
+                for ((i, label) in plan.withIndex()) {
+                    db.service.restore(Uri.fromFile(files.getValue(label.toString())))
+                    if (pass == 1 && i == 1 && plan.last() == 'B') {
+                        val gap = snapshot(db, scopes)
+                        db = side("$plan-gap")
+                        db.service.restore(Uri.fromFile(gap))
+                    }
+                }
+                verify("pass$pass", 3)
+            }
+            db.service.restore(Uri.fromFile(files.getValue("B10")))
+            verify("grown", 12)
+            val out = snapshot(db, scopes)
+            db = side("$plan-fresh")
+            db.service.restore(Uri.fromFile(out))
+            verify("alone", 12)
+            for (label in plan.map { it.toString() } + "B10") db.service.restore(Uri.fromFile(files.getValue(label)))
+            verify("replay", 12)
+        }
+    }
+
     internal fun mergedSourcesIntoExistingHistoriesAndLaterFields(persistent: File) = runBlocking<Unit> {
         val scopes = setOf(LibraryBackupScope.LEARNING)
         val files = mutableMapOf<String, File>()
@@ -655,7 +761,7 @@ class LearningBackupRoundTripTest {
             var target = side("read-$i", disk = disk)
             val expected = when (i) { 6 -> 1; 7 -> 10; else -> 11 }
             var id: String? = null
-            for (stage in listOf("restore", "repeat", "reopen", "export")) {
+            for (stage in listOf("restore", "repeat", "reopen", "export", "replay")) {
                 if (stage == "reopen") {
                     target.database.close()
                     target = side("read-$i", disk = disk)
@@ -666,7 +772,7 @@ class LearningBackupRoundTripTest {
                     target = side("fresh-$i")
                     target.service.restore(Uri.fromFile(again))
                 }
-                if (stage != "reopen") for (label in plan) target.service.restore(Uri.fromFile(files.getValue(label)))
+                if (stage != "reopen" && stage != "export") for (label in plan) target.service.restore(Uri.fromFile(files.getValue(label)))
                 val saved = target.database.learningDao()
                 val word = saved.allWords().single()
                 val place = saved.allEncounters().single()

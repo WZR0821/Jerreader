@@ -2090,6 +2090,149 @@ final class LibraryBackupServiceTests: XCTestCase {
         }
     }
 
+    func testLearningThenLibraryReattachesEncounterAcrossBookIDs() async throws {
+        let root = temporaryDirectory(), defaults = isolatedDefaults()
+        defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let epub = root.appendingPathComponent("learn.epub")
+        try await writeVerticalJapaneseEPUB(to: epub)
+        func imported(_ at: URL) async throws -> BookRecord {
+            let value = try await EPUBImportService(rootDirectoryURL: at).importBook(from: epub, existingFingerprints: [])
+            return BookRecord(title: "月", author: "", localFileName: value.localFileName, coverFileName: value.coverFileName,
+                              fileFingerprint: value.fileFingerprint)
+        }
+        let db = try makeContainer(), book = try await imported(root)
+        db.mainContext.insert(book)
+        let term = WordExplanation(surfaceForm: "月", lemma: nil, reading: nil, language: .japanese,
+            partOfSpeech: nil, definitions: ["月"], usageNote: nil, sentenceContext: nil)
+        let word = WordLookupRecord(explanation: term, sourceBookID: book.id, sourceBookTitle: "月", isFavorite: true)
+        db.mainContext.insert(word)
+        let media = LearningMediaStore(directory: root.appendingPathComponent("media"))
+        let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 24)).jpegData(withCompressionQuality: 0.91) {
+            UIColor.orange.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
+        }
+        let writer = LibraryBackupService(rootDirectoryURL: root, defaults: defaults, media: media)
+        var input = WordEncounterInput(lookupKey: word.lookupKey, bookID: book.id, bookTitle: "月",
+                                       sourceKind: .comic, sentence: "月だ。", pageIndex: 3)
+        let place = try WordEncounterStore.record(input, media: media, in: db.mainContext)
+        try db.mainContext.save()
+        let old = root.appendingPathComponent("old." + LibraryBackupService.fileExtension)
+        let full = root.appendingPathComponent("full." + LibraryBackupService.fileExtension)
+        _ = try await writer.exportArchive(context: db.mainContext, to: old, options: .init(scopes: [.learning]))
+        input.locatorJSON = try XCTUnwrap(makeLocator().readerJSONString)
+        input.translation = "是月亮。"
+        input.regionJSON = #"{"x":0.1,"y":0.2,"width":0.3,"height":0.4}"#
+        place.cropFileName = try media.write(jpeg)
+        _ = try WordEncounterStore.record(input, media: media, in: db.mainContext)
+        try db.mainContext.save()
+        _ = try await writer.exportArchive(context: db.mainContext, to: full, options: .init(scopes: [.library, .learning, .reading]))
+        for mode in ["direct", "reimport"] {
+            let dir = root.appendingPathComponent(mode)
+            let target = try makeContainer(), context = target.mainContext
+            let images = LearningMediaStore(directory: dir.appendingPathComponent("images"))
+            let reader = LibraryBackupService(rootDirectoryURL: dir, defaults: defaults, media: images)
+            _ = try await reader.importArchive(from: old, context: context)
+            XCTAssertTrue(try context.fetch(FetchDescriptor<BookRecord>()).isEmpty)
+            let prior = try XCTUnwrap(context.fetch(FetchDescriptor<WordEncounterRecord>()).first)
+            XCTAssertNil(prior.bookID)
+            XCTAssertNil(prior.locatorJSON)
+            XCTAssertEqual(prior.seenCount, 1)
+            var expected = book.id
+            if mode == "reimport" {
+                let local = try await imported(dir)
+                XCTAssertNotEqual(local.id, book.id)
+                XCTAssertEqual(local.fileFingerprint, book.fileFingerprint)
+                expected = local.id
+                context.insert(local)
+                try context.save()
+            }
+            for pass in 1...2 {
+                _ = try await reader.importArchive(from: full, context: context)
+                let check = ModelContext(target)
+                let records = try check.fetch(FetchDescriptor<WordEncounterRecord>())
+                XCTAssertEqual(try check.fetch(FetchDescriptor<BookRecord>()).map(\.id), [expected])
+                XCTAssertEqual(records.count, 1)
+                let saved = try XCTUnwrap(records.first)
+                XCTAssertEqual(saved.bookID, expected)
+                XCTAssertEqual(saved.id, place.id)
+                XCTAssertEqual(saved.encounterKey, WordEncounterRules.key(lookupKey: word.lookupKey,
+                    bookID: expected.uuidString, pageIndex: 3, sentence: input.sentence))
+                XCTAssertEqual(saved.seenCount, 2)
+                XCTAssertEqual(saved.translation, input.translation)
+                XCTAssertEqual(saved.locatorJSON, input.locatorJSON)
+                XCTAssertEqual(saved.regionJSON, input.regionJSON)
+                XCTAssertEqual(images.data(for: try XCTUnwrap(saved.cropFileName)), jpeg)
+                print("BOOK-12 mode=\(mode) pass=\(pass) original=\(book.id) actual=\(expected) seen=\(saved.seenCount) fields=ok jpeg=\(jpeg.count)")
+            }
+        }
+    }
+
+    func testThreeIndependentPeriodsInEveryOrder() async throws {
+        let root = temporaryDirectory(), defaults = isolatedDefaults()
+        defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let service = LibraryBackupService(rootDirectoryURL: root, defaults: defaults)
+        let options = LibraryBackupOptions(scopes: [.learning])
+        let term = WordExplanation(surfaceForm: "月", lemma: nil, reading: nil, language: .japanese,
+            partOfSpeech: nil, definitions: ["月"], usageNote: nil, sentenceContext: nil)
+        func file(_ tag: String) -> URL { root.appendingPathComponent(tag + "." + LibraryBackupService.fileExtension) }
+        for (label, hour) in [("A", 9), ("B", 12), ("C", 15)] {
+            let db = try makeContainer()
+            let date = Date(timeIntervalSince1970: 1_780_012_800 + Double(hour * 3600))
+            let word = WordLookupRecord(explanation: term, createdAt: date, lastLookedUpAt: date, isFavorite: true)
+            db.mainContext.insert(word)
+            let input = WordEncounterInput(lookupKey: word.lookupKey, bookID: nil, bookTitle: nil, sentence: "月だ。")
+            for n in 1...(label == "B" ? 10 : 1) {
+                word.lookupCount = n
+                word.lastLookedUpAt = date.addingTimeInterval(Double(n - 1))
+                let saved = try WordEncounterStore.record(input, at: word.lastLookedUpAt, in: db.mainContext)
+                XCTAssertEqual(saved.seenCount, n)
+                try db.mainContext.save()
+                if n == 1 || n == 10 {
+                    _ = try await service.exportArchive(context: db.mainContext, to: file(n == 1 ? label : "B10"), options: options)
+                }
+            }
+        }
+        for plan in ["ABC", "ACB", "BAC", "BCA", "CAB", "CBA"] {
+            var db = try makeContainer()
+            func check(_ stage: String, _ count: Int) throws {
+                let records = try LibraryBackupService.snapshot(context: db.mainContext, options: options).records
+                XCTAssertEqual(records.words.count, 1)
+                XCTAssertEqual(records.encounters?.count, 1)
+                let word = try XCTUnwrap(records.words.first), place = try XCTUnwrap(records.encounters?.first)
+                XCTAssertEqual(word.lookupCount, count)
+                XCTAssertEqual(place.seenCount, count)
+                XCTAssertEqual(word.lookupParts?.count, 2)
+                XCTAssertEqual(place.seenParts?.count, 2)
+                XCTAssertEqual(word.periods?.count, 3)
+                XCTAssertEqual(place.periods, word.periods)
+                print("GAP-12 plan=\(plan) stage=\(stage) lookup=\(word.lookupCount) seen=\(place.seenCount) ranges=3")
+            }
+            for pass in 1...2 {
+                for (i, label) in plan.enumerated() {
+                    _ = try await service.importArchive(from: file(String(label)), context: db.mainContext)
+                    if pass == 1 && i == 1 && plan.last == "B" {
+                        let gap = file(plan + "-gap")
+                        _ = try await service.exportArchive(context: db.mainContext, to: gap, options: options)
+                        db = try makeContainer()
+                        _ = try await service.importArchive(from: gap, context: db.mainContext)
+                    }
+                }
+                try check("pass\(pass)", 3)
+            }
+            _ = try await service.importArchive(from: file("B10"), context: db.mainContext)
+            try check("grown", 12)
+            _ = try await service.exportArchive(context: db.mainContext, to: file(plan), options: options)
+            db = try makeContainer()
+            _ = try await service.importArchive(from: file(plan), context: db.mainContext)
+            try check("alone", 12)
+            for label in plan.map({ String($0) }) + ["B10"] {
+                _ = try await service.importArchive(from: file(label), context: db.mainContext)
+            }
+            try check("replay", 12)
+        }
+    }
+
     func testSourceTotalsAndLaterEncounterDetailsInPopulatedStores() async throws {
         let root = temporaryDirectory(), defaults = isolatedDefaults()
         defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
@@ -2155,14 +2298,14 @@ final class LibraryBackupServiceTests: XCTestCase {
                                               defaults: defaults, media: images)
             let expected = i == 6 ? 1 : (i == 7 ? 10 : 11)
             var id: UUID?
-            for stage in ["restore", "repeat", "reopen", "export"] {
+            for stage in ["restore", "repeat", "reopen", "export", "replay"] {
                 if stage == "reopen" { db = try makeContainer(at: url) }
                 if stage == "export" {
                     _ = try await reader.exportArchive(context: db.mainContext, to: file("out-\(i)"), options: options)
                     db = try makeContainer()
                     _ = try await reader.importArchive(from: file("out-\(i)"), context: db.mainContext)
                 }
-                if stage != "reopen" {
+                if stage != "reopen" && stage != "export" {
                     for label in plan { _ = try await reader.importArchive(from: file(label), context: db.mainContext) }
                 }
                 let context = ModelContext(db)

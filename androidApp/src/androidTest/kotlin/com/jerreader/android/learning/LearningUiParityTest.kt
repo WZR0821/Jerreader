@@ -1866,8 +1866,12 @@ class LearningUiParityTest {
         }
     }
 
+    @Test fun openWordSourceAfterRestoringMissingLocator() = checkRestoredWordSource(null)
+    @Test fun openWordAfterLearningThenLibrary() = checkRestoredWordSource("direct")
+    @Test fun openWordAfterLearningThenReimport() = checkRestoredWordSource("reimport")
+
     @OptIn(org.readium.r2.shared.ExperimentalReadiumApi::class)
-    @Test fun openWordSourceAfterRestoringMissingLocator() = runBlocking<Unit> {
+    private fun checkRestoredWordSource(mode: String?) = runBlocking<Unit> {
         val context = instrumentation.targetContext
         val graph = (context.applicationContext as JerreaderApplication).graph
         check(com.jerreader.android.ui.learningSourceOpener == null)
@@ -1875,6 +1879,10 @@ class LearningUiParityTest {
         val epub = File(folder, "jump.epub")
         createSyntheticEpub(epub, fillerParagraphs = 25)
         val book = graph.importService.importPublication(Uri.fromFile(epub)).book
+        var target = book.id
+        val prefix = if (mode == null) "note-source" else "note-source-$mode"
+        val dao = graph.database.learningDao()
+        var generated: String? = null
         try {
             val sentence = "用于验收目录跳转和 Locator 恢复。"
             val locator = """{"href":"EPUB/chapter-two.xhtml","type":"application/xhtml+xml","locations":{"progression":0.0},"text":{"highlight":"$sentence"}}"""
@@ -1883,10 +1891,14 @@ class LearningUiParityTest {
                 book.id, book.title, favorite = true)
             val input = EncounterInput(book.id, book.title, sentence)
             val place = graph.learningRecords.recordEncounter(lookup.lookupKey, input)
+            generated = place.id
             assertNull(place.locatorJson)
             suspend fun archive(name: String): File {
                 val out = File(folder, "$name.jerbackup.zip")
-                out.outputStream().use { graph.backupService.writeArchiveTo(it, setOf(LibraryBackupScope.LEARNING)) }
+                val scopes = if (mode != null && name == "later")
+                    setOf(LibraryBackupScope.LIBRARY, LibraryBackupScope.READING, LibraryBackupScope.LEARNING)
+                else setOf(LibraryBackupScope.LEARNING)
+                out.outputStream().use { graph.backupService.writeArchiveTo(it, scopes) }
                 return out
             }
             val old = archive("first")
@@ -1894,10 +1906,29 @@ class LearningUiParityTest {
                 translation = "定位恢复测试", locatorJson = locator, surface = "Locator"))
             assertEquals(place.id, full.id)
             val recent = archive("later")
-            val dao = graph.database.learningDao()
             dao.deleteEncounter(place.id)
-            for (file in listOf(old, recent, old, recent)) graph.backupService.restore(Uri.fromFile(file))
-            val saved = dao.encounterByKey(place.encounterKey)!!
+            if (mode == null) {
+                for (file in listOf(old, recent, old, recent)) graph.backupService.restore(Uri.fromFile(file))
+            } else {
+                // Only the generated publication and its synthetic history are reset.
+                dao.deleteWordsByBookId(book.id)
+                graph.bookService.delete(book.id)
+                assertNull(graph.database.bookDao().findById(book.id))
+                graph.backupService.restore(Uri.fromFile(old))
+                assertNull(graph.database.bookDao().findById(book.id))
+                val before = checkNotNull(dao.encounterByKey(place.encounterKey))
+                assertEquals(1, before.seenCount)
+                assertNull(before.locatorJson)
+                if (mode == "reimport") {
+                    target = graph.importService.importPublication(Uri.fromFile(epub)).book.id
+                    assertNotEquals(book.id, target)
+                }
+                repeat(2) { graph.backupService.restore(Uri.fromFile(recent)) }
+                assertEquals(1, dao.allEncounters().count { it.lookupKey == lookup.lookupKey })
+            }
+            val key = com.jerreader.shared.learning.WordEncounterRules.key(lookup.lookupKey, target, null, sentence)
+            val saved = checkNotNull(dao.encounterByKey(key))
+            assertEquals(target, saved.bookId)
             assertEquals(place.id, saved.id)
             assertEquals(2, saved.seenCount)
             assertEquals(locator, saved.locatorJson)
@@ -1910,7 +1941,7 @@ class LearningUiParityTest {
                 tap("Locator")
                 waitFor("词条详情")
                 reveal("回到原文")
-                capture("note-source-detail")
+                capture("$prefix-detail")
                 tap("回到原文")
                 val activity = withTimeout(20_000) {
                     var current: ReaderActivity? = null
@@ -1924,7 +1955,7 @@ class LearningUiParityTest {
                     checkNotNull(current)
                 }
                 try {
-                    assertEquals(book.id, activity.intent.getStringExtra(ReaderActivity.EXTRA_BOOK_ID))
+                    assertEquals(target, activity.intent.getStringExtra(ReaderActivity.EXTRA_BOOK_ID))
                     assertEquals(locator, activity.intent.getStringExtra(ReaderActivity.EXTRA_INITIAL_LOCATOR))
                     withTimeout(20_000) {
                         while (!withContext(Dispatchers.Main) {
@@ -1934,14 +1965,20 @@ class LearningUiParityTest {
                                 nav.evaluateJavascript("document.body.innerText.includes('$sentence')") == "true"
                         }) delay(100)
                     }
-                    capture("note-source-reader")
+                    capture("$prefix-reader")
                     instrumentation.sendStatus(2, android.os.Bundle().apply {
-                        putString("source", "RETURN-11 reader=Readium book=" + book.id + " chapter=2 sentence=$sentence")
+                        val tag = if (mode == null) "RETURN-11" else "RETURN-12 mode=$mode"
+                        putString("source", "$tag reader=Readium book=$target chapter=2 sentence=$sentence original=" + book.id)
                     })
                 } finally { withContext(Dispatchers.Main) { activity.finish() } }
             }
         } finally {
-            graph.bookService.delete(book.id)
+            if (mode != null) {
+                generated?.let { dao.deleteEncounter(it) }
+                dao.deleteWordsByBookId(book.id)
+                dao.deleteWordsByBookId(target)
+            }
+            graph.bookService.delete(target)
             folder.deleteRecursively()
         }
     }
