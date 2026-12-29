@@ -36,9 +36,15 @@ import com.jerreader.shared.library.LibraryBackupScope
 import java.io.File
 import java.io.InputStream
 import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
+import java.security.DigestOutputStream
+import java.util.zip.ZipFile
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -58,7 +64,8 @@ data class BackupResult(
     val archiveName: String,
     val sizeBytes: Long,
     val removedCount: Int,
-    val isOverLimit: Boolean
+    val isOverLimit: Boolean,
+    val protectedCount: Int = 0
 )
 
 data class RestoreResult(
@@ -134,21 +141,29 @@ class LibraryBackupService(
 
             // Named as on iOS; listing goes by the suffix alone, so older names still count.
             val name = archiveName(if (automatic) "自动备份" else "手动备份", nowEpochMillis)
-            val target = directory.createFile("application/zip", name)
+            // RawDocumentFile appends the MIME extension unconditionally.
+            val displayName = if (directory.uri.scheme == "file") name.removeSuffix(".zip") else name
+            val target = directory.createFile("application/zip", displayName)
                 ?: throw BackupFailure("备份文件没有生成成功，请重试。")
 
-            try {
+            val current = try {
+                val written = MessageDigest.getInstance("SHA-256")
                 context.contentResolver.openOutputStream(target.uri)?.use { output ->
-                    ZipOutputStream(output.buffered()).use { zip ->
+                    ZipOutputStream(DigestOutputStream(output.buffered(), written)).use { zip ->
                         writeArchive(zip, scopes, nowEpochMillis)
                     }
                 } ?: throw BackupFailure("备份文件没有生成成功，请重试。")
+                // Verify what the provider returned after closing the writer.
+                verifiedContents(target.uri, scopes, written.digest())
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                target.delete()
+                throw cancel
             } catch (failure: BackupFailure) {
                 target.delete()
                 throw failure
             } catch (error: Exception) {
                 target.delete()
-                throw BackupFailure(error.message ?: "备份没有完成，请稍后重试。")
+                throw BackupFailure("备份写入或校验失败。已有备份已保留，请检查文件夹和可用空间。")
             }
 
             val plan = LibraryBackupPruner.plan(
@@ -156,16 +171,162 @@ class LibraryBackupService(
                 policy = policyStore.policy.value,
                 nowEpochMillis = nowEpochMillis
             )
-            plan.removed.forEach { info ->
-                directory.findFile(info.name)?.delete()
+            var deleted = 0
+            var reclaimed = 0L
+            var protectedCount = 0
+            if (plan.removed.isNotEmpty()) {
+                val entries = directory.listFiles().groupBy { it.name }
+                val known = mutableMapOf<String, Set<String>?>()
+                for (item in plan.remaining + plan.removed) {
+                    val file = entries[item.name]?.singleOrNull() ?: continue
+                    known[item.name] = if (file.uri == target.uri) current else try {
+                        verifiedContents(file.uri, item.scopes)
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        null // A manifest alone cannot authorize removing an older copy.
+                    }
+                }
+                val allowed = LibraryBackupPruner.deletableIndices(
+                    plan.remaining.map { known[it.name] }, plan.removed.map { known[it.name] }
+                )
+                protectedCount = plan.removed.size - allowed.size
+                for (i in allowed) {
+                    currentCoroutineContext().ensureActive()
+                    val info = plan.removed[i]
+                    val file = entries[info.name]?.singleOrNull() ?: continue
+                    if (file.uri != target.uri && file.delete()) {
+                        deleted++
+                        reclaimed += info.sizeBytes
+                    }
+                }
             }
+            val limit = policyStore.policy.value.maximumTotalBytes
             BackupResult(
-                archiveName = name,
+                archiveName = target.name ?: name,
                 sizeBytes = target.length(),
-                removedCount = plan.removed.size,
-                isOverLimit = plan.isOverLimit
+                removedCount = deleted,
+                isOverLimit = limit > 0 && plan.remainingBytes + plan.reclaimedBytes - reclaimed > limit,
+                protectedCount = protectedCount
             )
         }
+    }
+
+    /** Verify a closed provider document, including its ZIP directory. The
+     * single private staging copy is discarded even on failed validation. */
+    private fun verifiedContents(source: Uri, scopes: Set<LibraryBackupScope>, expected: ByteArray? = null): Set<String> {
+        val temp = File.createTempFile("verify-backup-", ".zip", context.cacheDir)
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            context.contentResolver.openInputStream(source)?.use { input ->
+                DigestOutputStream(temp.outputStream().buffered(), digest).use { input.copyTo(it) }
+            } ?: throw BackupFailure("无法读回新备份。已有备份已保留。")
+            if (expected != null && !digest.digest().contentEquals(expected)) {
+                throw BackupFailure("写入的备份不完整。已有备份已保留。")
+            }
+            return ZipFile(temp).use { zip -> checkContents(zip, scopes) }
+        } finally {
+            temp.delete()
+        }
+    }
+
+    private fun checkContents(zip: ZipFile, scopes: Set<LibraryBackupScope>): Set<String> {
+        val result = mutableSetOf<String>()
+        val names = mutableSetOf<String>()
+        val chunks = ByteArray(64 * 1024)
+        val files = mutableMapOf<String, String>()
+        val records = mutableMapOf<String, JSONObject>()
+        val metadata = setOf(ENTRY_MANIFEST, ENTRY_BOOKS, ENTRY_LEARNING, ENTRY_READING, ENTRY_SETTINGS)
+        for (entry in zip.entries().asSequence()) {
+            val name = entry.name
+            check(names.add(name))
+            for (prefix in listOf(DIRECTORY_PUBLICATIONS, DIRECTORY_COVERS, DIRECTORY_LEARNING_MEDIA)) {
+                if (name.startsWith(prefix)) requireArchiveFileName(name.removePrefix(prefix))
+            }
+            val hash = if (name.startsWith(DIRECTORY_PUBLICATIONS)) MessageDigest.getInstance("SHA-256") else null
+            val data = if (name in metadata) ByteArrayOutputStream() else null
+            val crc = CRC32()
+            var total = 0L
+            zip.getInputStream(entry).buffered().use { input ->
+                while (true) {
+                    val n = input.read(chunks)
+                    if (n < 0) break
+                    total += n
+                    check(data == null || total <= 64L * 1024 * 1024)
+                    crc.update(chunks, 0, n)
+                    hash?.update(chunks, 0, n)
+                    data?.write(chunks, 0, n)
+                }
+            }
+            check(total == entry.size && crc.value == entry.crc)
+            if (data != null) records[name] = JSONObject(data.toString("UTF-8"))
+            if (hash != null) files[name] = hash.digest().joinToString("") { "%02x".format(it) }
+        }
+        val manifest = records.getValue(ENTRY_MANIFEST)
+        check(manifest.getString("format") == ARCHIVE_FORMAT && manifest.getInt("formatVersion") in 1..ARCHIVE_VERSION)
+        val held = manifest.getJSONArray("scopes")
+        check(scopes.isNotEmpty() && (0 until held.length()).map { held.getString(it) }.toSet() == scopes.map { it.name }.toSet())
+        fun JSONObject.rows(key: String): List<JSONObject> {
+            val array = getJSONArray(key)
+            return (0 until array.length()).map { array.getJSONObject(it) }
+        }
+        for (entry in listOf(ENTRY_READING, ENTRY_LEARNING)) {
+            records[entry]?.optJSONArray("bookRefs")?.toObjectList()?.forEach {
+                it.getString("id")
+                it.getString("fingerprint")
+            }
+        }
+        if (LibraryBackupScope.SETTINGS in scopes) records.getValue(ENTRY_SETTINGS)
+        if (LibraryBackupScope.LIBRARY in scopes) {
+            val books = records.getValue(ENTRY_BOOKS).rows("books").map(::bookEntity)
+            for (book in books) {
+                requireArchiveFileName(book.publicationFileName)
+                book.coverFileName?.let(::requireArchiveFileName)
+                if (files[DIRECTORY_PUBLICATIONS + book.publicationFileName] != book.fingerprint) {
+                    throw BackupFailure("《${book.title}》未通过校验，本次没有生成备份。已有备份已保留。")
+                }
+            }
+            if (books.isNotEmpty()) result.add("library")
+        }
+        if (LibraryBackupScope.READING in scopes) {
+            val reading = records.getValue(ENTRY_READING)
+            result.add("reading")
+            val marks = reading.rows("bookmarks").map(::bookmarkEntity)
+            val annotations = reading.rows("annotations").map(::annotationEntity)
+            if (marks.isNotEmpty()) result.add("bookmarks")
+            if (annotations.isNotEmpty()) result.add("annotations")
+            if (annotations.any { it.noteText.isNotEmpty() }) result.add("notes")
+            if (reading.optJSONArray("activity").toObjectList().any { !it.optStringOrNull("activityJson").isNullOrBlank() }) {
+                result.add("progress")
+            }
+        }
+        if (LibraryBackupScope.LEARNING in scopes) {
+            val learning = records.getValue(ENTRY_LEARNING)
+            val words = learning.rows("words").map(::wordEntity)
+            val favorites = learning.rows("favorites").map(::favoriteEntity)
+            if (words.isNotEmpty()) result.add("words")
+            if (favorites.isNotEmpty()) result.add("favorites")
+            if (words.any { it.reviewJson != null } || favorites.any { it.reviewJson != null }) result.add("reviews")
+            fun optional(key: String, group: String, decode: (JSONObject) -> Any) {
+                if (!learning.has(key)) return
+                val rows = learning.rows(key)
+                rows.forEach { decode(it) }
+                if (rows.isNotEmpty()) result.add(group)
+            }
+            optional("grammarNotes", "grammar", GrammarNoteCodec::decode)
+            optional("encounters", "encounters", ::encounterEntity)
+            optional("cardNotes", "cardNotes") { checkNotNull(com.jerreader.android.data.PersonalCardNote.decode(it)) }
+            optional("scheduleLinks", "reviews") { it.getString("card") }
+            optional(LearningAIBackup.FSRS_STATES, "reviews", LearningAIBackup::fsrs)
+            optional(LearningAIBackup.READ_SENTENCES, "practice", LearningAIBackup::sentence)
+            optional(LearningAIBackup.LEARNING_ITEMS, "practice", LearningAIBackup::item)
+            optional(LearningAIBackup.LEARNING_ITEM_SOURCES, "practice", LearningAIBackup::source)
+            optional(LearningAIBackup.GRAMMAR_LEVELS, "practice", LearningAIBackup::grammarLevel)
+            optional(LearningAIBackup.QUIZ_SETS, "practice", LearningAIBackup::quizSet)
+            optional(LearningAIBackup.QUIZ_QUESTIONS, "practice", LearningAIBackup::question)
+            optional(LearningAIBackup.QUIZ_ANSWERS, "practice", LearningAIBackup::answer)
+        }
+        return result
     }
 
     suspend fun listBackups(): List<LibraryBackupArchiveInfo> = withContext(Dispatchers.IO) {
@@ -297,6 +458,9 @@ class LibraryBackupService(
             books.forEach { book ->
                 val publication = publicationStore.resolvePublication(book.publicationFileName)
                 if (!publication.isFile) throw BackupFailure("书架中的「${book.title}」文件缺失，本次备份未生成。")
+                if (PublicationIntegrity.capture(publication).sha256 != book.fingerprint) {
+                    throw BackupFailure("《${book.title}》未通过校验，本次没有生成备份。已有备份已保留。")
+                }
                 zip.writeFile("$DIRECTORY_PUBLICATIONS${book.publicationFileName}", publication)
                 book.coverFileName?.let { coverName ->
                     val cover = publicationStore.resolveCover(coverName)

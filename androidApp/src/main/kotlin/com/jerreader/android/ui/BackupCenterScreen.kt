@@ -152,6 +152,7 @@ fun BackupCenterScreen(
                     alert = BackupAlert("手动备份完成", buildString {
                         append("已保存 ${result.archiveName}，文件大小 ${formatBytes(result.sizeBytes)}。")
                         if (result.removedCount > 0) append(" 同时按保留规则清理了 ${result.removedCount} 份旧备份。")
+                        if (result.protectedCount > 0) append(" 部分内容没有其他可核实的备份，已保留相关旧备份。")
                     })
                 }.onFailure { alert = BackupAlert("手动备份没有完成", backupErrorMessage(it)) }
             reload(); busy = false; creatingManual = false
@@ -432,7 +433,7 @@ fun BackupCenterScreen(
         }
         SettingsGroup(
             "当前文件夹中的备份",
-            footer = "列表直接读取当前文件夹。到期、超出份数或容量时会从最旧的开始清理，并尽量保留最新一份。",
+            footer = "从最旧的备份开始清理。若书籍、阅读或学习记录没有其他可恢复的备份，会保留旧备份，可能超过保留限制。",
             headerDetail = if (backups.isEmpty()) null
                 else "${backups.size} 份 · ${formatBytes(backups.sumOf { it.sizeBytes })}"
         ) {

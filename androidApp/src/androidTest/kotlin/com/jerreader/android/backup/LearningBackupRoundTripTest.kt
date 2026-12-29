@@ -1,6 +1,11 @@
 package com.jerreader.android.backup
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfDocument
+import androidx.documentfile.provider.DocumentFile
+import androidx.test.platform.app.InstrumentationRegistry
+import com.jerreader.android.reader.ReaderRecordRepository
 import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -74,21 +79,199 @@ class LearningBackupRoundTripTest {
     private class Side(val database: JerreaderDatabase, val media: LearningMediaStore, val repository: LearningRecordRepository,
                        val service: LibraryBackupService)
 
-    private fun side(name: String): Side {
+    private fun side(name: String, store: ImmutablePublicationStore = publicationStore,
+                     folder: BackupDirectoryStore = BackupDirectoryStore(context)): Side {
         val database = Room.inMemoryDatabaseBuilder(context, JerreaderDatabase::class.java).allowMainThreadQueries().build()
         databases.add(database)
         val media = LearningMediaStore(File(root, "media-$name"))
         val repository = LearningRecordRepository(database.learningDao(), media = media)
         val service = LibraryBackupService(
-            context = context, database = database, publicationStore = publicationStore,
+            context = context, database = database, publicationStore = store,
             appSettings = AndroidAppSettingsStore(context), translationSettings = AndroidTranslationSettingsStore(context),
-            directoryStore = BackupDirectoryStore(context), policyStore = policyStore, learningMedia = media
+            directoryStore = folder, policyStore = policyStore, learningMedia = media
         )
         return Side(database, media, repository, service)
     }
 
     private fun word(surface: String, sentence: String?) = WordExplanation(surface, surface, "よみ", LanguageCode.JAPANESE,
         "名词", listOf("意思"), sentenceContext = sentence, providerIdentifier = "mock-offline")
+
+    private val allScopes = LibraryBackupScope.entries.toSet()
+    private val baseTime = 1_780_000_000_000L
+
+    private fun vault(directory: File): Side {
+        check(directory.mkdirs())
+        val folder = object : BackupDirectoryStore(context) {
+            override fun directory(): DocumentFile = DocumentFile.fromFile(directory)
+        }
+        policyStore.update {
+            LibraryBackupPolicy(automaticEnabled = true, intervalDays = 1, retentionDays = 0,
+                maximumBackupCount = 2, maximumTotalBytes = 0, automaticScopes = allScopes,
+                lastAutomaticBackupAtEpochMillis = baseTime - 172_800_000L)
+        }
+        return side(directory.name, folder = folder)
+    }
+
+    private suspend fun seedVault(source: Side): Map<String, String> {
+        val rows = listOf("epub", "pdf", "cbz").map { ext ->
+            val file = publicationStore.resolvePublication("moon.$ext")
+            file.parentFile!!.mkdirs()
+            when (ext) {
+                "epub" -> InstrumentationRegistry.getInstrumentation().context.assets.open("calibre-visual.epub")
+                    .use { input -> file.outputStream().use { input.copyTo(it) } }
+                "pdf" -> PdfDocument().use { doc ->
+                    val page = doc.startPage(PdfDocument.PageInfo.Builder(240, 320, 1).create())
+                    page.canvas.drawColor(android.graphics.Color.BLUE)
+                    doc.finishPage(page)
+                    file.outputStream().use { doc.writeTo(it) }
+                }
+                else -> ZipOutputStream(file.outputStream()).use { zip ->
+                    for (n in 1..2) {
+                        val page = Bitmap.createBitmap(40, 60, Bitmap.Config.ARGB_8888)
+                        page.eraseColor(if (n == 1) android.graphics.Color.RED else android.graphics.Color.GREEN)
+                        zip.putNextEntry(ZipEntry("000$n.png"))
+                        check(page.compress(Bitmap.CompressFormat.PNG, 100, zip))
+                        zip.closeEntry()
+                        page.recycle()
+                    }
+                }
+            }
+            BookEntity(id = ext, title = "月夜-$ext", author = null, language = "ja",
+                publicationFileName = file.name, coverFileName = null, fingerprint = PublicationIntegrity.capture(file).sha256,
+                fileSize = file.length(), publicationLastModified = file.lastModified(), importedAtEpochMillis = 1,
+                lastOpenedAtEpochMillis = null, locatorJson = null, preferencesJson = null,
+                sourceFormat = if (ext == "cbz") "comic" else ext)
+        }
+        source.database.bookDao().insertIgnoringExisting(rows)
+        val reader = ReaderRecordRepository(source.database.readerRecordDao())
+        val locator = """{"href":"p.xhtml","locations":{"position":1}}"""
+        check(reader.toggleBookmark("epub|moon", "epub", "月夜", locator, "章", "月", 0.4))
+        reader.saveAnnotation("epub", "月夜", locator, "月", "保留笔记", "yellow", "章", 0.4)
+        val key = source.repository.recordLookup(word("月", "月が出た。"), "epub", "月夜", favorite = true).lookupKey
+        checkNotNull(source.repository.gradeWord(key, ReviewGrade.KNOWN, baseTime, "epub"))
+        return rows.associate { it.id to it.fingerprint }
+    }
+
+    private suspend fun checkRestored(tag: String, archive: File, expected: Map<String, String>, books: File? = null) {
+        val store = ImmutablePublicationStore(context, File(root, "restore-$tag"))
+        val target = side("check-$tag", store)
+        assertTrue(target.database.bookDao().allBooks().isEmpty())
+        if (books != null) target.service.restore(Uri.fromFile(books))
+        target.service.restore(Uri.fromFile(archive))
+        val actual = target.database.bookDao().allBooks().associate {
+            it.id to PublicationIntegrity.capture(store.resolvePublication(it.publicationFileName)).sha256
+        }
+        assertEquals(expected, actual)
+        assertEquals("epub", target.database.readerRecordDao().allBookmarks().single().bookId)
+        assertEquals("保留笔记", target.database.readerRecordDao().allAnnotations().single().noteText)
+        val saved = target.database.learningDao().allWords().single()
+        assertEquals("月", saved.surfaceForm)
+        assertEquals(MARK_KNOWN, WordReviewCodec.decode(saved.reviewJson).mark)
+        logVault("RESTORE $tag books=3 bookmarks=1 notes=1 words=1 reviews=1")
+    }
+
+    private fun logVault(message: String) {
+        InstrumentationRegistry.getInstrumentation().sendStatus(2,
+            android.os.Bundle().apply { putString("vaultQA", message) })
+    }
+
+    @Test fun damagedBooksCannotPublishOrRetireGoodBackups() = runBlocking<Unit> {
+        val directory = File(root, "damaged")
+        val source = vault(directory)
+        val expected = seedVault(source)
+        val service = source.service
+        val originals = (0..1).map { index ->
+            val result = service.backup(allScopes, baseTime + index * 1000)
+            File(directory, result.archiveName)
+        }.associateWith { PublicationIntegrity.capture(it) }
+        val previous = policyStore.policy.value.lastAutomaticBackupAtEpochMillis
+        for (ext in listOf("cbz", "pdf", "epub")) {
+            val path = publicationStore.resolvePublication("moon.$ext")
+            val saved = path.readBytes()
+            val time = path.lastModified()
+            path.writeBytes(ByteArray(saved.size))
+            check(path.setLastModified(time))
+            val damaged = PublicationIntegrity.capture(path)
+            for (round in 1..2) {
+                val now = baseTime + round * 10000
+                val manual = runCatching { service.backup(allScopes, now) }.exceptionOrNull()
+                val automatic = runCatching { service.backupIfDue(now) }.exceptionOrNull()
+                val message = "《月夜-$ext》未通过校验，本次没有生成备份。已有备份已保留。"
+                assertTrue(manual is BackupFailure && automatic is BackupFailure)
+                assertEquals(message, manual?.message)
+                assertEquals(message, automatic?.message)
+                assertEquals(message, policyStore.lastAutomaticError.value)
+                assertEquals(previous, policyStore.policy.value.lastAutomaticBackupAtEpochMillis)
+                assertTrue(policyStore.policy.value.isDue(now))
+                assertEquals(originals.keys, directory.listFiles()!!.toSet())
+                originals.values.forEach { assertTrue(PublicationIntegrity.isUnchanged(it)) }
+                assertTrue(PublicationIntegrity.isUnchanged(damaged))
+                logVault("DAMAGED $ext round=$round manual=failed automatic=failed due=true kept=2 $message")
+            }
+            path.writeBytes(saved)
+            check(path.setLastModified(time))
+        }
+        for ((i, file) in originals.keys.withIndex()) checkRestored("good-$i", file, expected)
+    }
+
+    @Test fun aReadableManifestCannotMakeCorruptBooksCountAsProtection() = runBlocking<Unit> {
+        val directory = File(root, "bad-survivor")
+        val source = vault(directory)
+        val expected = seedVault(source)
+        val original = File(directory, source.service.backup(allScopes, baseTime).archiveName)
+        val intact = PublicationIntegrity.capture(original)
+        // Recompute every ZIP check value, but change the EPUB content.
+        val bad = File(directory, "bad.jerbackup.zip")
+        java.util.zip.ZipFile(original).use { zip ->
+            ZipOutputStream(bad.outputStream()).use { output ->
+                for (entry in zip.entries().asSequence()) {
+                    val data = zip.getInputStream(entry).use { it.readBytes() }
+                    output.putNextEntry(ZipEntry(entry.name))
+                    output.write(when (entry.name) {
+                        "manifest.json" -> JSONObject(String(data, Charsets.UTF_8))
+                            .put("createdAt", baseTime + 1000).toString().toByteArray()
+                        "library/publications/moon.epub" -> ByteArray(data.size)
+                        else -> data
+                    })
+                    output.closeEntry()
+                }
+            }
+        }
+        assertEquals(2, source.service.listBackups().size)
+        val result = source.service.backup(setOf(LibraryBackupScope.SETTINGS), baseTime + 2000)
+        assertEquals(0, result.removedCount)
+        assertEquals(1, result.protectedCount)
+        assertTrue(PublicationIntegrity.isUnchanged(intact))
+        assertEquals(3, source.service.listBackups().size)
+        checkRestored("bad-survivor", original, expected)
+        logVault("BAD-SURVIVOR manifest=readable zip=valid epub=changed removed=0")
+    }
+
+    @Test fun scopeChangesPreserveLastRestorableRecords() = runBlocking<Unit> {
+        val settings = setOf(LibraryBackupScope.SETTINGS)
+        val library = setOf(LibraryBackupScope.LIBRARY)
+        val records = setOf(LibraryBackupScope.READING, LibraryBackupScope.LEARNING)
+        val cases = listOf("full-settings" to (allScopes to settings), "full-books" to (allScopes to library),
+            "records-settings" to (records to settings))
+        for ((name, pair) in cases) {
+            val directory = File(root, name)
+            val source = vault(directory)
+            val expected = seedVault(source)
+            val booksOnly = if (pair.first == records) File(root, "books.zip").also {
+                source.service.writeArchiveTo(it.outputStream(), library)
+            } else null
+            val first = File(directory, source.service.backup(pair.first, baseTime).archiveName)
+            val before = PublicationIntegrity.capture(first)
+            for (i in 1..3) {
+                val result = source.service.backup(pair.second, baseTime + i * 1000, automatic = i > 1)
+                if (i >= 2) assertEquals(1, result.protectedCount)
+                assertTrue(PublicationIntegrity.isUnchanged(before))
+            }
+            assertEquals(3, source.service.listBackups().size)
+            logVault("SCOPE $name limit=2 kept=3 first=unchanged")
+            checkRestored(name, first, expected, booksOnly)
+        }
+    }
 
     @Test fun cardNotesRemapAndKeepLocalEditsAndRemovalsAcrossThreeRestores() = runBlocking<Unit> {
         val source = side("notes").database
