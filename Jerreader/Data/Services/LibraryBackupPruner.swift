@@ -27,21 +27,39 @@ enum LibraryBackupPruner {
         var isOverLimit: Bool
     }
 
-    /// A nil entry failed verification. An empty set is a verified archive
-    /// with no irreplaceable records. Keep the newest missing copy first.
+    struct Contents {
+        var keys: Set<String> = []
+        // All counters for one book or lookup must survive in a single
+        // snapshot. Restore cannot splice arbitrary fragments of a history.
+        var counters: [String: [String: Double]] = [:]
+    }
+
+    /// A nil entry failed verification. Keep the newest missing copy first.
     static func deletableIndices(
-        kept: [Set<String>?], candidatesOldestFirst: [Set<String>?],
-        requiredIfInvalid: (Int) -> Set<String>? = { _ in nil }
+        kept: [Contents?], candidatesOldestFirst: [Contents?],
+        requiredIfInvalid: (Int) -> Contents? = { _ in nil }
     ) -> [Int] {
-        let verified = kept.compactMap { $0 }
+        var verified = kept.compactMap { $0 }
         guard !verified.isEmpty else { return [] }
-        var covered = verified.reduce(into: Set<String>()) { $0.formUnion($1) }
+        var covered = verified.reduce(into: Set<String>()) { $0.formUnion($1.keys) }
         var deletions = [Int]()
         for i in candidatesOldestFirst.indices.reversed() {
             let actual = candidatesOldestFirst[i]
             guard let required = actual ?? requiredIfInvalid(i) else { continue }
-            if required.isSubset(of: covered) { deletions.append(i) }
-            else if let actual { covered.formUnion(actual) }
+            let complete = required.counters.allSatisfy { identity, minimum in
+                verified.contains { archive in
+                    guard let values = archive.counters[identity] else { return false }
+                    return minimum.allSatisfy { name, amount in
+                        guard let value = values[name] else { return false }
+                        return value >= amount
+                    }
+                }
+            }
+            if complete && required.keys.isSubset(of: covered) { deletions.append(i) }
+            else if let actual {
+                verified.append(actual)
+                covered.formUnion(actual.keys)
+            }
         }
         return deletions.reversed()
     }

@@ -122,8 +122,19 @@ private struct SentencePracticeFixture: Decodable {
 private struct BackupPruneFixture: Decodable {
     struct Protection: Decodable {
         let name: String
-        let kept: [Set<String>?]
-        let candidatesOldestFirst: [Set<String>?]
+        struct Snapshot: Decodable {
+            let contents: LibraryBackupPruner.Contents
+            init(from decoder: Decoder) throws {
+                let value = try decoder.singleValueContainer()
+                if let keys = try? value.decode(Set<String>.self) {
+                    contents = .init(keys: keys)
+                } else {
+                    contents = .init(counters: try value.decode([String: [String: Double]].self))
+                }
+            }
+        }
+        let kept: [Snapshot?]
+        let candidatesOldestFirst: [Snapshot?]
         let canDelete: [Int]
     }
     let protection: [Protection]
@@ -980,7 +991,8 @@ struct ParityFixtureTests {
         }
         for check in prune.protection {
             let offsets = LibraryBackupPruner.deletableIndices(
-                kept: check.kept, candidatesOldestFirst: check.candidatesOldestFirst
+                kept: check.kept.map { $0?.contents },
+                candidatesOldestFirst: check.candidatesOldestFirst.map { $0?.contents }
             )
             expect(offsets, check.canDelete, check.name)
         }

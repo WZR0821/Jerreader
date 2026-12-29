@@ -778,12 +778,12 @@ struct LibraryBackupVault: @unchecked Sendable {
         var deletions = [Int]()
         if !plan.removed.isEmpty {
             let service = LibraryBackupService(rootDirectoryURL: libraryRootDirectoryURL, defaults: defaults)
-            var verified = [URL: Set<String>]()
+            var verified = [URL: LibraryBackupPruner.Contents]()
             for candidate in plan.remaining + plan.removed {
                 try Task.checkCancellation()
                 verified[candidate.url] = try? await service.verifiedContents(at: candidate.url)
             }
-            var required = [Int: Set<String>]()
+            var required = [Int: LibraryBackupPruner.Contents]()
             for (index, old) in plan.removed.enumerated() where verified[old.url] == nil {
                 try Task.checkCancellation()
                 // Do not infer replaceability from manifest counts. An unreadable

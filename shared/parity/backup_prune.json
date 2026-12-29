@@ -362,6 +362,90 @@
       "kept": [["book:A", "note:A:N2"], null],
       "candidatesOldestFirst": [["book:A", "note:A:N1"], ["note:A:N1"]],
       "canDelete": [0]
+    },
+    {
+      "name": "same publication and totals but another day",
+      "kept": [{"activity:A": {"total": 600, "2026-12-02:s": 600, "2026-12-02:q": 10}}],
+      "candidatesOldestFirst": [{"activity:A": {"total": 600, "2026-12-01:s": 600, "2026-12-01:q": 10}}],
+      "canDelete": []
+    },
+    {
+      "name": "same day but less time",
+      "kept": [{"activity:A": {"total": 600, "2026-12-01:s": 599.5, "2026-12-01:q": 10}}],
+      "candidatesOldestFirst": [{"activity:A": {"total": 600, "2026-12-01:s": 600, "2026-12-01:q": 10}}],
+      "canDelete": []
+    },
+    {
+      "name": "same day but fewer queries",
+      "kept": [{"activity:A": {"total": 600, "2026-12-01:s": 600, "2026-12-01:q": 9}}],
+      "candidatesOldestFirst": [{"activity:A": {"total": 600, "2026-12-01:s": 600, "2026-12-01:q": 10}}],
+      "canDelete": []
+    },
+    {
+      "name": "daily rows cannot cover a missing lifetime total",
+      "kept": [{"activity:A": {"total": 500, "2026-12-01:s": 600, "2026-12-01:q": 10}}],
+      "candidatesOldestFirst": [{"activity:A": {"total": 600, "2026-12-01:s": 600, "2026-12-01:q": 10}}],
+      "canDelete": []
+    },
+    {
+      "name": "two incomplete snapshots are not one restorable history",
+      "kept": [{"activity:A": {"total": 600, "2026-12-01:s": 200, "2026-12-01:q": 10}}, {"activity:A": {"total": 600, "2026-12-01:s": 600, "2026-12-01:q": 4}}],
+      "candidatesOldestFirst": [{"activity:A": {"total": 600, "2026-12-01:s": 600, "2026-12-01:q": 10}}],
+      "canDelete": []
+    },
+    {
+      "name": "one snapshot covers every reading counter",
+      "kept": [{"activity:A": {"total": 710, "2026-12-01:s": 700, "2026-12-01:q": 12}}],
+      "candidatesOldestFirst": [{"activity:A": {"total": 600, "2026-12-01:s": 600, "2026-12-01:q": 10}}],
+      "canDelete": [0]
+    },
+    {
+      "name": "one lookup cannot replace ten",
+      "kept": [{"lookup:word:10:visible": {"count": 1, "last": 20}}],
+      "candidatesOldestFirst": [{"lookup:word:10:visible": {"count": 10, "last": 20}}],
+      "canDelete": []
+    },
+    {
+      "name": "a different lookup period is independent",
+      "kept": [{"lookup:word:30:visible": {"count": 11, "last": 50}}],
+      "candidatesOldestFirst": [{"lookup:word:10:visible": {"count": 10, "last": 20}}],
+      "canDelete": []
+    },
+    {
+      "name": "a hidden history is not a visible history",
+      "kept": [{"lookup:word:10:hidden": {"count": 10, "last": 20}}],
+      "candidatesOldestFirst": [{"lookup:word:10:visible": {"count": 10, "last": 20}}],
+      "canDelete": []
+    },
+    {
+      "name": "an earlier last lookup cannot cover the interval",
+      "kept": [{"lookup:word:10:visible": {"count": 10, "last": 19}}],
+      "candidatesOldestFirst": [{"lookup:word:10:visible": {"count": 10, "last": 20}}],
+      "canDelete": []
+    },
+    {
+      "name": "an extended history retains the earlier count and interval",
+      "kept": [{"lookup:word:10:visible": {"count": 11, "last": 22}}],
+      "candidatesOldestFirst": [{"lookup:word:10:visible": {"count": 10, "last": 20}}],
+      "canDelete": [0]
+    },
+    {
+      "name": "a reference without its crop cannot replace the original",
+      "kept": [["favorite:F"]],
+      "candidatesOldestFirst": [["favorite:F", "crop:F:original"]],
+      "canDelete": []
+    },
+    {
+      "name": "the same crop name with changed bytes cannot replace the original",
+      "kept": [["encounter:E", "crop:E:changed"]],
+      "candidatesOldestFirst": [["encounter:E", "crop:E:original"]],
+      "canDelete": []
+    },
+    {
+      "name": "the same record with identical image bytes covers the original",
+      "kept": [["encounter:E", "crop:E:original"]],
+      "candidatesOldestFirst": [["encounter:E", "crop:E:original"]],
+      "canDelete": [0]
     }
   ]
 }

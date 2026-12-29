@@ -884,20 +884,21 @@ struct LibraryBackupService: @unchecked Sendable {
         return inspected.manifest.resolvedScopes.contains(.library) && inspected.records?.books.isEmpty == false
     }
 
-    func verifiedContents(at url: URL) async throws -> Set<String> {
-        try recoveryKeys(for: await verifiedPayload(at: url, allowingInferredCopies: false))
+    func verifiedContents(at url: URL) async throws -> LibraryBackupPruner.Contents {
+        try await recoveryKeys(for: verifiedPayload(at: url, allowingInferredCopies: false))
     }
 
     /// A failed publication cannot replace another copy. Its readable records
     /// can still tell us what would be lost by deleting the damaged archive.
-    func requiredContents(at url: URL) async throws -> Set<String> {
-        try recoveryKeys(for: await inspectPayload(at: url, includesRecords: true))
+    func requiredContents(at url: URL) async throws -> LibraryBackupPruner.Contents {
+        try await recoveryKeys(for: inspectPayload(at: url, includesRecords: true))
     }
 
-    private func recoveryKeys(for payload: InspectedPayload) throws -> Set<String> {
+    private func recoveryKeys(for payload: InspectedPayload) async throws -> LibraryBackupPruner.Contents {
         guard let records = payload.records else { throw LibraryBackupError.archiveUnreadable }
         let scopes = payload.manifest.resolvedScopes
         var keys = Set<String>()
+        var counters = [String: [String: Double]]()
         var books = [UUID: String]()
         for book in records.books {
             guard books.updateValue(book.fileFingerprint, forKey: book.id) == nil else {
@@ -907,6 +908,22 @@ struct LibraryBackupService: @unchecked Sendable {
             if scopes.contains(.reading), book.lastReadLocatorJSON != nil || book.lastReadProgress > 0 ||
                 book.activityData != nil || book.totalReadingSeconds > 0 {
                 keys.insert("progress:" + book.fileFingerprint)
+                var values = [String: Double]()
+                if book.totalReadingSeconds > 0 { values["total"] = book.totalReadingSeconds }
+                if let data = book.activityData {
+                    let activity = try JSONDecoder().decode(ReadingActivity.self, from: data)
+                    for (day, row) in activity.days {
+                        if row.seconds > 0 { values[day + ":s"] = row.seconds }
+                        if row.queries > 0 { values[day + ":q"] = Double(row.queries) }
+                    }
+                }
+                if !values.isEmpty {
+                    // A query-only record without a locator or duration does not
+                    // update a book already imported from a separate library.
+                    let detached = !scopes.contains(.library) && book.totalReadingSeconds <= 0 && book.lastReadLocatorJSON == nil
+                    let key = (detached ? "reading-only:" : "activity:") + book.fileFingerprint
+                    guard counters.updateValue(values, forKey: key) == nil else { throw LibraryBackupError.archiveUnreadable }
+                }
             }
         }
         // Book IDs are local to a database. Only a publication, never a
@@ -917,9 +934,12 @@ struct LibraryBackupService: @unchecked Sendable {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        func include<T: Encodable>(_ kind: String, _ row: T, book: UUID? = nil) throws {
+        @discardableResult
+        func include<T: Encodable>(_ kind: String, _ row: T, book: UUID? = nil) throws -> String {
             let digest = SHA256.hash(data: try encoder.encode(row))
-            keys.insert(kind + ":" + Data(digest).base64EncodedString() + ":" + owner(book))
+            let key = kind + ":" + Data(digest).base64EncodedString() + ":" + owner(book)
+            keys.insert(key)
+            return key
         }
         if scopes.contains(.reading) {
             for mark in records.bookmarks {
@@ -930,7 +950,16 @@ struct LibraryBackupService: @unchecked Sendable {
                                            note.noteText, note.anchorJSON ?? ""], book: note.bookID)
             }
         }
-        guard scopes.contains(.learning) else { return keys }
+        guard scopes.contains(.learning) else { return .init(keys: keys, counters: counters) }
+        // An unchanged UUID file name does not prove the archived crop survived.
+        func includeCrop(_ name: String?, record: String) async throws {
+            guard let name else { return }
+            guard LearningMediaStore.isValid(name) else { throw LibraryBackupError.archiveUnreadable }
+            try Task.checkCancellation()
+            let bytes = try await data(at: Self.learningMediaPrefix + name, in: payload.archive,
+                                       maximumBytes: Self.maximumLearningMediaBytes)
+            keys.insert("crop:" + record + ":" + Data(SHA256.hash(data: bytes)).base64EncodedString())
+        }
         // Bind the actual saved review to its card and to the books in its history.
         func review(_ data: Data?, card: String, book: UUID?) throws {
             guard let data else { return }
@@ -938,15 +967,23 @@ struct LibraryBackupService: @unchecked Sendable {
             try include("review", [card, data.base64EncodedString()] + links, book: book)
         }
         for word in records.words {
-            try include("word", [word.lookupKey, word.surfaceForm, String(word.isFavorite)], book: word.sourceBookID)
+            let key = try include("word", [word.lookupKey, word.surfaceForm, String(word.isFavorite)], book: word.sourceBookID)
+            if word.sourceBookID == nil {
+                let history = "lookup:\(key):\(word.id):\(word.createdAt.timeIntervalSince1970):\(word.isInHistory)"
+                counters[history] = ["count": Double(word.lookupCount), "last": word.lastLookedUpAt.timeIntervalSince1970]
+            }
             try review(word.reviewData, card: "word:" + word.lookupKey, book: word.sourceBookID)
         }
         for item in records.favorites {
-            try include("favorite", item, book: item.bookID)
+            let key = try include("favorite", item, book: item.bookID)
+            try await includeCrop(item.cropFileName, record: key)
             try review(item.reviewData, card: "favorite:" + item.favoriteKey, book: item.bookID)
         }
         for item in records.grammarNotes ?? [] { try include("grammar", item, book: item.bookID) }
-        for item in records.encounters ?? [] { try include("encounter", item, book: item.bookID) }
+        for item in records.encounters ?? [] {
+            let key = try include("encounter", item, book: item.bookID)
+            try await includeCrop(item.cropFileName, record: key)
+        }
         for item in records.readSentences ?? [] { try include("sentence", item, book: item.bookID) }
         for item in records.scheduleLinks ?? [] { try include("schedule", item, book: item.bookID) }
         for item in records.cardNotes ?? [] { try include("cardNote", item) }
@@ -957,7 +994,7 @@ struct LibraryBackupService: @unchecked Sendable {
         for item in records.quizSets ?? [] { try include("quiz", item) }
         for item in records.quizQuestions ?? [] { try include("question", item) }
         for item in records.quizAnswers ?? [] { try include("answer", item) }
-        return keys
+        return .init(keys: keys, counters: counters)
     }
 
     private func verifiedPayload(at url: URL, allowingInferredCopies: Bool) async throws -> InspectedPayload {

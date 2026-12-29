@@ -176,7 +176,7 @@ class LibraryBackupService(
             var protectedCount = 0
             if (plan.removed.isNotEmpty()) {
                 val entries = directory.listFiles().groupBy { it.name }
-                val known = mutableMapOf<String, Set<String>?>()
+                val known = mutableMapOf<String, LibraryBackupPruner.Contents?>()
                 for (item in plan.remaining + plan.removed) {
                     val file = entries[item.name]?.singleOrNull() ?: continue
                     known[item.name] = if (file.uri == target.uri) current else try {
@@ -214,7 +214,7 @@ class LibraryBackupService(
 
     /** Verify a closed provider document, including its ZIP directory. The
      * single private staging copy is discarded even on failed validation. */
-    private fun verifiedContents(source: Uri, scopes: Set<LibraryBackupScope>, expected: ByteArray? = null): Set<String> {
+    private fun verifiedContents(source: Uri, scopes: Set<LibraryBackupScope>, expected: ByteArray? = null): LibraryBackupPruner.Contents {
         val temp = File.createTempFile("verify-backup-", ".zip", context.cacheDir)
         try {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -230,8 +230,9 @@ class LibraryBackupService(
         }
     }
 
-    private fun checkContents(zip: ZipFile, scopes: Set<LibraryBackupScope>): Set<String> {
+    private fun checkContents(zip: ZipFile, scopes: Set<LibraryBackupScope>): LibraryBackupPruner.Contents {
         val result = mutableSetOf<String>()
+        val counters = mutableMapOf<String, MutableMap<String, Double>>()
         val names = mutableSetOf<String>()
         val chunks = ByteArray(64 * 1024)
         val files = mutableMapOf<String, String>()
@@ -243,7 +244,8 @@ class LibraryBackupService(
             for (prefix in listOf(DIRECTORY_PUBLICATIONS, DIRECTORY_COVERS, DIRECTORY_LEARNING_MEDIA)) {
                 if (name.startsWith(prefix)) requireArchiveFileName(name.removePrefix(prefix))
             }
-            val hash = if (name.startsWith(DIRECTORY_PUBLICATIONS)) MessageDigest.getInstance("SHA-256") else null
+            val hash = if (name.startsWith(DIRECTORY_PUBLICATIONS) || name.startsWith(DIRECTORY_LEARNING_MEDIA))
+                MessageDigest.getInstance("SHA-256") else null
             val data = if (name in metadata) ByteArrayOutputStream() else null
             val crc = CRC32()
             var total = 0L
@@ -287,12 +289,24 @@ class LibraryBackupService(
             else -> booksById[id]?.let { "book:$it" } ?: "unresolved:$id"
         }
         val digest = MessageDigest.getInstance("SHA-256")
-        fun include(kind: String, bookId: String?, vararg fields: String?) {
+        fun include(kind: String, bookId: String?, vararg fields: String?): String {
             val key = JSONArray().put(kind).put(owner(bookId))
             fields.forEach { key.put(it) }
             val hash = digest.digest(key.toString().toByteArray(Charsets.UTF_8))
-            result.add(android.util.Base64.encodeToString(hash, android.util.Base64.NO_WRAP))
+            return android.util.Base64.encodeToString(hash, android.util.Base64.NO_WRAP).also { result.add(it) }
         }
+        // Both the library and reading entries can carry the same daily data.
+        // Match restore's per-day maxima within this archive, never add snapshots.
+        fun activity(fingerprint: String, raw: String?, total: Double = 0.0) {
+            if (raw.isNullOrBlank() && total <= 0) return
+            val values = counters.getOrPut("activity:$fingerprint") { mutableMapOf() }
+            if (total > 0) values["total"] = total
+            for ((day, row) in ReadingActivity.decode(raw).days) {
+                if (row.seconds > 0) values["$day:s"] = maxOf(values["$day:s"] ?: 0.0, row.seconds)
+                if (row.queries > 0) values["$day:q"] = maxOf(values["$day:q"] ?: 0.0, row.queries.toDouble())
+            }
+        }
+        fun cropHash(row: JSONObject) = row.optStringOrNull("cropFileName")?.let { files[DIRECTORY_LEARNING_MEDIA + it] }
         fun review(data: String?, card: String, bookId: String?) {
             if (data == null) return
             val links = WordReviewCodec.decode(data).history.map { owner(it.bookId) }
@@ -309,6 +323,7 @@ class LibraryBackupService(
                 }
                 reference(book.id, book.fingerprint)
                 result.add("book:" + book.fingerprint)
+                activity(book.fingerprint, book.activityJson, book.totalReadingSeconds)
             }
         }
         if (LibraryBackupScope.READING in scopes) {
@@ -322,26 +337,34 @@ class LibraryBackupService(
             }
             for (row in reading.optJSONArray("activity").toObjectList()) {
                 if (!row.optStringOrNull("activityJson").isNullOrBlank()) {
-                    result.add("progress:" + row.getString("fingerprint"))
+                    val fingerprint = row.getString("fingerprint")
+                    result.add("progress:$fingerprint")
+                    activity(fingerprint, row.getString("activityJson"))
                 }
             }
         }
         if (LibraryBackupScope.LEARNING in scopes) {
             val learning = records.getValue(ENTRY_LEARNING)
             for (word in learning.rows("words").map(::wordEntity)) {
-                include("word", word.sourceBookId, word.lookupKey, word.surfaceForm, word.isFavorite.toString())
+                val key = include("word", word.sourceBookId, word.lookupKey, word.surfaceForm, word.isFavorite.toString())
+                if (word.sourceBookId == null) {
+                    // Android lookup receipts identify a history by its key and start time.
+                    val history = "lookup:$key:${word.createdAtEpochMillis}:${word.isInHistory}"
+                    counters[history] = mutableMapOf("count" to word.lookupCount.toDouble(),
+                        "last" to word.lastLookedUpAtEpochMillis.toDouble())
+                }
                 review(word.reviewJson, "word:" + word.lookupKey, word.sourceBookId)
             }
             for (row in learning.rows("favorites")) {
                 val item = favoriteEntity(row)
-                include("favorite", item.bookId, row.toString())
+                include("favorite", item.bookId, row.toString(), cropHash(row))
                 review(item.reviewJson, "favorite:" + item.favoriteKey, item.bookId)
             }
             fun optional(key: String, decode: (JSONObject) -> Any) {
                 if (!learning.has(key)) return
                 for (row in learning.rows(key)) {
                     decode(row)
-                    include(key, row.optStringOrNull("bookId"), row.toString())
+                    include(key, row.optStringOrNull("bookId"), row.toString(), cropHash(row))
                 }
             }
             optional("grammarNotes", GrammarNoteCodec::decode)
@@ -357,7 +380,7 @@ class LibraryBackupService(
             optional(LearningAIBackup.QUIZ_QUESTIONS, LearningAIBackup::question)
             optional(LearningAIBackup.QUIZ_ANSWERS, LearningAIBackup::answer)
         }
-        return result
+        return LibraryBackupPruner.Contents(result, counters)
     }
 
     suspend fun listBackups(): List<LibraryBackupArchiveInfo> = withContext(Dispatchers.IO) {

@@ -381,7 +381,17 @@ class ParityFixturesTest {
     fun backupPruningMatchesFixtures() {
         val root = fixture("backup_prune.json")
         fun evidence(list: JSONArray) = (0 until list.length()).map {
-            if (list.isNull(it)) null else list.getJSONArray(it).strings().toSet()
+            when {
+                list.isNull(it) -> null
+                list.optJSONArray(it) != null -> LibraryBackupPruner.Contents(list.getJSONArray(it).strings().toSet())
+                else -> {
+                    val groups = list.getJSONObject(it)
+                    LibraryBackupPruner.Contents(counters = groups.keys().asSequence().associateWith { id ->
+                        val fields = groups.getJSONObject(id)
+                        fields.keys().asSequence().associateWith { name -> fields.getDouble(name) }
+                    })
+                }
+            }
         }
         root.getJSONArray("protection").objects().forEach { case ->
             val expected = case.getJSONArray("canDelete")

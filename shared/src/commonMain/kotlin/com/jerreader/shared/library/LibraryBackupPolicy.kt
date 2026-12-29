@@ -144,21 +144,35 @@ data class LibraryBackupPrunePlan(
  * strict for a single backup must not leave the user with nothing to restore.
  */
 object LibraryBackupPruner {
-    /** Null means unreadable. A verified settings-only archive covers no user records. */
+    class Contents(
+        val keys: Set<String> = emptySet(),
+        val counters: Map<String, Map<String, Double>> = emptyMap()
+    )
+
+    /** Null means unreadable. Do not piece together a single history from incompatible snapshots. */
     fun deletableIndices(
-        kept: List<Set<String>?>,
-        candidatesOldestFirst: List<Set<String>?>,
-        requiredIfInvalid: (Int) -> Set<String>? = { null }
+        kept: List<Contents?>,
+        candidatesOldestFirst: List<Contents?>,
+        requiredIfInvalid: (Int) -> Contents? = { null }
     ): List<Int> {
-        val verified = kept.filterNotNull()
+        val verified = kept.filterNotNull().toMutableList()
         if (verified.isEmpty()) return emptyList()
-        val covered = verified.flatten().toMutableSet()
+        val covered = verified.flatMapTo(mutableSetOf()) { it.keys }
         val deletions = mutableListOf<Int>()
         for (i in candidatesOldestFirst.indices.reversed()) {
             val actual = candidatesOldestFirst[i]
             val required = actual ?: requiredIfInvalid(i) ?: continue
-            if (covered.containsAll(required)) deletions.add(i)
-            else if (actual != null) covered.addAll(actual)
+            val complete = required.counters.all { (identity, minimum) ->
+                verified.any { archive ->
+                    val values = archive.counters[identity] ?: return@any false
+                    minimum.all { (name, amount) -> values[name]?.let { it >= amount } == true }
+                }
+            }
+            if (complete && covered.containsAll(required.keys)) deletions.add(i)
+            else if (actual != null) {
+                verified.add(actual)
+                covered.addAll(actual.keys)
+            }
         }
         return deletions.asReversed()
     }
