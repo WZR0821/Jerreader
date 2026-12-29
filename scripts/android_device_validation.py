@@ -776,6 +776,145 @@ def upgrade_inputs(folder, candidate, apksigner):
     return pair
 
 
+# The ordinary selector still runs its file-compatibility test. Only this
+# explicit, single-method invocation may install the verified 95/97 test pair.
+PAPER_TEST = "reader.ReaderPaperUpgradeTest#persistentReaderPaper"
+
+
+def paper_upgrade_levels(env, scope, avd, cores):
+    if "JERREADER_ANDROID_PAPER_UPGRADE_FROM" not in env:
+        return ()
+    if (scope != "classes" or avd != guard.PAIRED_AVD or cores != 2 or
+            not Path(env["JERREADER_ANDROID_PAPER_UPGRADE_FROM"]).is_absolute() or
+            guard.android_test_batches(env) != [[PAPER_TEST]] or
+            env.get("JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY") == "1" or
+            any(env.get("JERREADER_ANDROID_" + key) for key in (
+                "UPGRADE_FROM", "REAL_RUBY_EPUB", "PHOTO_DIR")) or
+            any(env.get("JERREADER_ANDROID_" + key) == "1" for key in (
+                "RELEASE_SMOKE", "CONTINUE_ON_FAILURE", "REVIEW_FIRST"))):
+        raise RuntimeError("Paper upgrade requires the isolated QA guest and only " + PAPER_TEST)
+    # A diagnosed interruption can be followed by just the unverified levels.
+    levels = env.get("JERREADER_ANDROID_PAPER_LEVELS", "0123")
+    if not re.fullmatch(r"[0-3]{1,4}", levels) or levels != "".join(sorted(set(levels))):
+        raise RuntimeError("Expected distinct ascending paper levels 0 through 3")
+    return tuple(map(int, levels))
+
+
+def paper_upgrade_builds(previous, sdk, expected_stamp):
+    from package_release_apk import certificate
+    signer = next(p / "apksigner" for p in sorted((sdk / "build-tools").iterdir(), reverse=True)
+                  if (p / "apksigner").is_file())
+    identity = None
+    builds = {}
+    for version, root in ((97, ROOT), (95, previous)):
+        stamp = root / guard.ANDROID_STAMP_FILE
+        tools = guard.inputs.toolchain(root, dict(os.environ, ANDROID_HOME=str(sdk)), "android")
+        record = guard.inputs.verify_apks(stamp, guard.inputs.snapshot(root, guard.ANDROID_STAMP_SOURCES), tools)
+        if (guard.inputs.project_version(root, True) != "3.0.0 (%d)" % version or
+                record.get("profile") != "device" or record["variant"] != "debug" or not record.get("run") or
+                (record["stamp"] == expected_stamp) != (version == 97)):
+            raise RuntimeError("Unexpected paper upgrade build: %d" % version)
+        for name in guard.inputs.ANDROID_APKS:
+            apk = stamp.parent / name
+            if apk.is_symlink() or not apk.is_file():
+                raise RuntimeError("Expected a regular paper upgrade APK")
+            signed = certificate(signer, apk)
+            if identity is None:
+                identity = signed
+            if not signed or signed != identity:
+                raise RuntimeError("Paper upgrade signing identity mismatch")
+        builds[version] = (stamp.parent, record)
+    return builds
+
+
+def install_paper_build(command, build):
+    folder, record = build
+    for name in (guard.inputs.ANDROID_APKS[0], guard.inputs.ANDROID_APKS[2]):
+        apk = folder / name
+        if apk.is_symlink() or guard.inputs.file_sha(apk) != record["artifacts"][name]:
+            raise RuntimeError("Paper upgrade APK changed before installation")
+        if "Success" not in command(["install", "-r", "-t", str(apk)], timeout=120).splitlines():
+            raise RuntimeError("Paper upgrade installation failed: " + apk.name)
+
+
+def run_paper_upgrade(command, output, builds, levels, check_startup):
+    """One owned guest. Never clear, uninstall or inject data within a 95 -> 97 pair."""
+    for version, (_, record) in builds.items():
+        guard.inputs.atomic_json(output / ("paper-%d-build.json" % version), record)
+    selector = PACKAGE + "." + PAPER_TEST
+    reports = []
+    for index, level in enumerate(levels):
+        prefix = "paper-%d-" % level
+        if index:
+            # The previous pair is complete. Only reset the two temporary
+            # packages between independent levels, never downgrade in place.
+            issue = guard.unsafe(guard.health(), starting=True)
+            if issue:
+                raise RuntimeError(issue)
+            verify_offline_guest(command)
+            check_startup("paper-%d" % level)
+            clean_temporary_test_apps(command)
+            install_paper_build(command, builds[95])
+        before = None
+        processes = set()
+        for phase in ("seed", "installed", "first", "restart"):
+            version = 95 if phase == "seed" else 97
+            verify_offline_guest(command)
+            if phase in ("installed", "restart"):
+                command(["shell", "am", "force-stop", PACKAGE])
+            if phase == "installed":
+                install_paper_build(command, builds[97])
+            # run-as only reads the existing directory and preference bytes.
+            # No app component is started between install -r and this snapshot.
+            home = command(["shell", "run-as", PACKAGE, "pwd"]).strip()
+            inode = command(["shell", "run-as", PACKAGE, "stat", "-c", "%d:%i", "."]).strip()
+            if not re.fullmatch(r"/data/(?:user/0|data)/" + re.escape(PACKAGE), home) or not re.fullmatch(r"\d+:\d+", inode):
+                raise RuntimeError("Unexpected paper upgrade data directory")
+            if phase != "installed":
+                report = command(["shell", "am", "instrument", "-w", "-r", "-e", "class", selector,
+                                  "-e", "installedPaperLevel", str(level), "-e", "paperPhase", phase,
+                                  TEST_RUNNER], timeout=1200)
+                (output / (prefix + phase + ".txt")).write_text(report)
+                reports.append(report)
+                (output / "instrumentation.txt").write_text("\n".join(reports))
+                print(report, flush=True)
+                if verify_report(report, minimum_tests=1) != 1:
+                    raise RuntimeError("Expected one paper upgrade method")
+                verify_build_stamp(report, builds[version][1]["stamp"])
+                cls, method = selector.split("#")
+                for key, expected in (("class", cls), ("test", method)):
+                    if set(re.findall(r"^INSTRUMENTATION_STATUS: " + key + r"=(.+)$", report, re.M)) != {expected}:
+                        raise RuntimeError("Unexpected paper upgrade method")
+            data = command(["exec-out", "run-as", PACKAGE, "cat", "shared_prefs/reader.surface.xml"]).encode()
+            (output / (prefix + phase + ".xml")).write_bytes(data)
+            digest = hashlib.sha256(data).hexdigest()
+            if before is None:
+                before = (home, inode, data)
+            if before != (home, inode, data):
+                raise RuntimeError("Paper data directory or preference bytes changed: " + prefix + phase)
+            print("PAPER level=%d phase=%s build=%d directory=%s inode=%s sha256=%s" %
+                  (level, phase, version, home, inode, digest), flush=True)
+            if phase == "installed":
+                continue
+            status = re.findall(r"^INSTRUMENTATION_STATUS: installedPaper=(.+)$", report, re.M)
+            if len(status) != 1:
+                raise RuntimeError("Missing unique installed paper reading")
+            stage, code, receipt, pid, actual, *readers = status[0].split()
+            if phase == "seed":
+                identity = receipt
+                baseline = readers
+            if (stage != phase or code != str(version) or actual != digest or receipt != identity or
+                    not re.fullmatch(str(level) + r"/\d+/\d+", receipt) or not pid.isdigit() or pid in processes or
+                    readers != baseline or [item.partition("=")[0] for item in readers] != ["novel", "pdf", "comic"]):
+                raise RuntimeError("Inconsistent installed paper evidence: " + prefix + phase)
+            processes.add(pid)
+        check_startup("paper-%d-done" % level)
+        print("PAPER level=%d verified in place" % level, flush=True)
+    for folder, record in builds.values():
+        if guard.inputs.apk_hashes(folder, record["variant"]) != record["artifacts"]:
+            raise RuntimeError("Paper upgrade artifacts changed during the test")
+
+
 def dexopt_state(command):
     """The package's compiler filter lines from `dumpsys package` (recorded with each measured group)."""
     lines = command(["shell", "dumpsys", "package", PACKAGE], timeout=60).splitlines()
@@ -939,8 +1078,12 @@ def main():
     photo_folder = Path(photo_dir) if photo_dir else None
     if photo_folder and (scope != "classes" or not photo_folder.is_dir()):
         raise RuntimeError("The real photos need scope classes and an existing folder")
+    paper_levels = paper_upgrade_levels(os.environ, scope, avd, cores)
+    if paper_levels:
+        paper_builds = paper_upgrade_builds(Path(os.environ["JERREADER_ANDROID_PAPER_UPGRADE_FROM"]), sdk, expected_stamp)
+
     def command(args, timeout=60):
-        if len(batches) > 1 and process.poll() is not None:
+        if (len(batches) > 1 or paper_levels) and process.poll() is not None:
             raise RuntimeError("The owned Android guest exited; refusing to address another process")
         kind = ("instrument" if args[:3] == ["shell", "am", "instrument"] else
                 "evidence" if args[:1] in (["pull"], ["exec-out"]) else
@@ -1016,8 +1159,11 @@ def main():
             command(["shell", "input", "keyevent", "82"])
             clean_temporary_test_apps(command)
             if not startup:
-                command(["install", "-r", "-t", str(app)], timeout=120)
-                command(["install", "-r", "-t", str(test)], timeout=120)
+                if paper_levels:
+                    install_paper_build(command, paper_builds[95])
+                else:
+                    command(["install", "-r", "-t", str(app)], timeout=120)
+                    command(["install", "-r", "-t", str(test)], timeout=120)
                 # Only this owned read-only guest's temporary overlay is reset. The
                 # original AVD data stays intact; UI comparison starts with an empty shelf.
                 if command(["shell", "pm", "clear", "com.jerreader.android"]).strip() != "Success":
@@ -1038,6 +1184,10 @@ def main():
             reports = []
             if startup:
                 measure_startup(command, output, release_app)
+                return
+            if paper_levels:
+                prepare_font(command, "1.0")
+                run_paper_upgrade(command, output, paper_builds, paper_levels, check_guest_startup)
                 return
             def instrument(names, label, minimum, managed_font=False, extra=()):
                 classes = ",".join("com.jerreader.android." + name for name in names)
