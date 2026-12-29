@@ -90,6 +90,17 @@ enum LearningSessionRules {
         !batch && (book == nil || (book != "" && book == origin))
     }
 
+    // If the archive contains every local source it also proves that the other
+    // parts were independent. Otherwise only known sources may grow on overlap.
+    static func mergeSources(_ local: [String: Int], _ archive: [String: Int], independent: Bool) -> [String: Int] {
+        let includeNew = independent || local.keys.allSatisfy { archive[$0] != nil }
+        var result = local
+        for (key, count) in archive where includeNew || local[key] != nil {
+            result[key] = max(local[key] ?? 0, count)
+        }
+        return result
+    }
+
     static func restored(_ local: Int, _ incoming: Int, _ already: Int, _ independent: Bool,
                          sameHistory: Bool = false) -> Int {
         if sameHistory { return max(local, incoming) }

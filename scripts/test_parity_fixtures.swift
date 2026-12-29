@@ -853,6 +853,8 @@ struct ParityFixtureTests {
             struct Reimport: Decodable { let old, target: String; let live, fingerprintMatch, reconnect: Bool }
             let reimport: [Reimport]
             struct Scope: Decodable { let book, origin: String?; let batch, allow: Bool }
+            struct Sources: Decodable { let local, archive, expected: [String: Int]; let independent: Bool }
+            let sources: [Sources]
             struct Restore: Decodable { let local, incoming, already, expected: Int; let independent: Bool; let sameHistory: Bool? }
             struct Today: Decodable { let reviewed, due, new, relearning, total: Int }
             struct Ratings: Decodable { let days: [String]; let known: [Bool]; let first: [Int]; let `repeat`: Int }
@@ -897,6 +899,9 @@ struct ParityFixtureTests {
         }
         for c in session.scope {
             expect(LearningSessionRules.admits(c.book, c.origin, c.batch), c.allow, "source restriction")
+        }
+        for c in session.sources {
+            expect(LearningSessionRules.mergeSources(c.local, c.archive, independent: c.independent), c.expected, "confirmed restore sources")
         }
         for c in session.restore {
             expect(LearningSessionRules.restored(c.local, c.incoming, c.already, c.independent, sameHistory: c.sameHistory ?? false), c.expected, "restore once")

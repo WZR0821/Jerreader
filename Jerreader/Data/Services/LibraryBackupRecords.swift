@@ -279,6 +279,7 @@ struct BackupEncounter: Codable, Sendable {
     var lastSeenAt: Date
     var seenCount: Int
     var surface: String? = nil
+    var seenParts: [String: Int]? = nil
 }
 
 struct BackupWord: Codable, Sendable {
@@ -308,9 +309,9 @@ struct BackupWord: Codable, Sendable {
     var lookupParts: [String: Int]? = nil
 }
 
-private func lookupParts(_ rows: [LearningReceipt]) -> [UUID: [String: Int]] {
+private func sourceParts(_ rows: [LearningReceipt], _ kind: String) -> [UUID: [String: Int]] {
     var result: [UUID: [String: Int]] = [:]
-    for row in rows where row.applied > 0 && row.key.hasPrefix("lookup:") {
+    for row in rows where row.applied > 0 && row.key.hasPrefix(kind + ":") {
         let ids = row.key.split(separator: ":")
         if ids.count == 3, let owner = UUID(uuidString: String(ids[1])) {
             result[owner, default: [:]][String(ids[2])] = row.applied
@@ -539,6 +540,9 @@ extension LibraryBackupService {
                     cropFileName: $0.cropFileName
                 )
             }
+            let receipts = context.container.schema.entities.contains(where: { $0.name == "LearningReceipt" })
+                ? try context.fetch(FetchDescriptor<LearningReceipt>()) : []
+            let seen = sourceParts(receipts, "encounter")
             records.encounters = try context.fetch(FetchDescriptor<WordEncounterRecord>()).map {
                 BackupEncounter(
                     id: $0.id,
@@ -556,11 +560,11 @@ extension LibraryBackupService {
                     firstSeenAt: $0.firstSeenAt,
                     lastSeenAt: $0.lastSeenAt,
                     seenCount: $0.seenCount,
-                    surface: $0.surface
+                    surface: $0.surface,
+                    seenParts: confirmedParts(seen[$0.id], id: $0.id, count: $0.seenCount)
                 )
             }
-            let parts = context.container.schema.entities.contains(where: { $0.name == "LearningReceipt" })
-                ? try lookupParts(context.fetch(FetchDescriptor<LearningReceipt>())) : [:]
+            let parts = sourceParts(receipts, "lookup")
             records.words = try context.fetch(
                 FetchDescriptor<WordLookupRecord>()
             ).filter { !$0.lookupKey.hasPrefix("demo|") }.map {
@@ -763,8 +767,21 @@ extension LibraryBackupService {
                 let incoming = item.noteText, local = note.noteText
                 guard !incoming.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
                 let dated = min(note.updatedAt, item.updatedAt).timeIntervalSince1970 > 0
-                if local.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                    (dated && item.updatedAt > note.updatedAt) {
+                // Independent annotations may share a selection. Preserve their full text
+                // across replay, re-export and later snapshots of the retained ID.
+                let divider = "\n\n——\n\n"
+                if local.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    note.noteText = incoming
+                    note.updatedAt = item.updatedAt
+                } else if note.id != item.id || local.contains(divider) || incoming.contains(divider) {
+                    var versions = local.components(separatedBy: divider)
+                    for text in incoming.components(separatedBy: divider) where !versions.contains(text) {
+                        versions.append(text)
+                    }
+                    let joined = versions.joined(separator: divider)
+                    guard joined != local else { continue }
+                    note.noteText = joined
+                } else if dated && item.updatedAt > note.updatedAt {
                     note.noteText = incoming
                     note.updatedAt = item.updatedAt
                 } else if !dated || item.updatedAt == note.updatedAt {
@@ -896,16 +913,48 @@ extension LibraryBackupService {
             for row in try context.fetch(FetchDescriptor<LearningReceipt>()) { receipts[row.key] = row }
         }
         let hasReceipts = context.container.schema.entities.contains(where: { $0.name == "LearningReceipt" })
-        let localParts = lookupParts(Array(receipts.values))
-        func remember(_ parts: [String: Int], under id: UUID) {
+        var contributions = ["lookup": sourceParts(Array(receipts.values), "lookup"),
+                             "encounter": sourceParts(Array(receipts.values), "encounter")]
+        func remember(_ parts: [String: Int], under id: UUID, kind: String = "lookup") {
             guard hasReceipts else { return }
             for (source, count) in parts where source != id.uuidString {
-                let key = "lookup:" + id.uuidString + ":" + source
+                let key = kind + ":" + id.uuidString + ":" + source
                 let row = receipts[key] ?? LearningReceipt(key: key)
                 if receipts[key] == nil { receipts[key] = row; context.insert(row) }
                 row.applied = max(row.applied, count)
                 if row.pending <= row.applied { row.pending = 0 }
+                contributions[kind, default: [:]][id, default: [:]][source] = row.applied
             }
+        }
+        // Split the primary count from its receipts before comparing snapshots,
+        // even if the primary ID of the incoming aggregate is different.
+        func mergeCounts(_ kind: String, owner: UUID, total: Int, source: UUID, count: Int,
+                         parts: [String: Int], independent: Bool) -> Int? {
+            guard hasReceipts else { return owner == source ? max(total, count) : nil }
+            var local = confirmedParts(contributions[kind]?[owner], id: owner, count: total) ?? [:]
+            let key = kind + ":" + owner.uuidString + ":" + source.uuidString
+            // Older builds only recorded the contributing ID.
+            if owner != source, receipts[key] == nil, let old = receipts[kind + ":" + source.uuidString],
+               old.applied > 0, old.applied < total - local.values.reduce(0, +) {
+                local[source.uuidString] = old.applied
+            }
+            local[owner.uuidString] = total - local.values.reduce(0, +)
+            var archive = parts
+            archive[source.uuidString] = count - parts.values.reduce(0, +)
+            let merged = LearningSessionRules.mergeSources(local, archive, independent: independent)
+            var sum = 0
+            for value in merged.values {
+                guard value >= 0, value <= Int.max - sum else { return nil }
+                sum += value
+            }
+            remember(merged, under: owner, kind: kind)
+            for (id, n) in archive where merged[id] == nil {
+                let pendingKey = kind + ":" + owner.uuidString + ":" + id
+                let row = receipts[pendingKey] ?? LearningReceipt(key: pendingKey)
+                if receipts[pendingKey] == nil { receipts[pendingKey] = row; context.insert(row) }
+                row.pending = max(row.pending, n)
+            }
+            return archive.keys.contains(where: { merged[$0] != nil }) ? sum : nil
         }
         var usedWordIDs = Set(
             try context.fetch(FetchDescriptor<WordLookupRecord>()).map(\.id)
@@ -916,41 +965,15 @@ extension LibraryBackupService {
             let incoming = confirmedParts(item.lookupParts, id: item.id, count: item.lookupCount) ?? [:]
             if let current = wordsByKey[item.lookupKey] {
                 current.reviewData = try restoredReview("word|" + current.lookupKey, current.reviewData, item.reviewData)
-                if current.id == item.id, item.lookupCount > 0, item.createdAt <= item.lastLookedUpAt {
-                    // Compare the original history separately from contributions already folded into it.
-                    let local = confirmedParts(localParts[current.id], id: current.id, count: current.lookupCount) ?? [:]
-                    let base = LearningSessionRules.restored(current.lookupCount - local.values.reduce(0, +),
-                        item.lookupCount - incoming.values.reduce(0, +), 0, false, sameHistory: true)
-                    let combined = local.merging(incoming, uniquingKeysWith: max)
-                    var total = base
-                    for count in combined.values where count <= Int.max - total { total += count }
-                    current.lookupCount = max(current.lookupCount, item.lookupCount, total)
-                    remember(combined, under: current.id)
-                    current.createdAt = min(current.createdAt, item.createdAt)
-                    current.lastLookedUpAt = max(current.lastLookedUpAt, item.lastLookedUpAt)
-                } else if current.id != item.id, item.lookupCount > 0, current.isInHistory, item.isInHistory,
-                   hasReceipts, item.createdAt <= item.lastLookedUpAt {
-                    let key = "lookup:" + current.id.uuidString + ":" + item.id.uuidString
-                    let receipt = receipts[key] ?? LearningReceipt(key: key)
-                    // Earlier versions kept the source UUID only.
-                    if receipts[key] == nil, let old = receipts["lookup:" + item.id.uuidString],
-                       old.applied < current.lookupCount { receipt.applied = old.applied }
-                    if receipts[key] == nil { receipts[key] = receipt; context.insert(receipt) }
-                    if item.lookupCount > receipt.applied {
-                        let independent = current.createdAt <= current.lastLookedUpAt && item.createdAt <= item.lastLookedUpAt &&
-                            (item.lastLookedUpAt < current.createdAt || item.createdAt > current.lastLookedUpAt)
-                        // An overlapping aggregate is not a single source's next snapshot.
-                        let count = independent || incoming.isEmpty
-                            ? LearningSessionRules.restored(current.lookupCount, item.lookupCount, receipt.applied, independent)
-                            : current.lookupCount
-                        if count > current.lookupCount {
-                            current.lookupCount = count
-                            current.createdAt = min(current.createdAt, item.createdAt)
-                            current.lastLookedUpAt = max(current.lastLookedUpAt, item.lastLookedUpAt)
-                            receipt.applied = item.lookupCount - incoming.values.reduce(0, +)
-                            receipt.pending = 0
-                            remember(incoming, under: current.id)
-                        } else { receipt.pending = max(receipt.pending, item.lookupCount) }
+                if item.lookupCount > 0, item.createdAt <= item.lastLookedUpAt,
+                   current.id == item.id || (current.isInHistory && item.isInHistory) {
+                    let independent = current.createdAt <= current.lastLookedUpAt &&
+                        (item.lastLookedUpAt < current.createdAt || item.createdAt > current.lastLookedUpAt)
+                    if let total = mergeCounts("lookup", owner: current.id, total: current.lookupCount,
+                                               source: item.id, count: item.lookupCount, parts: incoming, independent: independent) {
+                        current.lookupCount = total
+                        current.createdAt = min(current.createdAt, item.createdAt)
+                        current.lastLookedUpAt = max(current.lastLookedUpAt, item.lastLookedUpAt)
                     }
                 }
                 continue
@@ -1018,42 +1041,28 @@ extension LibraryBackupService {
                 pageIndex: item.pageIndex,
                 sentence: item.sentence
             )
+            let count = max(1, item.seenCount)
+            let parts = confirmedParts(item.seenParts, id: item.id, count: count) ?? [:]
             if let same = encountersByKey[key] {
                 if let name = item.cropFileName, LearningMediaStore.isValid(name) {
                     cropFiles.append(CropRestore(name: name, local: same.cropFileName) { same.cropFileName = $0 })
                 }
-                if same.id == item.id {
-                    same.seenCount = max(same.seenCount, item.seenCount)
-                    same.firstSeenAt = min(same.firstSeenAt, item.firstSeenAt)
-                    same.lastSeenAt = max(same.lastSeenAt, item.lastSeenAt)
-                    continue
-                }
-                // The same backup restored again changes nothing.
-                guard existingEncounterIDs.insert(item.id).inserted else { continue }
-                let receiptKey = "encounter:" + item.id.uuidString
-                let receipt = receipts[receiptKey] ?? LearningReceipt(key: receiptKey)
-                let count = max(1, item.seenCount)
-                guard count > receipt.applied else { continue }
+                guard same.id == item.id || existingEncounterIDs.insert(item.id).inserted else { continue }
                 let independent = item.firstSeenAt <= item.lastSeenAt && same.firstSeenAt <= same.lastSeenAt &&
                     (item.lastSeenAt < same.firstSeenAt || item.firstSeenAt > same.lastSeenAt)
-                let total = LearningSessionRules.restored(same.seenCount, count, receipt.applied, independent)
-                if receipts[receiptKey] == nil {
-                    receipts[receiptKey] = receipt
-                    context.insert(receipt)
+                if let total = mergeCounts("encounter", owner: same.id, total: same.seenCount, source: item.id,
+                                           count: count, parts: parts, independent: independent) {
+                    same.seenCount = total
+                    same.firstSeenAt = min(same.firstSeenAt, item.firstSeenAt)
+                    same.lastSeenAt = max(same.lastSeenAt, item.lastSeenAt)
                 }
-                guard total != same.seenCount else {
-                    receipt.pending = max(receipt.pending, count)
-                    continue
-                }
-                receipt.applied = count
-                receipt.pending = 0
-                same.seenCount = total
-                same.firstSeenAt = min(same.firstSeenAt, item.firstSeenAt)
-                same.lastSeenAt = max(same.lastSeenAt, item.lastSeenAt)
-                if same.translation == nil { same.translation = item.translation }
-                if same.surface == nil { same.surface = item.surface }
-                if same.locatorJSON == nil { same.locatorJSON = item.locatorJSON }
-                if same.regionJSON == nil { same.regionJSON = item.regionJSON }
+                // A later lookup can fill a missing locator even without another sighting.
+                if same.translation?.trimmedOrNil == nil { same.translation = item.translation }
+                if same.surface?.trimmedOrNil == nil { same.surface = item.surface }
+                if same.locatorJSON?.trimmedOrNil == nil { same.locatorJSON = item.locatorJSON }
+                if same.regionJSON?.trimmedOrNil == nil { same.regionJSON = item.regionJSON }
+                if same.bookTitle?.trimmedOrNil == nil { same.bookTitle = item.bookTitle }
+                if item.isSoundEffect { same.isSoundEffect = true }
                 continue
             }
             guard perWord[item.lookupKey, default: 0] < WordEncounterRules.cap,
@@ -1076,7 +1085,8 @@ extension LibraryBackupService {
                 at: item.firstSeenAt
             )
             record.lastSeenAt = item.lastSeenAt
-            record.seenCount = max(item.seenCount, 1)
+            record.seenCount = count
+            remember(parts, under: record.id, kind: "encounter")
             if let crop = item.cropFileName, LearningMediaStore.isValid(crop) {
                 cropFiles.append(CropRestore(name: crop, local: nil) { record.cropFileName = $0 })
             }

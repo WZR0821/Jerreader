@@ -117,6 +117,8 @@ interface LearningSessionDao {
 
     @Query("SELECT * FROM learning_receipts WHERE `key` GLOB 'lookup:*' AND applied > 0")
     suspend fun lookupReceipts(): List<LearningReceipt>
+    @Query("SELECT * FROM learning_receipts WHERE `key` GLOB 'seen:*' AND applied > 0")
+    suspend fun seenReceipts(): List<LearningReceipt>
     @Upsert suspend fun remember(receipt: LearningReceipt)
 
     @Query("SELECT * FROM fsrs_states WHERE itemKind='direct' ORDER BY updatedAtEpochMillis DESC")

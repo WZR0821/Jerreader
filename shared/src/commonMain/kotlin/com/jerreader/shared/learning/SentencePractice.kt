@@ -67,6 +67,15 @@ object LearningSessionRules {
     fun admits(book: String?, origin: String?, batch: Boolean) =
         !batch && (book == null || (book.isNotEmpty() && book == origin))
 
+    // A superset proves the other parts were independent. With unresolved
+    // overlap we can still apply increases for sources that are already known.
+    fun mergeSources(local: Map<String, Int>, archive: Map<String, Int>, independent: Boolean): Map<String, Int> {
+        val includeNew = independent || archive.keys.containsAll(local.keys)
+        val result = local.toMutableMap()
+        for ((key, count) in archive) if (includeNew || key in local) result[key] = maxOf(local[key] ?: 0, count)
+        return result
+    }
+
     fun restored(local: Int, incoming: Int, already: Int, independent: Boolean, sameHistory: Boolean = false): Int {
         if (sameHistory) return maxOf(local, incoming)
         if ((!independent && already == 0) || incoming <= already || already < 0) return local
