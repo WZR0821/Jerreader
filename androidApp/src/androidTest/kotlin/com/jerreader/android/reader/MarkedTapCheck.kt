@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
 
 internal class CountingTapService : TranslationService {
@@ -112,6 +113,18 @@ internal suspend fun checkMarkedTap(
         settings.updateWindowOutsideTap(original.windowOutsideTap)
         settings.updateQuickTranslationEnabled(original.quickTranslationEnabled)
     }
+}
+
+// Select these two classes in order and in separate instrumentation processes.
+// Running the ordinary reader suites in one process must not depend on a restart.
+class RestoredNoteFirstLaunchTest {
+    @Test fun restoredEpubNote() = ReaderWindowTest().epubNote(false)
+    @Test fun restoredPdfNote() = ReaderPdfTapTranslationTest().pdfNote(false)
+}
+
+class RestoredNoteFreshProcessTest {
+    @Test fun restoredEpubNoteAfterRelaunch() = ReaderWindowTest().epubNote(true)
+    @Test fun restoredPdfNoteAfterRelaunch() = ReaderPdfTapTranslationTest().pdfNote(true)
 }
 
 // Each format runs as two consecutive instrumentation invocations on the same temporary emulator.
