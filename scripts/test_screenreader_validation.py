@@ -28,10 +28,19 @@ class ScreenreaderCoexistence(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         for stub in (patch.object(guard, "health", return_value=good_sample()),
-                     patch.object(guard, "read", return_value=WORK)):
+                     patch.object(guard, "read", return_value=WORK),
+                     patch.object(guard, "SCREENREADER_ROOTS", (
+                         Path("/fixture/Builds/读屏翻译"), Path.home() / "Documents/ChatGPT/识屏翻译"))):
             stub.start()
             self.addCleanup(stub.stop)
         self.phone = dict(udid=UDID, state="Shutdown", name="Jerreader iPhone 15 Pro Max")
+
+    def test_local_roots_come_from_an_optional_file_and_must_be_specific(self):
+        config = self.folder / "roots"
+        self.assertEqual(guard.local_screenreader_roots(config), ())
+        config.write_text("/fixture/disk/Builds/读屏翻译\n\n/\n/fixture\n/fixture/disk/Builds\n"
+                          "relative/disk/Builds/读屏翻译\n/fixture/disk/Builds/../../..\n", encoding="utf-8")
+        self.assertEqual(guard.local_screenreader_roots(config), (Path("/fixture/disk/Builds/读屏翻译"),))
 
     def test_scoped_to_a_single_unpaired_and_monitored_device_test(self):
         self.assertFalse(guard.options(["build"], {})["allow_screenreader"])

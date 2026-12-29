@@ -349,7 +349,20 @@ def external_compile_only(name, args):
 SCREENREADER_NAME = r"(?:ScreenTranslate|Screenreader)"
 SCREENREADER_DERIVED = re.compile(
     r"/(?:读屏翻译/sim|ScreenreaderBuilds|DerivedData/" + SCREENREADER_NAME + r"-[a-z0-9]+)(?:/|$)")
-SCREENREADER_ROOTS = (Path("/fixture/Builds/读屏翻译"), Path.home() / "Documents/ChatGPT/识屏翻译")
+
+
+def local_screenreader_roots(config=Path.home() / ".config/jerreader/screenreader-roots"):
+    """Machine-specific build folders, one absolute path per line, never kept in the repository."""
+    try:
+        lines = config.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return ()
+    paths = [Path(line.strip()) for line in lines if line.strip()]
+    # A broad folder such as / or a whole disk would hide unrelated builds.
+    return tuple(p for p in paths if p.is_absolute() and ".." not in p.parts and len(p.parts) >= 5)
+
+
+SCREENREADER_ROOTS = (*local_screenreader_roots(), Path.home() / "Documents/ChatGPT/识屏翻译")
 SCREENREADER_MODULE = re.compile(
     SCREENREADER_NAME + r"(?:UI)?(?:Tests)?|ScreenTranslateCore(?:Tests|Package(?:Discovered)?Tests)?|"
     r"TranslateProvider|TranslateShare")
