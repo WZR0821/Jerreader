@@ -74,11 +74,25 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     private var nativeSelectionCallbackSequence = 0
     private var hasAnnotationDecorations = false
     private enum TapSource { case page, decoration }
-    // Readium drops the pointer ID on both callbacks. Record each down
-    // separately, then use their shared navigator coordinates to pair them.
-    private struct ReaderTouch {
+    // Readium does not forward a shared pointer ID to its two delegates.
+    // A native down owns its close, even when only one callback is ever sent.
+    private struct ReaderPage: Equatable {
+        let resource: AnyURL?
+        let web: ObjectIdentifier?
+        let origin: CGPoint
+        let size: CGSize
+    }
+    private final class ReaderTouch {
+        let page: ReaderPage
         let down: CGPoint
+        weak var finger: UITouch?
         var close: (source: TapSource, point: CGPoint)?
+
+        init(page: ReaderPage, down: CGPoint, finger: UITouch?) {
+            self.page = page
+            self.down = down
+            self.finger = finger
+        }
     }
     private var readerTouches: [ReaderTouch] = []
     private var quickSentenceTask: Task<Void, Never>?
@@ -1225,26 +1239,38 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         onAnnotationActivated?(id)
     }
 
-    func readerTouchBegan(at point: CGPoint) {
+    private func readerPage(at point: CGPoint) -> ReaderPage {
+        // A scroll or column turn can precede Readium's locator notification.
+        // Include the live document offset, including the outer spread's shift.
+        let web = webView(at: point)?.0
+        let origin = web?.scrollView.convert(CGPoint.zero, to: navigator.view) ?? .zero
+        return ReaderPage(resource: navigator.currentLocation?.href, web: web.map(ObjectIdentifier.init),
+                          origin: CGPoint(x: origin.x.rounded(), y: origin.y.rounded()),
+                          size: web?.bounds.size ?? navigator.view.bounds.size)
+    }
+
+    func readerTouchBegan(at point: CGPoint, finger: UITouch? = nil) {
         guard hasAnnotationDecorations else { return }
-        // A spread can emit just one of the two callbacks. Bound the
-        // outstanding records by touch count, not a delivery timeout.
+        // A newer press at the same position owns its callbacks. Keep other
+        // pending closes for taps whose second callback is still in flight.
         if readerTouches.count >= 8 { readerTouches.removeFirst() }
-        readerTouches.append(ReaderTouch(down: point))
+        readerTouches.append(ReaderTouch(page: readerPage(at: point), down: point, finger: finger))
     }
 
     private func consumeWindowTap(at point: CGPoint, source: TapSource) -> Bool {
         func distance(_ other: CGPoint) -> CGFloat {
             max(abs(point.x - other.x), abs(point.y - other.y))
         }
-        // Click coordinates are integral CSS pixels, pointer coordinates
-        // can be fractional. Never spend A's close on an unrelated B.
-        let pairs = readerTouches.indices.compactMap { i -> (index: Int, distance: CGFloat)? in
-            guard let close = readerTouches[i].close, close.source != source else { return nil }
-            return (i, distance(close.point))
+        let page = readerTouches.isEmpty ? nil : readerPage(at: point)
+        // Resolve the press before consulting its result. A fresh down must
+        // win over a nearby earlier close, even at exactly the same pixel.
+        // A finger still going down cannot yet have produced a click.
+        let owner = readerTouches.last { touch in
+            touch.page == page && touch.finger?.phase != .began
+                && distance(touch.close?.point ?? touch.down) <= 2
         }
-        if let pair = pairs.min(by: { $0.distance < $1.distance }), pair.distance <= 2 {
-            readerTouches.remove(at: pair.index)
+        if let owner, let close = owner.close, close.source != source {
+            readerTouches.removeAll { $0 === owner }
             return true
         }
         guard source == .decoration || isWindowOpen?() == true || millisecondsSinceWindowClosed?() != nil else {
@@ -1253,12 +1279,13 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         switch windowTapAction(at: point) {
         case .closeWindow:
             if hasAnnotationDecorations {
-                // Keyboard and accessibility activations may have no UITouch.
-                let unseen = readerTouches.indices.reversed().filter { readerTouches[$0].close == nil }
-                let touch = unseen.min { distance(readerTouches[$0].down) < distance(readerTouches[$1].down) }
-                if touch == nil { readerTouchBegan(at: point) }
-                let index = touch ?? (readerTouches.count - 1)
-                readerTouches[index].close = (source, point)
+                // VoiceOver and keyboard activation may have no native down.
+                if let owner, owner.close == nil {
+                    owner.close = (source, point)
+                } else {
+                    readerTouchBegan(at: point)
+                    readerTouches.last?.close = (source, point)
+                }
             }
             onOutsideTapClose?()
             return true
@@ -1827,7 +1854,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         // This recognizer sees touch-down even for a short tap that never
         // becomes a long press. A second tap at exactly the same point is new.
         if gestureRecognizer === nativeSelectionFallbackGesture {
-            readerTouchBegan(at: touch.location(in: navigator.view))
+            readerTouchBegan(at: touch.location(in: navigator.view), finger: touch)
 #if DEBUG
             if let held = heldDecoration {
                 heldDecoration = nil
