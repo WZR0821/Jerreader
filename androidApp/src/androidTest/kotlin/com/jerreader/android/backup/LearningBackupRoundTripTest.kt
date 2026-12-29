@@ -301,6 +301,198 @@ class LearningBackupRoundTripTest {
         override fun directory(): DocumentFile = DocumentFile.fromFile(File(root, name))
     })
 
+    private suspend fun snapshot(source: Side, scopes: Set<LibraryBackupScope>): File {
+        val archive = File.createTempFile("roundtrip-", ".jerbackup.zip", root)
+        archive.outputStream().use { source.service.writeArchiveTo(it, scopes, baseTime) }
+        return archive
+    }
+
+    @Test fun readingScopeRestoresReimportedEpubAndPdfAndKeepsNewerLocalProgress() = runBlocking<Unit> {
+        fun publication(format: String): File {
+            val file = publicationStore.resolvePublication("reading.$format")
+            file.parentFile!!.mkdirs()
+            if (format == "epub") {
+                InstrumentationRegistry.getInstrumentation().context.assets.open("calibre-visual.epub")
+                    .use { input -> file.outputStream().use { input.copyTo(it) } }
+            } else {
+                val doc = PdfDocument()
+                try {
+                    for (i in 1..2) {
+                        val page = doc.startPage(PdfDocument.PageInfo.Builder(240, 320, i).create())
+                        page.canvas.drawColor(android.graphics.Color.BLUE)
+                        doc.finishPage(page)
+                    }
+                    file.outputStream().use { doc.writeTo(it) }
+                } finally { doc.close() }
+            }
+            return file
+        }
+        val source = side("reading")
+        val days = ReadingActivity(mapOf("2026-12-01" to ReadingDay(90.5, 2), "2026-12-02" to ReadingDay(100.0, 3)))
+        val library = listOf("epub", "pdf").map { format ->
+            val file = publication(format)
+            val locator = """{"href":"$format","locations":{"position":2,"progression":0.42}}"""
+            val book = BookEntity(id = format, title = format, author = null, language = "ja",
+                publicationFileName = file.name, coverFileName = null, fingerprint = PublicationIntegrity.capture(file).sha256,
+                fileSize = file.length(), publicationLastModified = file.lastModified(), importedAtEpochMillis = 1,
+                lastOpenedAtEpochMillis = baseTime, locatorJson = locator, lastReadProgress = 0.42, sourceFormat = format,
+                preferencesJson = """{"fontSize":1.25,"theme":"dark","format":"$format"}""",
+                activityJson = days.encode(), totalReadingSeconds = 600.0)
+            source.database.bookDao().insert(book)
+            val dao = source.database.readerRecordDao()
+            dao.insertBookmarksIgnoringExisting(listOf(ReadingBookmarkEntity("b-$format", "$format|page",
+                format, format, locator, "章", "月", 0.42, baseTime)))
+            dao.insertAnnotationsIgnoringExisting(listOf(ReadingAnnotationEntity("n-$format", "$format|page",
+                format, format, locator, "月", "笔记-$format", "yellow", "章", 0.42, baseTime, baseTime)))
+            book
+        }
+        val only = snapshot(source, setOf(LibraryBackupScope.READING))
+        val full = snapshot(source, setOf(LibraryBackupScope.LIBRARY, LibraryBackupScope.READING))
+        fun legacy(file: File) = java.util.zip.ZipFile(file).use { zip ->
+            if (file == only) assertTrue(zip.entries().asSequence().none { it.name.startsWith("library/") })
+            writeEntries(zip.entries().asSequence().map { entry ->
+                val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                if (entry.name != "reading/records.json") entry.name to bytes else {
+                    val json = JSONObject(String(bytes, Charsets.UTF_8))
+                    val rows = json.getJSONArray("activity")
+                    for (i in 0 until rows.length()) {
+                        val row = rows.getJSONObject(i)
+                        listOf("locatorJson", "lastReadProgress", "preferencesJson", "lastOpenedAtEpochMillis",
+                            "totalReadingSeconds").forEach { assertTrue(row.has(it)); row.remove(it) }
+                    }
+                    entry.name to json.toString().toByteArray()
+                }
+            }.toList())
+        }
+        val cases = mapOf("reading" to only, "existing" to full, "local" to only, "legacy" to legacy(only),
+            "legacy-full" to legacy(full))
+        for ((tag, archive) in cases) {
+            val store = ImmutablePublicationStore(context, File(root, "books-$tag"))
+            val target = side("to-$tag", store)
+            val db = target.database
+            val fresh = tag == "reading"
+            val local = tag == "local" || tag == "legacy"
+            val current = ReadingActivity(mapOf("2026-12-02" to ReadingDay(15.0, 8), "2026-12-03" to ReadingDay(20.0, 1)))
+            val originals = library.map { book ->
+                val file = store.resolvePublication("local-" + book.publicationFileName)
+                file.parentFile!!.mkdirs()
+                publicationStore.resolvePublication(book.publicationFileName).copyTo(file)
+                val before = PublicationIntegrity.capture(file)
+                assertEquals(book.fingerprint, before.sha256)
+                db.bookDao().insert(book.copy(id = "local-" + book.id, publicationFileName = file.name,
+                    publicationLastModified = file.lastModified(), lastOpenedAtEpochMillis = if (fresh) null else baseTime + if (local) 5000 else -5000,
+                    locatorJson = if (fresh) null else """{"href":"local"}""", preferencesJson = if (fresh) null else """{"fontSize":2}""",
+                    lastReadProgress = if (fresh) 0.0 else 0.85, totalReadingSeconds = if (fresh) 0.0 else if (local) 700.0 else 80.0,
+                    activityJson = if (fresh) null else current.encode()))
+                before
+            }
+            for (pass in 1..2) {
+                target.service.restore(Uri.fromFile(archive))
+                assertEquals(2, db.bookDao().allBooks().size)
+                val marks = db.readerRecordDao().allBookmarks()
+                val notes = db.readerRecordDao().allAnnotations()
+                assertEquals(2, marks.size)
+                assertEquals(2, notes.size)
+                for ((index, book) in library.withIndex()) {
+                    val row = db.bookDao().findByFingerprint(book.fingerprint)!!
+                    assertEquals("local-" + book.id, row.id)
+                    assertEquals(if (local) """{"href":"local"}""" else book.locatorJson, row.locatorJson)
+                    assertEquals(if (local) 0.85 else 0.42, row.lastReadProgress, 0.0)
+                    assertEquals(if (local) baseTime + 5000 else baseTime, row.lastOpenedAtEpochMillis)
+                    assertEquals(if (local) """{"fontSize":2}""" else book.preferencesJson, row.preferencesJson)
+                    assertEquals(if (local) 700.0 else 600.0, row.totalReadingSeconds, 0.0)
+                    val actual = ReadingActivity.decode(row.activityJson)
+                    val expected = if (fresh) days else ReadingActivity(days.days + current.days +
+                        ("2026-12-02" to ReadingDay(100.0, 8)))
+                    assertEquals(expected, actual)
+                    assertEquals(book.locatorJson, marks.single { it.bookId == row.id }.locatorJson)
+                    assertEquals("笔记-${book.id}", notes.single { it.bookId == row.id }.noteText)
+                    assertTrue(PublicationIntegrity.isUnchanged(originals[index]))
+                    logVault("JOIN-READ $tag ${book.id} pass=$pass progress=${row.lastReadProgress} total=${row.totalReadingSeconds} days=${actual.days.size} marks=1 notes=1 unchanged=true")
+                }
+            }
+        }
+    }
+
+    @Test fun pruningProtectsBookLookupCountWithTheSameEncounter() = runBlocking<Unit> {
+        val independent = side("independent")
+        val other = independent.repository.recordLookup(word("月", null), favorite = true)
+        independent.database.learningDao().upsertWord(other.copy(lookupCount = 10,
+            createdAtEpochMillis = baseTime + 100_000, lastLookedUpAtEpochMillis = baseTime + 109_000))
+        val independentArchive = snapshot(independent, setOf(LibraryBackupScope.LEARNING))
+        val book = BookEntity(id = "one", title = "月", author = null, language = "ja", publicationFileName = "moon.epub",
+            coverFileName = null, fingerprint = "moon-file", fileSize = 0, publicationLastModified = 1,
+            importedAtEpochMillis = 1, lastOpenedAtEpochMillis = null, locatorJson = null, preferencesJson = null)
+        for (same in listOf(false, true)) {
+            val tag = if (same) "linked-same" else "linked-less"
+            val source = vault(File(root, tag))
+            source.database.bookDao().insert(book)
+            val word = source.repository.recordLookup(word("月", null), book.id, book.title, favorite = true)
+            val dao = source.database.learningDao()
+            dao.upsertWord(word.copy(lookupCount = 1, createdAtEpochMillis = baseTime, lastLookedUpAtEpochMillis = baseTime))
+            source.repository.recordEncounter(word.lookupKey, EncounterInput(book.id, book.title, "月だ。", null))
+            val place = dao.allEncounters().single()
+            source.service.restore(Uri.fromFile(independentArchive))
+            val linked = dao.allWords().single()
+            assertEquals(11, linked.lookupCount)
+            assertEquals(book.id, linked.sourceBookId)
+            val pair = retainedHistory(tag, source, same) {
+                // Nothing else, including the interval and the encounter, changes.
+                if (!same) dao.upsertWord(linked.copy(lookupCount = 1))
+                source
+            }
+            val target = side("to-$tag")
+            target.database.bookDao().insert(book.copy(id = "new"))
+            val saved = target.database.learningDao()
+            for ((step, file) in listOf(pair.second, if (same) pair.second else pair.first, pair.second).withIndex()) {
+                target.service.restore(Uri.fromFile(file))
+                val result = saved.allWords().single()
+                assertEquals("new", result.sourceBookId)
+                assertEquals(if (!same && step == 0) 1 else 11, result.lookupCount)
+                assertTrue(result.isInHistory)
+                val kept = saved.allEncounters().single()
+                assertEquals(place.id, kept.id)
+                assertEquals("new", kept.bookId)
+                assertEquals(1, kept.seenCount)
+                logVault("JOIN-BOOK $tag step=$step count=${result.lookupCount} places=1")
+            }
+        }
+    }
+
+    @Test fun restoreLookupSnapshotsInBothOrdersAndRepeat() = runBlocking<Unit> {
+        val source = side("snapshots")
+        val word = source.repository.recordLookup(word("月", null), favorite = true)
+        val files = listOf(1, 10, 12).associateWith { count ->
+            source.database.learningDao().upsertWord(word.copy(lookupCount = count, createdAtEpochMillis = baseTime,
+                lastLookedUpAtEpochMillis = baseTime + (count - 1) * 1000L))
+            snapshot(source, setOf(LibraryBackupScope.LEARNING))
+        }
+        for (order in listOf(listOf(1, 10, 12), listOf(12, 10, 1))) {
+            val tag = if (order.first() == 1) "forward" else "reverse"
+            val target = side(tag)
+            var expected = 0
+            for ((step, count) in (order + order).withIndex()) {
+                target.service.restore(Uri.fromFile(files.getValue(count)))
+                expected = maxOf(expected, count)
+                val saved = target.database.learningDao().allWords().single()
+                assertEquals(word.lookupKey, saved.lookupKey)
+                assertEquals(expected, saved.lookupCount)
+                assertEquals(baseTime, saved.createdAtEpochMillis)
+                assertEquals(baseTime + (expected - 1) * 1000L, saved.lastLookedUpAtEpochMillis)
+                assertTrue(saved.isInHistory)
+                logVault("JOIN-LOOKUP $tag step=$step input=$count count=${saved.lookupCount} last=${(saved.lastLookedUpAtEpochMillis - baseTime) / 1000}")
+            }
+        }
+        // A different start inside the local interval cannot be summed or treated as the same history.
+        val ambiguous = side("ambiguous")
+        ambiguous.database.learningDao().upsertWord(word.copy(lookupCount = 4, createdAtEpochMillis = baseTime - 1000,
+            lastLookedUpAtEpochMillis = baseTime + 3000))
+        ambiguous.service.restore(Uri.fromFile(files.getValue(12)))
+        assertEquals(4, ambiguous.database.learningDao().allWords().single().lookupCount)
+        assertEquals(12, ambiguous.database.sessionDao().receipt("lookup:${word.lookupKey}:$baseTime")?.pending)
+        logVault("JOIN-OVERLAP count=4 pending=12")
+    }
+
     @Test fun pruningKeepsDailyActivityAndTotal() = runBlocking<Unit> {
         val file = publicationStore.resolvePublication("daily.epub")
         file.parentFile!!.mkdirs()
@@ -457,6 +649,52 @@ class LearningBackupRoundTripTest {
                     if (expected == null) assertNull(bytes) else assertArrayEquals(expected, bytes)
                     val hash = bytes?.let { digest(it) } ?: "none"
                     logVault("SAFE-CROP $tag bytes=${bytes?.size ?: 0} sha=$hash original=${digest(jpeg)}")
+                    if (action == "same") continue
+                    val review = if (kind == "place") {
+                        target.repository.gradeWord(dao.allWords().single().lookupKey, ReviewGrade.KNOWN, baseTime)
+                    } else {
+                        target.repository.gradeFavorite(dao.allTranslationFavorites().single().favoriteKey, ReviewGrade.KNOWN, baseTime)
+                    }
+                    checkNotNull(review)
+                    var repaired: String? = null
+                    for (pass in 1..2) {
+                        target.service.restore(Uri.fromFile(if (old) pair.second else pair.first))
+                        val current = if (kind == "place") {
+                            val place = dao.allEncounters().single()
+                            assertEquals(1, place.seenCount)
+                            assertEquals(review, WordReviewCodec.decode(dao.allWords().single().reviewJson))
+                            place.cropFileName
+                        } else {
+                            val favorite = dao.allTranslationFavorites().single()
+                            assertEquals(review, WordReviewCodec.decode(favorite.reviewJson))
+                            favorite.cropFileName
+                        }
+                        val actual = checkNotNull(target.media.read(current))
+                        assertArrayEquals(jpeg, actual)
+                        if (repaired != null) assertEquals(repaired, current)
+                        repaired = current
+                        if (!old && action == "changed") {
+                            assertTrue(current != file)
+                            assertArrayEquals(damaged, target.media.read(file))
+                        }
+                        logVault("JOIN-CROP $tag pass=$pass sha=${digest(actual)} answers=${review.answers.size}")
+                    }
+                    if (action == "changed" && old) {
+                        val red = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888)
+                        red.eraseColor(android.graphics.Color.RED)
+                        val buffer = java.io.ByteArrayOutputStream()
+                        check(red.compress(Bitmap.CompressFormat.JPEG, 90, buffer))
+                        red.recycle()
+                        val local = buffer.toByteArray()
+                        assertTrue(!jpeg.contentEquals(local))
+                        check(target.media.writeNamed(file, local))
+                        target.service.restore(Uri.fromFile(pair.first))
+                        val kept = if (kind == "place") dao.allEncounters().single().cropFileName
+                            else dao.allTranslationFavorites().single().cropFileName
+                        assertEquals(file, kept)
+                        assertArrayEquals(local, target.media.read(file))
+                        logVault("JOIN-LOCAL $kind original=${digest(jpeg)} kept=${digest(local)}")
+                    }
                 }
             }
         }

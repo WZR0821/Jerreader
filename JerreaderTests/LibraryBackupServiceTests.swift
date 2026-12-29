@@ -1813,6 +1813,153 @@ final class LibraryBackupServiceTests: XCTestCase {
         return (old, latest)
     }
 
+    func testRestoringReadingUnionsDaysWithoutRewindingTheLocator() async throws {
+        let root = temporaryDirectory(), defaults = isolatedDefaults()
+        defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let url = try await writeVerticalJapaneseEPUB(to: root.appendingPathComponent("history.epub"))
+        let sample = try await EPUBImportService(rootDirectoryURL: root).importBook(from: url, existingFingerprints: [])
+        let first = ReadingDay(seconds: 90.5, queries: 2), last = ReadingDay(seconds: 20, queries: 1)
+        let latest = try XCTUnwrap(makeLocator().readerJSONString)
+        let date = Date(timeIntervalSince1970: 1_780_000_000)
+        let old = root.appendingPathComponent("old." + LibraryBackupService.fileExtension)
+        let new = root.appendingPathComponent("new." + LibraryBackupService.fileExtension)
+        for recent in [false, true] {
+            let db = try makeContainer()
+            let book = BookRecord(title: "日历", author: "", localFileName: sample.localFileName,
+                                  coverFileName: sample.coverFileName, fileFingerprint: sample.fileFingerprint)
+            let earlier = try XCTUnwrap(Locator(href: AnyURL(string: "first.xhtml")!,
+                mediaType: .xhtml, title: "旧页", locations: .init(progression: 0.15)).readerJSONString)
+            book.lastReadLocatorJSON = recent ? latest : earlier
+            book.lastOpenedAt = date.addingTimeInterval(recent ? 100 : 0)
+            book.lastReadProgress = recent ? 0.42 : 0.15
+            book.readerFontSize = recent ? 1.25 : 1
+            book.totalReadingSeconds = recent ? 80 : 600
+            book.activityData = try JSONEncoder().encode(ReadingActivity(days: recent
+                ? ["2026-12-02": ReadingDay(seconds: 15, queries: 8), "2026-12-03": last]
+                : ["2026-12-01": first, "2026-12-02": ReadingDay(seconds: 100, queries: 3)]))
+            db.mainContext.insert(book)
+            try db.mainContext.save()
+            _ = try await LibraryBackupService(rootDirectoryURL: root, defaults: defaults)
+                .exportArchive(context: db.mainContext, to: recent ? new : old, options: .init(scopes: [.library, .reading]))
+        }
+        for forward in [true, false] {
+            let target = try makeContainer(), tag = forward ? "forward" : "reverse"
+            let service = LibraryBackupService(rootDirectoryURL: root.appendingPathComponent(tag), defaults: defaults)
+            let order = forward ? [old, new] : [new, old]
+            for (step, archive) in (order + order).enumerated() {
+                _ = try await service.importArchive(from: archive, context: target.mainContext)
+                let context = ModelContext(target)
+                let rows = try context.fetch(FetchDescriptor<BookRecord>())
+                XCTAssertEqual(rows.count, 1)
+                let book = try XCTUnwrap(rows.first)
+                XCTAssertEqual(book.fileFingerprint, sample.fileFingerprint)
+                if step == 0 { continue }
+                XCTAssertEqual(book.lastOpenedAt, date.addingTimeInterval(100))
+                XCTAssertEqual(book.lastReadLocatorJSON, latest)
+                XCTAssertEqual(book.lastReadProgress, 0.42)
+                XCTAssertEqual(book.readerFontSize, 1.25)
+                XCTAssertEqual(book.totalReadingSeconds, 600)
+                let days = ReadingActivity.decode(book.activityData).days
+                XCTAssertEqual(days, ["2026-12-01": first, "2026-12-02": ReadingDay(seconds: 100, queries: 8), "2026-12-03": last])
+                let middle = try XCTUnwrap(days["2026-12-02"])
+                print("JOIN-READ \(tag) step=\(step) total=\(book.totalReadingSeconds) progress=\(book.lastReadProgress) days=\(days.count) middle=\(middle.seconds)/\(middle.queries)")
+            }
+        }
+    }
+
+    func testPruningProtectsBookLookupCountWithTheSameEncounter() async throws {
+        let root = temporaryDirectory(), defaults = isolatedDefaults()
+        defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
+        let instant = Date(timeIntervalSince1970: 1_780_000_000)
+        let term = WordExplanation(surfaceForm: "月", lemma: nil, reading: nil, language: .japanese,
+            partOfSpeech: nil, definitions: ["月"], usageNote: nil, sentenceContext: nil)
+        let other = try makeContainer()
+        other.mainContext.insert(WordLookupRecord(explanation: term, lookupCount: 10,
+            createdAt: instant.addingTimeInterval(100), lastLookedUpAt: instant.addingTimeInterval(109), isFavorite: true))
+        try other.mainContext.save()
+        let independent = try LibraryBackupService.snapshot(context: other.mainContext, options: .init(scopes: [.learning]))
+        for equivalent in [false, true] {
+            let tag = equivalent ? "linked-same" : "linked-less"
+            let bookID = UUID()
+            let source = try makeContainer()
+            func addBook(_ db: ModelContext, _ id: UUID) {
+                db.insert(BookRecord(id: id, title: "月", author: "", localFileName: "moon.epub", fileFingerprint: "moon-file"))
+            }
+            addBook(source.mainContext, bookID)
+            let word = WordLookupRecord(explanation: term, sourceBookID: bookID, lookupCount: 1, createdAt: instant,
+                                        lastLookedUpAt: instant, isFavorite: true)
+            source.mainContext.insert(word)
+            let place = try WordEncounterStore.record(WordEncounterInput(lookupKey: word.lookupKey,
+                bookID: bookID, bookTitle: "月", sentence: "月だ。"), at: instant, in: source.mainContext)
+            try source.mainContext.save()
+            _ = try LibraryBackupService.merge(records: independent.records, scopes: [.learning], into: source.mainContext)
+            try source.mainContext.save()
+            XCTAssertEqual(word.lookupCount, 11)
+            XCTAssertEqual(word.sourceBookID, bookID)
+            let pair = try await retainedHistory(tag, root: root, source: source, redundant: equivalent) {
+                // Hold even the timestamps fixed so that only the count can protect the old copy.
+                if !equivalent { word.lookupCount = 1 }
+                try source.mainContext.save()
+                return source
+            }
+            let target = try makeContainer(), newID = UUID()
+            addBook(target.mainContext, newID)
+            try target.mainContext.save()
+            let service = LibraryBackupService(rootDirectoryURL: root.appendingPathComponent("to-" + tag), defaults: defaults)
+            for (step, file) in [pair.newest, equivalent ? pair.newest : pair.old, pair.newest].enumerated() {
+                _ = try await service.importArchive(from: file, context: target.mainContext)
+                let words = try target.mainContext.fetch(FetchDescriptor<WordLookupRecord>())
+                let places = try target.mainContext.fetch(FetchDescriptor<WordEncounterRecord>())
+                XCTAssertEqual(words.count, 1)
+                let saved = try XCTUnwrap(words.first)
+                XCTAssertEqual(saved.sourceBookID, newID)
+                XCTAssertEqual(saved.lookupCount, !equivalent && step == 0 ? 1 : 11)
+                XCTAssertTrue(saved.isInHistory)
+                XCTAssertEqual(places.map(\.id), [place.id])
+                XCTAssertEqual(places.first?.bookID, newID)
+                XCTAssertEqual(places.first?.seenCount, 1)
+                print("JOIN-BOOK \(tag) step=\(step) count=\(saved.lookupCount) places=\(places.count)")
+            }
+        }
+    }
+
+    func testRestoreLookupSnapshotsInBothOrdersAndRepeat() async throws {
+        let root = temporaryDirectory(), defaults = isolatedDefaults()
+        defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
+        let source = try makeContainer(), origin = Date(timeIntervalSince1970: 1_780_000_000)
+        let term = WordExplanation(surfaceForm: "moon", lemma: nil, reading: nil, language: .english,
+            partOfSpeech: nil, definitions: ["月"], usageNote: nil, sentenceContext: nil)
+        let word = WordLookupRecord(explanation: term, createdAt: origin, lastLookedUpAt: origin, isFavorite: true)
+        source.mainContext.insert(word)
+        let writer = LibraryBackupService(rootDirectoryURL: root, defaults: defaults)
+        func archive(_ count: Int) -> URL { root.appendingPathComponent("\(count)." + LibraryBackupService.fileExtension) }
+        for count in [1, 10, 12] {
+            word.lookupCount = count
+            word.lastLookedUpAt = origin.addingTimeInterval(Double(count - 1))
+            try source.mainContext.save()
+            _ = try await writer.exportArchive(context: source.mainContext, to: archive(count), options: .init(scopes: [.learning]))
+        }
+        for order in [[1, 10, 12], [12, 10, 1]] {
+            let db = try makeContainer(), tag = order[0] == 1 ? "forward" : "reverse"
+            let reader = LibraryBackupService(rootDirectoryURL: root.appendingPathComponent(tag), defaults: defaults)
+            var expected = 0
+            for (step, count) in (order + order).enumerated() {
+                _ = try await reader.importArchive(from: archive(count), context: db.mainContext)
+                let rows = try db.mainContext.fetch(FetchDescriptor<WordLookupRecord>())
+                XCTAssertEqual(rows.count, 1)
+                let saved = try XCTUnwrap(rows.first)
+                expected = max(expected, count)
+                XCTAssertEqual(saved.id, word.id)
+                XCTAssertEqual(saved.lookupCount, expected)
+                XCTAssertEqual(saved.createdAt, origin)
+                XCTAssertEqual(saved.lastLookedUpAt, origin.addingTimeInterval(Double(expected - 1)))
+                XCTAssertTrue(saved.isInHistory)
+                print("JOIN-LOOKUP \(tag) step=\(step) input=\(count) count=\(saved.lookupCount) last=\(Int(saved.lastLookedUpAt.timeIntervalSince(origin)))")
+            }
+        }
+    }
+
     func testPruningKeepsDailyActivityAndTotal() async throws {
         let root = temporaryDirectory(), defaults = isolatedDefaults()
         defer { clear(defaults); try? FileManager.default.removeItem(at: root) }
@@ -1997,6 +2144,65 @@ final class LibraryBackupServiceTests: XCTestCase {
                     XCTAssertEqual(bytes, expected)
                     let hash = bytes.map { EPUBImportService.sha256Hex($0) } ?? "none"
                     print("SAFE-CROP \(tag) bytes=\(bytes?.count ?? 0) sha=\(hash) original=\(EPUBImportService.sha256Hex(jpeg))")
+                    if action == "same" { continue }
+                    let db = target.mainContext
+                    var review = WordReviewState()
+                    review.grade(.known, at: Date(timeIntervalSince1970: 1_780_000_000))
+                    let graded = try JSONEncoder().encode(review)
+                    if kind == "place" {
+                        let word = try XCTUnwrap(db.fetch(FetchDescriptor<WordLookupRecord>()).first)
+                        word.reviewData = graded
+                    } else {
+                        let favorite = try XCTUnwrap(db.fetch(FetchDescriptor<TranslationFavoriteRecord>()).first)
+                        favorite.reviewData = graded
+                    }
+                    try db.save()
+                    var repaired: String?
+                    for pass in 1...2 {
+                        _ = try await service.importArchive(from: old ? pair.newest : pair.old, context: db)
+                        let name: String
+                        if kind == "place" {
+                            let places = try db.fetch(FetchDescriptor<WordEncounterRecord>())
+                            XCTAssertEqual(places.count, 1)
+                            XCTAssertEqual(places.first?.seenCount, 1)
+                            name = try XCTUnwrap(places.first?.cropFileName)
+                            let words = try db.fetch(FetchDescriptor<WordLookupRecord>())
+                            XCTAssertEqual(words.count, 1)
+                            XCTAssertEqual(WordReviewState.decode(words.first?.reviewData), review)
+                        } else {
+                            let favorites = try db.fetch(FetchDescriptor<TranslationFavoriteRecord>())
+                            XCTAssertEqual(favorites.count, 1)
+                            name = try XCTUnwrap(favorites.first?.cropFileName)
+                            XCTAssertEqual(WordReviewState.decode(favorites.first?.reviewData), review)
+                        }
+                        let actual = try XCTUnwrap(store.data(for: name))
+                        XCTAssertEqual(actual, jpeg)
+                        if let repaired { XCTAssertEqual(name, repaired) }
+                        repaired = name
+                        if !old && action == "changed" {
+                            XCTAssertNotEqual(name, file)
+                            XCTAssertEqual(store.data(for: file), damaged)
+                        }
+                        print("JOIN-CROP \(tag) pass=\(pass) sha=\(EPUBImportService.sha256Hex(actual)) answers=\(review.history.count)")
+                    }
+                    if action == "changed" && old {
+                        let local = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 24)).jpegData(withCompressionQuality: 0.9) {
+                            UIColor.red.setFill()
+                            $0.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
+                        }
+                        XCTAssertNotEqual(local, jpeg)
+                        try store.write(local, named: file)
+                        _ = try await service.importArchive(from: pair.old, context: db)
+                        let kept: String?
+                        if kind == "place" {
+                            kept = try db.fetch(FetchDescriptor<WordEncounterRecord>()).first?.cropFileName
+                        } else {
+                            kept = try db.fetch(FetchDescriptor<TranslationFavoriteRecord>()).first?.cropFileName
+                        }
+                        XCTAssertEqual(kept, file)
+                        XCTAssertEqual(store.data(for: file), local)
+                        print("JOIN-LOCAL \(kind) original=\(EPUBImportService.sha256Hex(jpeg)) kept=\(EPUBImportService.sha256Hex(local))")
+                    }
                 }
             }
         }
