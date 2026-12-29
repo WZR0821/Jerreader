@@ -50,6 +50,12 @@ interface BookDao {
         progress: Double
     )
 
+    @Query("""UPDATE books SET activityJson = :activity, totalReadingSeconds = :total,
+              locatorJson = :locator, lastReadProgress = :progress, lastOpenedAtEpochMillis = :opened,
+              preferencesJson = :preferences WHERE id = :id""")
+    suspend fun restoreReading(id: String, activity: String?, total: Double,
+        locator: String?, progress: Double, opened: Long?, preferences: String?)
+
     @Query("UPDATE books SET activityJson = :json WHERE id = :id")
     suspend fun updateActivity(id: String, json: String)
 

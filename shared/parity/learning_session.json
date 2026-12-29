@@ -43,6 +43,10 @@
     {"surface":"猫","lemma":"猫","reading":" ","showReading":false,"translation":null,"meanings":["猫"],"showTranslation":false}
   ],
   "restore": [
+    {"local":1, "incoming":10, "already":0, "independent":false, "sameHistory":true, "expected":10},
+    {"local":10, "incoming":12, "already":0, "independent":false, "sameHistory":true, "expected":12},
+    {"local":12, "incoming":1, "already":0, "independent":false, "sameHistory":true, "expected":12},
+    {"local":12, "incoming":12, "already":0, "independent":false, "sameHistory":true, "expected":12},
     {"local":2, "incoming":3, "already":0, "independent":true, "expected":5},
     {"local":5, "incoming":3, "already":3, "independent":false, "expected":5},
     {"local":6, "incoming":3, "already":3, "independent":false, "expected":6},

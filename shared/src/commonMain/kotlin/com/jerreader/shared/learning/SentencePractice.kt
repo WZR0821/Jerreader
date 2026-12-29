@@ -67,7 +67,8 @@ object LearningSessionRules {
     fun admits(book: String?, origin: String?, batch: Boolean) =
         !batch && (book == null || (book.isNotEmpty() && book == origin))
 
-    fun restored(local: Int, incoming: Int, already: Int, independent: Boolean): Int {
+    fun restored(local: Int, incoming: Int, already: Int, independent: Boolean, sameHistory: Boolean = false): Int {
+        if (sameHistory) return maxOf(local, incoming)
         if (!independent || incoming <= already || already < 0) return local
         val sum = local.toLong() + incoming - already
         return if (sum > Int.MAX_VALUE) local else sum.toInt()

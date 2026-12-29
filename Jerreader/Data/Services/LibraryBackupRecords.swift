@@ -591,18 +591,25 @@ extension LibraryBackupService {
         scopes: Set<LibraryBackupScope>,
         into context: ModelContext
     ) throws -> LibraryBackupSummary {
-        var cropFiles = Set<String>()
-        return try merge(records: records, scopes: scopes, into: context, cropFiles: &cropFiles)
+        var cropFiles = [CropRestore]()
+        let result = try merge(records: records, scopes: scopes, into: context, cropFiles: &cropFiles)
+        for crop in cropFiles where crop.local == nil { crop.attach(crop.name) }
+        return result
     }
 
-    /// `cropFiles` collects the crop files the inserted records refer to, for
-    /// the caller to copy out of the archive (2.7.0 §2.6).
+    // Attach the image only to the favorite or encounter that requested it.
+    struct CropRestore {
+        let name: String
+        let local: String?
+        let attach: @MainActor (String) -> Void
+    }
+
     @MainActor
     static func merge(
         records: BackupRecords,
         scopes: Set<LibraryBackupScope>,
         into context: ModelContext,
-        cropFiles: inout Set<String>
+        cropFiles: inout [CropRestore]
     ) throws -> LibraryBackupSummary {
         var restored = LibraryBackupSummary()
         var existingBooks = try context.fetch(FetchDescriptor<BookRecord>())
@@ -643,11 +650,27 @@ extension LibraryBackupService {
             bookIDMap[book.id] = record.id
             bookTitleMap[book.id] = record.title
 
-            if scopes.contains(.reading),
-               shouldRestoreReading(from: book, over: record)
-            {
-                applyReading(from: book, to: record)
-                restoredBookIDs.insert(record.id)
+            if scopes.contains(.reading) {
+                if shouldRestoreReading(from: book, over: record) {
+                    applyReading(from: book, to: record)
+                    restoredBookIDs.insert(record.id)
+                }
+                // A newer locator need not carry the whole reading history.
+                let current = ReadingActivity.decode(record.activityData)
+                var merged = current
+                for (day, saved) in ReadingActivity.decode(book.activityData).days {
+                    let local = current.days[day] ?? ReadingDay()
+                    merged.days[day] = ReadingDay(seconds: max(local.seconds, saved.seconds, 0),
+                                                  queries: max(local.queries, saved.queries, 0))
+                }
+                if merged != current {
+                    record.activityData = try JSONEncoder().encode(merged)
+                    restoredBookIDs.insert(record.id)
+                }
+                if book.totalReadingSeconds > record.totalReadingSeconds {
+                    record.totalReadingSeconds = book.totalReadingSeconds
+                    restoredBookIDs.insert(record.id)
+                }
             }
         }
         restored.books = restoredBookIDs.count
@@ -780,6 +803,9 @@ extension LibraryBackupService {
             }
             favoriteRemap[item.favoriteKey] = key
             if let current = favoriteKeys[key] {
+                if let name = item.cropFileName, LearningMediaStore.isValid(name) {
+                    cropFiles.append(CropRestore(name: name, local: current.cropFileName) { current.cropFileName = $0 })
+                }
                 current.reviewData = try restoredReview("sentence|" + key, current.reviewData, item.reviewData)
                 continue
             }
@@ -808,8 +834,7 @@ extension LibraryBackupService {
             favoriteRecord.pageIndex = item.pageIndex
             favoriteRecord.regionJSON = item.regionJSON
             if let crop = item.cropFileName, LearningMediaStore.isValid(crop) {
-                favoriteRecord.cropFileName = crop
-                cropFiles.insert(crop)
+                cropFiles.append(CropRestore(name: crop, local: nil) { favoriteRecord.cropFileName = $0 })
             }
             favoriteKeys[key] = favoriteRecord
             context.insert(favoriteRecord)
@@ -828,7 +853,12 @@ extension LibraryBackupService {
         for item in records.words {
             if let current = wordsByKey[item.lookupKey] {
                 current.reviewData = try restoredReview("word|" + current.lookupKey, current.reviewData, item.reviewData)
-                if current.id != item.id, item.lookupCount > 0, current.isInHistory, item.isInHistory,
+                if current.id == item.id, item.lookupCount > 0, item.createdAt <= item.lastLookedUpAt {
+                    current.lookupCount = LearningSessionRules.restored(current.lookupCount, item.lookupCount, 0, false,
+                                                                        sameHistory: true)
+                    current.createdAt = min(current.createdAt, item.createdAt)
+                    current.lastLookedUpAt = max(current.lastLookedUpAt, item.lastLookedUpAt)
+                } else if current.id != item.id, item.lookupCount > 0, current.isInHistory, item.isInHistory,
                    context.container.schema.entities.contains(where: { $0.name == "LearningReceipt" }) {
                     let key = "lookup:" + item.id.uuidString
                     let receipt = receipts[key] ?? LearningReceipt(key: key)
@@ -911,6 +941,9 @@ extension LibraryBackupService {
                 sentence: item.sentence
             )
             if let same = encountersByKey[key] {
+                if let name = item.cropFileName, LearningMediaStore.isValid(name) {
+                    cropFiles.append(CropRestore(name: name, local: same.cropFileName) { same.cropFileName = $0 })
+                }
                 // The same backup restored again changes nothing.
                 guard existingEncounterIDs.insert(item.id).inserted else { continue }
                 let receiptKey = "encounter:" + item.id.uuidString
@@ -937,10 +970,6 @@ extension LibraryBackupService {
                 if same.surface == nil { same.surface = item.surface }
                 if same.locatorJSON == nil { same.locatorJSON = item.locatorJSON }
                 if same.regionJSON == nil { same.regionJSON = item.regionJSON }
-                if same.cropFileName == nil, let crop = item.cropFileName, LearningMediaStore.isValid(crop) {
-                    same.cropFileName = crop
-                    cropFiles.insert(crop)
-                }
                 continue
             }
             guard perWord[item.lookupKey, default: 0] < WordEncounterRules.cap,
@@ -965,8 +994,7 @@ extension LibraryBackupService {
             record.lastSeenAt = item.lastSeenAt
             record.seenCount = max(item.seenCount, 1)
             if let crop = item.cropFileName, LearningMediaStore.isValid(crop) {
-                record.cropFileName = crop
-                cropFiles.insert(crop)
+                cropFiles.append(CropRestore(name: crop, local: nil) { record.cropFileName = $0 })
             }
             context.insert(record)
             encountersByKey[key] = record
@@ -1189,8 +1217,9 @@ extension LibraryBackupService {
         from backup: BackupBook,
         over current: BookRecord
     ) -> Bool {
-        guard current.lastReadLocatorJSON != nil || backup.lastReadLocatorJSON != nil else {
-            return backup.totalReadingSeconds > current.totalReadingSeconds
+        guard backup.lastReadLocatorJSON != nil else {
+            return current.lastReadLocatorJSON == nil && backup.totalReadingSeconds > current.totalReadingSeconds &&
+                (backup.lastOpenedAt ?? .distantPast) >= (current.lastOpenedAt ?? .distantPast)
         }
         let backupDate = backup.lastOpenedAt ?? backup.importedAt
         let currentDate = current.lastOpenedAt ?? .distantPast
@@ -1204,8 +1233,6 @@ extension LibraryBackupService {
         record.lastOpenedAt = book.lastOpenedAt
         record.lastReadLocatorJSON = book.lastReadLocatorJSON
         record.lastReadProgress = min(max(book.lastReadProgress, 0), 1)
-        record.totalReadingSeconds = max(book.totalReadingSeconds, 0)
-        record.activityData = book.activityData ?? record.activityData
         record.readerFontSize = book.readerFontSize
         record.readerTheme = book.readerTheme
         record.readerScrollEnabled = book.readerScrollEnabled

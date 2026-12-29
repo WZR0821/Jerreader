@@ -400,6 +400,24 @@
       "canDelete": [0]
     },
     {
+      "name": "same book and encounter do not cover a shorter lookup history",
+      "kept": [{"lookup:word:book-A:10:visible": {"count": 1, "last": 20}}],
+      "candidatesOldestFirst": [{"lookup:word:book-A:10:visible": {"count": 11, "last": 20}}],
+      "canDelete": []
+    },
+    {
+      "name": "equal book lookup history permits pruning",
+      "kept": [{"lookup:word:book-A:10:visible": {"count": 11, "last": 20}}],
+      "candidatesOldestFirst": [{"lookup:word:book-A:10:visible": {"count": 11, "last": 20}}],
+      "canDelete": [0]
+    },
+    {
+      "name": "daily activity alone cannot cover a saved reading position",
+      "kept": [{"activity:A": {"total": 600}}],
+      "candidatesOldestFirst": [{"activity:A": {"total": 600, "positionAt": 10}}],
+      "canDelete": []
+    },
+    {
       "name": "one lookup cannot replace ten",
       "kept": [{"lookup:word:10:visible": {"count": 1, "last": 20}}],
       "candidatesOldestFirst": [{"lookup:word:10:visible": {"count": 10, "last": 20}}],

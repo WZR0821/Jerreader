@@ -1,6 +1,7 @@
 package com.jerreader.android.backup
 
 import androidx.core.net.toUri
+import android.graphics.BitmapFactory
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
@@ -300,10 +301,19 @@ class LibraryBackupService(
         fun activity(fingerprint: String, raw: String?, total: Double = 0.0) {
             if (raw.isNullOrBlank() && total <= 0) return
             val values = counters.getOrPut("activity:$fingerprint") { mutableMapOf() }
-            if (total > 0) values["total"] = total
+            if (total > 0) values["total"] = maxOf(values["total"] ?: 0.0, total)
             for ((day, row) in ReadingActivity.decode(raw).days) {
                 if (row.seconds > 0) values["$day:s"] = maxOf(values["$day:s"] ?: 0.0, row.seconds)
                 if (row.queries > 0) values["$day:q"] = maxOf(values["$day:q"] ?: 0.0, row.queries.toDouble())
+            }
+        }
+        fun position(row: JSONObject) {
+            val fingerprint = row.getString("fingerprint")
+            val time = row.optLong("lastOpenedAtEpochMillis").toDouble()
+            for ((field, key) in listOf("locatorJson" to "positionAt", "preferencesJson" to "layoutAt")) {
+                if (row.optStringOrNull(field).isNullOrBlank()) continue
+                val values = counters.getOrPut("activity:$fingerprint") { mutableMapOf() }
+                values[key] = maxOf(values[key] ?: 0.0, time)
             }
         }
         fun cropHash(row: JSONObject) = row.optStringOrNull("cropFileName")?.let { files[DIRECTORY_LEARNING_MEDIA + it] }
@@ -323,6 +333,7 @@ class LibraryBackupService(
                 }
                 reference(book.id, book.fingerprint)
                 result.add("book:" + book.fingerprint)
+                if (LibraryBackupScope.READING in scopes) position(readingJson(book))
                 activity(book.fingerprint, book.activityJson, book.totalReadingSeconds)
             }
         }
@@ -336,23 +347,21 @@ class LibraryBackupService(
                     note.noteText, note.geometryJson)
             }
             for (row in reading.optJSONArray("activity").toObjectList()) {
-                if (!row.optStringOrNull("activityJson").isNullOrBlank()) {
-                    val fingerprint = row.getString("fingerprint")
-                    result.add("progress:$fingerprint")
-                    activity(fingerprint, row.getString("activityJson"))
-                }
+                val fingerprint = row.getString("fingerprint")
+                val daily = row.optStringOrNull("activityJson")
+                if (!daily.isNullOrBlank()) result.add("progress:$fingerprint")
+                activity(fingerprint, daily, row.optDouble("totalReadingSeconds", 0.0))
+                position(row)
             }
         }
         if (LibraryBackupScope.LEARNING in scopes) {
             val learning = records.getValue(ENTRY_LEARNING)
             for (word in learning.rows("words").map(::wordEntity)) {
                 val key = include("word", word.sourceBookId, word.lookupKey, word.surfaceForm, word.isFavorite.toString())
-                if (word.sourceBookId == null) {
-                    // Android lookup receipts identify a history by its key and start time.
-                    val history = "lookup:$key:${word.createdAtEpochMillis}:${word.isInHistory}"
-                    counters[history] = mutableMapOf("count" to word.lookupCount.toDouble(),
-                        "last" to word.lastLookedUpAtEpochMillis.toDouble())
-                }
+                // Android lookup receipts identify a history by its key and start time.
+                val history = "lookup:$key:${word.createdAtEpochMillis}:${word.isInHistory}"
+                counters[history] = mutableMapOf("count" to word.lookupCount.toDouble(),
+                    "last" to word.lastLookedUpAtEpochMillis.toDouble())
                 review(word.reviewJson, "word:" + word.lookupKey, word.sourceBookId)
             }
             for (row in learning.rows("favorites")) {
@@ -529,9 +538,8 @@ class LibraryBackupService(
             zip.writeJson(
                 ENTRY_READING,
                 JSONObject()
-                    .put("bookRefs", bookRefs).put("activity", JSONArray(database.bookDao().allBooks().map { book ->
-                        JSONObject().put("fingerprint", book.fingerprint).put("activityJson", book.activityJson)
-                    }))
+                    .put("bookRefs", bookRefs)
+                    .put("activity", JSONArray(database.bookDao().allBooks().map(::readingJson)))
                     .put("bookmarks", JSONArray(dao.allBookmarks().map(::bookmarkJson)))
                     .put("annotations", JSONArray(dao.allAnnotations().map(::annotationJson)))
             )
@@ -666,6 +674,22 @@ class LibraryBackupService(
     }
 
     // MARK: - Reading
+
+    private fun readableCrop(file: File): Boolean {
+        if (!file.isFile) return false
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / inSampleSize > 640) {
+                inSampleSize *= 2
+            }
+        }
+        val decoded = BitmapFactory.decodeFile(file.path, options) ?: return false
+        decoded.recycle()
+        return true
+    }
 
     private suspend fun readArchive(stream: InputStream, inheritDirectory: Boolean): RestoreResult {
         var manifestSeen = false
@@ -849,8 +873,14 @@ class LibraryBackupService(
                             val data = review("word|" + row.lookupKey, existing?.reviewJson, row.reviewJson)
                             if (existing != null) {
                                 var merged = existing.copy(reviewJson = data ?: existing.reviewJson)
-                                // Old Android rows have no UUID. A matching start time is not evidence of a separate history.
-                                if (existing.isInHistory && row.isInHistory && row.lookupCount > 0) {
+                                // Android has no lookup UUID. A matching key and valid start identify a snapshot.
+                                if (row.createdAtEpochMillis == existing.createdAtEpochMillis && row.lookupCount > 0 &&
+                                    row.createdAtEpochMillis in 1..row.lastLookedUpAtEpochMillis) {
+                                    merged = merged.copy(
+                                        lookupCount = com.jerreader.shared.learning.LearningSessionRules.restored(
+                                            existing.lookupCount, row.lookupCount, 0, false, sameHistory = true),
+                                        lastLookedUpAtEpochMillis = maxOf(existing.lastLookedUpAtEpochMillis, row.lastLookedUpAtEpochMillis))
+                                } else if (existing.isInHistory && row.isInHistory && row.lookupCount > 0) {
                                     val key = "lookup:" + row.lookupKey + ":" + row.createdAtEpochMillis
                                     val prior = ledger.receipt(key)
                                     val applied = prior?.applied ?: 0
@@ -901,16 +931,43 @@ class LibraryBackupService(
                     fun withCrop(name: String?) = name?.takeIf { stagedMedia.containsKey(it) }
                     val checkedFavorites = favoriteRows.map { it.copy(cropFileName = withCrop(it.cropFileName)) }
                     val checkedEncounters = encounterRows.map { it.copy(cropFileName = withCrop(it.cropFileName)) }
+                    val copied = mutableMapOf<String, String>()
+                    fun restoreCrop(local: String?, name: String?): String? {
+                        val source = stagedMedia[name ?: return local] ?: return local
+                        val store = learningMedia ?: return local
+                        val current = store.file(local)
+                        if (current != null && (readableCrop(current) || !readableCrop(source))) return local
+                        copied[name]?.let { return it }
+                        var target = store.file(name) ?: return local
+                        if (target.exists()) {
+                            if (target.isFile && target.length() == source.length() &&
+                                PublicationIntegrity.capture(target).sha256 == PublicationIntegrity.capture(source).sha256) return name
+                            // Keep the original file intact, even if it is corrupt or referenced by another row.
+                            target = store.file(java.util.UUID.randomUUID().toString() + ".jpg") ?: return local
+                        }
+                        target.parentFile?.mkdirs()
+                        check(target.createNewFile())
+                        createdFiles.add(target)
+                        source.inputStream().use { input -> target.outputStream().use { input.copyTo(it) } }
+                        copied[name] = target.name
+                        return target.name
+                    }
                     val insertedWords = dao
                         .insertWordsIgnoringExisting(wordRows)
                         .count { it >= 0 }
                     val favoriteResults = dao.insertTranslationFavoritesIgnoringExisting(checkedFavorites)
                     val insertedFavorites = favoriteResults.count { it >= 0 }
+                    checkedFavorites.forEachIndexed { i, incoming ->
+                        if (incoming.cropFileName == null) return@forEachIndexed
+                        val saved = dao.translationFavorite(incoming.favoriteKey) ?: return@forEachIndexed
+                        val localName = if (favoriteResults[i] >= 0) null else saved.cropFileName
+                        val crop = restoreCrop(localName, incoming.cropFileName)
+                        if (crop != saved.cropFileName) dao.upsertTranslationFavorite(saved.copy(cropFileName = crop))
+                    }
                     // The keys were worked out again for the ids the books have here; places that now
                     // share one key become one (counts added, times widened, empty fields filled), and
                     // one already in the database takes the archive's in the same way (spec 7.1.5).
                     var insertedEncounters = 0
-                    val encounterCrops = mutableListOf<String>()
                     checkedEncounters.distinctBy { it.id }.sortedBy { it.firstSeenAtEpochMillis }.forEach { incoming ->
                         val existing = dao.encounterByKey(incoming.encounterKey)
                         val key = "encounter:" + incoming.id
@@ -919,7 +976,6 @@ class LibraryBackupService(
                         if (existing == null) {
                             if (dao.insertEncountersIgnoringExisting(listOf(incoming)).first() >= 0) {
                                 insertedEncounters++
-                                incoming.cropFileName?.let(encounterCrops::add)
                                 ledger.remember(com.jerreader.android.data.LearningReceipt(key, count))
                             }
                         } else if (existing.id != incoming.id && count > (prior?.applied ?: 0)) {
@@ -935,10 +991,15 @@ class LibraryBackupService(
                                 dao.upsertEncounter(mergeEncounters(existing, incoming).copy(seenCount = total))
                                 ledger.remember(com.jerreader.android.data.LearningReceipt(key, count))
                                 insertedEncounters++
-                                if (existing.cropFileName == null) incoming.cropFileName?.let(encounterCrops::add)
                             } else if (prior == null || prior.pending < count) {
                                 ledger.remember(com.jerreader.android.data.LearningReceipt(key, applied, count))
                             }
+                        }
+                        // The same encounter can need an image even when its count is already complete.
+                        if (incoming.cropFileName != null) {
+                            val saved = dao.encounterByKey(incoming.encounterKey) ?: return@forEach
+                            val crop = restoreCrop(existing?.cropFileName, incoming.cropFileName)
+                            if (crop != saved.cropFileName) dao.upsertEncounter(saved.copy(cropFileName = crop))
                         }
                     }
                     // 2.10.0: the learning-AI arrays, when the archive has them (an older one has none).
@@ -950,21 +1011,6 @@ class LibraryBackupService(
                     encounterCount = insertedEncounters
                     skipped += (wordRows.size - insertedWords) +
                         (favoriteRows.size - insertedFavorites) + maxOf(0, encounterRows.size - insertedEncounters)
-                    // Copy the crops of the rows that went in; a crop already here is left alone.
-                    val store = learningMedia
-                    if (store != null) {
-                        val inserted = checkedFavorites.filterIndexed { i, _ -> favoriteResults[i] >= 0 }.mapNotNull { it.cropFileName } +
-                            encounterCrops
-                        inserted.distinct().forEach { name ->
-                            val target = store.file(name) ?: return@forEach
-                            val source = stagedMedia[name] ?: return@forEach
-                            if (!target.exists()) {
-                                target.parentFile?.mkdirs()
-                                createdFiles.add(target)
-                                source.copyTo(target, overwrite = false)
-                            }
-                        }
-                    }
                 }
                 if (pendingBooks.isNotEmpty()) {
                     val existing = database.bookDao().allBooks()
@@ -1029,16 +1075,44 @@ class LibraryBackupService(
                     books = inserted
                     skipped += pendingBooks.size - inserted
                 }
-                for (item in pendingActivity) {
-                    val book = database.bookDao().findByFingerprint(item.optString("fingerprint")) ?: continue
+                // Older full backups kept location, layout and lifetime totals only in books.json.
+                // Preserve local progress independently of the daily max merge, in the same transaction.
+                val updated = mutableSetOf<String>()
+                val bookDao = database.bookDao()
+                suspend fun restoreReading(item: JSONObject) {
+                    val book = bookDao.findByFingerprint(item.getString("fingerprint")) ?: return
                     val current = ReadingActivity.decode(book.activityJson).days
                     val saved = ReadingActivity.decode(item.optStringOrNull("activityJson")).days
                     val merged = (current.keys + saved.keys).associateWith { day ->
                         ReadingDay(maxOf(current[day]?.seconds ?: 0.0, saved[day]?.seconds ?: 0.0),
                             maxOf(current[day]?.queries ?: 0, saved[day]?.queries ?: 0))
                     }
-                    database.bookDao().updateActivity(book.id, ReadingActivity(merged).encode())
+                    val total = maxOf(book.totalReadingSeconds, item.optDouble("totalReadingSeconds", 0.0)
+                        .takeIf { it.isFinite() } ?: 0.0)
+                    val opened = item.optLong("lastOpenedAtEpochMillis").takeIf { it > 0 }
+                    val newer = (opened ?: 0) > (book.lastOpenedAtEpochMillis ?: 0)
+                    val locator = item.optStringOrNull("locatorJson")?.takeIf { it.isNotBlank() &&
+                        (book.locatorJson.isNullOrBlank() || newer) }
+                    val layout = item.optStringOrNull("preferencesJson")?.takeIf { it.isNotBlank() &&
+                        (book.preferencesJson.isNullOrBlank() || newer) }
+                    if (merged == current && total == book.totalReadingSeconds && locator == null && layout == null) return
+                    val progress = if (locator == null) book.lastReadProgress else
+                        item.optDouble("lastReadProgress", book.lastReadProgress).coerceIn(0.0, 1.0)
+                    bookDao.restoreReading(book.id, if (merged == current) book.activityJson else ReadingActivity(merged).encode(),
+                        total, locator ?: book.locatorJson, progress,
+                        if (locator != null && newer) opened else book.lastOpenedAtEpochMillis, layout ?: book.preferencesJson)
+                    if (book.fingerprint in byFingerprint) updated.add(book.fingerprint)
                 }
+                for (book in pendingBooks) {
+                    if (book.fingerprint !in byFingerprint) continue
+                    val row = if (pendingReading != null) readingJson(book) else JSONObject()
+                        .put("fingerprint", book.fingerprint).put("activityJson", book.activityJson)
+                        .put("totalReadingSeconds", book.totalReadingSeconds)
+                    restoreReading(row)
+                }
+                for (item in pendingActivity) restoreReading(item)
+                books += updated.size
+                skipped -= pendingBooks.count { it.fingerprint in updated }
                 pendingSettings?.let { applySettings(it); restoredSettings = true }
             }
             committed = true
@@ -1265,6 +1339,15 @@ internal fun parseBackupProfile(manifest: JSONObject): LibraryBackupProfile? {
 }
 
 // MARK: - Row mapping
+
+private fun readingJson(book: BookEntity) = JSONObject()
+    .put("fingerprint", book.fingerprint)
+    .put("activityJson", book.activityJson)
+    .put("totalReadingSeconds", book.totalReadingSeconds)
+    .put("lastOpenedAtEpochMillis", book.lastOpenedAtEpochMillis)
+    .put("locatorJson", book.locatorJson)
+    .put("lastReadProgress", book.lastReadProgress)
+    .put("preferencesJson", book.preferencesJson)
 
 private fun bookJson(book: BookEntity) = JSONObject()
     .put("activityJson", book.activityJson)

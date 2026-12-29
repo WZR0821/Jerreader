@@ -750,31 +750,15 @@ struct LibraryBackupService: @unchecked Sendable {
                 }
             }
 
-            var cropFiles = Set<String>()
+            var cropFiles = [CropRestore]()
             let restored = try Self.merge(
                 records: records,
                 scopes: scopes,
                 into: context,
                 cropFiles: &cropFiles
             )
-            // The crops the new records refer to; one that cannot be copied
-            // only loses its picture.
-            let missingCrops = await restoreLearningMedia(
-                cropFiles,
-                from: inspected.archive,
-                stagingRoot: stagingRoot,
-                movedURLs: &movedURLs
-            )
-            if !missingCrops.isEmpty {
-                for record in try context.fetch(FetchDescriptor<WordEncounterRecord>())
-                where record.cropFileName.map(missingCrops.contains) == true {
-                    record.cropFileName = nil
-                }
-                for record in try context.fetch(FetchDescriptor<TranslationFavoriteRecord>())
-                where record.cropFileName.map(missingCrops.contains) == true {
-                    record.cropFileName = nil
-                }
-            }
+            await restoreLearningMedia(cropFiles, from: inspected.archive,
+                                       stagingRoot: stagingRoot, movedURLs: &movedURLs)
             // No suspension between the final identity check, switching the
             // shelf references and saving. A failed save removes only our copies.
             try Task.checkCancellation()
@@ -968,10 +952,8 @@ struct LibraryBackupService: @unchecked Sendable {
         }
         for word in records.words {
             let key = try include("word", [word.lookupKey, word.surfaceForm, String(word.isFavorite)], book: word.sourceBookID)
-            if word.sourceBookID == nil {
-                let history = "lookup:\(key):\(word.id):\(word.createdAt.timeIntervalSince1970):\(word.isInHistory)"
-                counters[history] = ["count": Double(word.lookupCount), "last": word.lastLookedUpAt.timeIntervalSince1970]
-            }
+            let history = "lookup:\(key):\(word.id):\(word.createdAt.timeIntervalSince1970):\(word.isInHistory)"
+            counters[history] = ["count": Double(word.lookupCount), "last": word.lastLookedUpAt.timeIntervalSince1970]
             try review(word.reviewData, card: "word:" + word.lookupKey, book: word.sourceBookID)
         }
         for item in records.favorites {
@@ -1174,19 +1156,33 @@ struct LibraryBackupService: @unchecked Sendable {
         return PendingRepair(copy: copy, current: current, staged: staged, version: version)
     }
 
-    /// Copies crop files from the archive into the learning media directory.
-    /// Returns the names that could not be copied.
+    private func readableCrop(_ url: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return false }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: LearningMediaStore.maximumSide,
+                                        kCGImageSourceShouldCacheImmediately: true]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) != nil &&
+            CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
+    }
+
+    @MainActor
     private func restoreLearningMedia(
-        _ names: Set<String>,
+        _ requests: [CropRestore],
         from archive: Archive,
         stagingRoot: URL,
         movedURLs: inout [URL]
-    ) async -> Set<String> {
-        var missing = Set<String>()
-        for name in names.sorted() {
-            guard LearningMediaStore.isValid(name) else { missing.insert(name); continue }
-            if fileManager.fileExists(atPath: media.url(for: name).path) { continue }
+    ) async {
+        var restored = [String: String]()
+        for request in requests {
+            let name = request.name
+            let local = request.local.flatMap { LearningMediaStore.isValid($0) ? media.url(for: $0) : nil }
+            if let local, readableCrop(local) { continue }
+            if let saved = restored[name] {
+                if local == nil || readableCrop(media.url(for: saved)) { request.attach(saved) }
+                continue
+            }
             let staged = stagingRoot.appendingPathComponent("media-" + name, isDirectory: false)
+            defer { try? fileManager.removeItem(at: staged) }
             do {
                 try await extractValidated(
                     path: Self.learningMediaPrefix + name,
@@ -1196,15 +1192,23 @@ struct LibraryBackupService: @unchecked Sendable {
                     expectedSHA256: nil,
                     expectedSize: nil
                 )
-                try fileManager.createDirectory(at: media.directory, withIntermediateDirectories: true)
-                try fileManager.moveItem(at: staged, to: media.url(for: name))
-                movedURLs.append(media.url(for: name))
+                if local != nil && !readableCrop(staged) { continue }
+                // Never overwrite another record's file. Rollback removes only newly created copies.
+                let target = media.url(for: name)
+                var saved = name
+                if !fileManager.contentsEqual(atPath: target.path, andPath: staged.path) {
+                    if fileManager.fileExists(atPath: target.path) { saved = UUID().uuidString + ".jpg" }
+                    try fileManager.createDirectory(at: media.directory, withIntermediateDirectories: true)
+                    try fileManager.moveItem(at: staged, to: media.url(for: saved))
+                    movedURLs.append(media.url(for: saved))
+                }
+                restored[name] = saved
+                request.attach(saved)
             } catch {
-                try? fileManager.removeItem(at: staged)
-                missing.insert(name)
+                // Missing optional media must not detach an existing image or abort the other records.
+                continue
             }
         }
-        return missing
     }
 
     /// Merges the archive's comic records into the books they belong to,
