@@ -855,6 +855,14 @@ struct ParityFixtureTests {
             struct Scope: Decodable { let book, origin: String?; let batch, allow: Bool }
             struct Sources: Decodable { let local, archive, expected: [String: Int]; let independent: Bool }
             let sources: [Sources]
+            struct Periods: Decodable {
+                let first, last: Int64
+                let sources: Int
+                let stored, merged: [[Int64]]
+                let new: [Int64]
+                let independent: Bool
+            }
+            let periods: [Periods]
             struct Restore: Decodable { let local, incoming, already, expected: Int; let independent: Bool; let sameHistory: Bool? }
             struct Today: Decodable { let reviewed, due, new, relearning, total: Int }
             struct Ratings: Decodable { let days: [String]; let known: [Bool]; let first: [Int]; let `repeat`: Int }
@@ -899,6 +907,12 @@ struct ParityFixtureTests {
         }
         for c in session.scope {
             expect(LearningSessionRules.admits(c.book, c.origin, c.batch), c.allow, "source restriction")
+        }
+        for c in session.periods {
+            let local = LearningSessionRules.periods(c.stored, c.first, c.last, c.sources)
+            let joined = LearningSessionRules.unionPeriods(local + [c.new])
+            expect(joined, c.merged, "restore intervals")
+            expect(joined.count == local.count + 1, c.independent, "restore gap")
         }
         for c in session.sources {
             expect(LearningSessionRules.mergeSources(c.local, c.archive, independent: c.independent), c.expected, "confirmed restore sources")

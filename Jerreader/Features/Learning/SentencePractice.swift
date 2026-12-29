@@ -90,6 +90,25 @@ enum LearningSessionRules {
         !batch && (book == nil || (book != "" && book == origin))
     }
 
+    // Inclusive intervals. Old archives without a verified split cover the entire span.
+    static func periods(_ raw: [[Int64]]?, _ first: Int64, _ last: Int64, _ sources: Int) -> [[Int64]] {
+        guard first > 0, last >= first else { return [] }
+        guard let raw, raw.count <= sources, raw.first?.first == first, raw.last?.last == last,
+              raw.allSatisfy({ $0.count == 2 && $0[0] <= $0[1] }), unionPeriods(raw) == raw
+        else { return [[first, last]] }
+        return raw
+    }
+
+    static func unionPeriods(_ rows: [[Int64]]) -> [[Int64]] {
+        var result: [[Int64]] = []
+        for row in rows.sorted(by: { $0[0] < $1[0] }) {
+            if let prior = result.last, row[0] <= prior[1] {
+                result[result.count - 1][1] = max(prior[1], row[1])
+            } else { result.append(row) }
+        }
+        return result
+    }
+
     // If the archive contains every local source it also proves that the other
     // parts were independent. Otherwise only known sources may grow on overlap.
     static func mergeSources(_ local: [String: Int], _ archive: [String: Int], independent: Bool) -> [String: Int] {

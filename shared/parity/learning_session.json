@@ -53,6 +53,14 @@
     {"local":{"C":2},"archive":{"A":1,"B":10},"independent":true,"expected":{"C":2,"A":1,"B":10}},
     {"local":{"C":2,"B":1},"archive":{"A":1,"B":10},"independent":false,"expected":{"C":2,"B":10}}
   ],
+  "periods": [
+    {"first":9,"last":15,"sources":2,"stored":[[9,9],[15,15]],"new":[12,12],"independent":true,"merged":[[9,9],[12,12],[15,15]]},
+    {"first":9,"last":15,"sources":2,"stored":[[9,10],[14,15]],"new":[10,12],"independent":false,"merged":[[9,12],[14,15]]},
+    {"first":9,"last":15,"sources":2,"stored":[],"new":[12,12],"independent":false,"merged":[[9,15]]},
+    {"first":9,"last":15,"sources":1,"stored":[[9,9],[15,15]],"new":[12,12],"independent":false,"merged":[[9,15]]},
+    {"first":9,"last":16,"sources":2,"stored":[[9,9],[15,15]],"new":[12,12],"independent":false,"merged":[[9,16]]},
+    {"first":9,"last":15,"sources":3,"stored":[[9,9],[12,12],[15,15]],"new":[12,14],"independent":false,"merged":[[9,9],[12,14],[15,15]]}
+  ],
   "restore": [
     {"local":1, "incoming":10, "already":0, "independent":false, "sameHistory":true, "expected":10},
     {"local":10, "incoming":12, "already":0, "independent":false, "sameHistory":true, "expected":12},

@@ -67,6 +67,25 @@ object LearningSessionRules {
     fun admits(book: String?, origin: String?, batch: Boolean) =
         !batch && (book == null || (book.isNotEmpty() && book == origin))
 
+    // Inclusive intervals. Old archives without a verified split cover the entire span.
+    fun periods(raw: List<List<Long>>?, first: Long, last: Long, sources: Int): List<List<Long>> {
+        if (first <= 0 || last < first) return emptyList()
+        return raw?.takeIf { it.size <= sources && it.firstOrNull()?.firstOrNull() == first &&
+            it.lastOrNull()?.lastOrNull() == last && it.all { p -> p.size == 2 && p[0] <= p[1] } &&
+            unionPeriods(it) == it } ?: listOf(listOf(first, last))
+    }
+
+    fun unionPeriods(rows: List<List<Long>>): List<List<Long>> {
+        val result = mutableListOf<List<Long>>()
+        for (row in rows.sortedBy { it[0] }) {
+            val prior = result.lastOrNull()
+            if (prior != null && row[0] <= prior[1]) {
+                result[result.lastIndex] = listOf(prior[0], maxOf(prior[1], row[1]))
+            } else result.add(row)
+        }
+        return result
+    }
+
     // A superset proves the other parts were independent. With unresolved
     // overlap we can still apply increases for sources that are already known.
     fun mergeSources(local: Map<String, Int>, archive: Map<String, Int>, independent: Boolean): Map<String, Int> {

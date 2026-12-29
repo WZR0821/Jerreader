@@ -289,6 +289,14 @@ class ParityFixturesTest {
             fun book(key: String) = if (c.isNull(key)) null else c.getString(key)
             assertEquals(c.getBoolean("allow"), rules.admits(book("book"), book("origin"), c.getBoolean("batch")))
         }
+        root.getJSONArray("periods").objects().forEach { c ->
+            fun row(a: org.json.JSONArray) = List(a.length()) { a.getLong(it) }
+            fun rows(key: String) = c.getJSONArray(key).let { a -> List(a.length()) { row(a.getJSONArray(it)) } }
+            val local = rules.periods(rows("stored"), c.getLong("first"), c.getLong("last"), c.getInt("sources"))
+            val joined = rules.unionPeriods(local + listOf(row(c.getJSONArray("new"))))
+            assertEquals(rows("merged"), joined)
+            assertEquals(c.getBoolean("independent"), joined.size == local.size + 1)
+        }
         root.getJSONArray("sources").objects().forEach { c ->
             fun parts(name: String) = c.getJSONObject(name).let { o -> o.keys().asSequence().associateWith { o.getInt(it) } }
             assertEquals(parts("expected"), rules.mergeSources(parts("local"), parts("archive"), c.getBoolean("independent")))
