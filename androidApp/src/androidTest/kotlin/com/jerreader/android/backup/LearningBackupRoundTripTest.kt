@@ -432,7 +432,15 @@ class LearningBackupRoundTripTest {
             dao.upsertWord(word.copy(lookupCount = 1, createdAtEpochMillis = baseTime, lastLookedUpAtEpochMillis = baseTime))
             source.repository.recordEncounter(word.lookupKey, EncounterInput(book.id, book.title, "月だ。", null))
             val place = dao.allEncounters().single()
+            val twoCopies = policyStore.policy.value
             source.service.restore(Uri.fromFile(independentArchive))
+            // Import adopts the independent archive's own retention policy. Set the two-copy
+            // limit after import so the third archive really exercises pruning.
+            val inherited = policyStore.policy.value.maximumBackupCount
+            assertEquals(originalPolicy.maximumBackupCount, inherited)
+            policyStore.update { twoCopies }
+            assertEquals(2, policyStore.policy.value.maximumBackupCount)
+            logVault("JOIN-POLICY $tag inherited=$inherited limit=${policyStore.policy.value.maximumBackupCount}")
             val linked = dao.allWords().single()
             assertEquals(11, linked.lookupCount)
             assertEquals(book.id, linked.sourceBookId)
