@@ -115,6 +115,8 @@ interface LearningSessionDao {
     @Query("UPDATE learning_links SET value=:target WHERE value=:old AND (`key` LIKE 'returning:%' OR `key` LIKE 'cache:%')")
     suspend fun moveLinkedSentence(old: String, target: String)
 
+    @Query("SELECT * FROM learning_receipts WHERE `key` GLOB 'lookup:*' AND applied > 0")
+    suspend fun lookupReceipts(): List<LearningReceipt>
     @Upsert suspend fun remember(receipt: LearningReceipt)
 
     @Query("SELECT * FROM fsrs_states WHERE itemKind='direct' ORDER BY updatedAtEpochMillis DESC")

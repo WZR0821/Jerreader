@@ -93,7 +93,7 @@ enum LearningSessionRules {
     static func restored(_ local: Int, _ incoming: Int, _ already: Int, _ independent: Bool,
                          sameHistory: Bool = false) -> Int {
         if sameHistory { return max(local, incoming) }
-        guard independent, incoming > already, already >= 0 else { return local }
+        guard independent || already > 0, incoming > already, already >= 0 else { return local }
         let sum = local.addingReportingOverflow(incoming - already)
         return sum.overflow ? local : sum.partialValue
     }

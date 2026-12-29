@@ -548,6 +548,7 @@ class LibraryBackupService(
         if (LibraryBackupScope.LEARNING in scopes) {
             val dao = database.learningDao()
             val favoriteRows = dao.allTranslationFavorites()
+            val parts = lookupParts(database.sessionDao().lookupReceipts())
             val encounterRows = dao.allEncounters()
             zip.writeJson(
                 ENTRY_LEARNING,
@@ -555,7 +556,12 @@ class LibraryBackupService(
                 LearningAIBackup.putInto(
                     JSONObject()
                         .put("bookRefs", bookRefs).put("grammarNotes", JSONArray(dao.allGrammarNotes().map(GrammarNoteCodec::encode)))
-                        .put("words", JSONArray(dao.allWords().filterNot { it.lookupKey.startsWith("demo|") }.map(::wordJson)))
+                        .put("words", JSONArray(dao.allWords().filterNot { it.lookupKey.startsWith("demo|") }.map { word ->
+                            wordJson(word).apply {
+                                val confirmed = word.confirmedParts(parts[word.lookupKey])
+                                if (confirmed.isNotEmpty()) put("lookupParts", JSONObject(confirmed))
+                            }
+                        }))
                         .put("favorites", JSONArray(favoriteRows.map(::favoriteJson)))
                         .put("encounters", JSONArray(encounterRows.map(::encounterJson))),
                     database.learningAiDao(), database
@@ -831,15 +837,46 @@ class LibraryBackupService(
                         .toObjectList()
                         .map(::annotationEntity).map { row ->
                             val id = mapped(row.bookId)!!
-                            if (id == row.bookId) row else row.copy(bookId = id, annotationKey =
+                            row.copy(bookId = id, annotationKey =
                                 com.jerreader.android.reader.annotationKey(id, row.locatorJson, row.selectedText))
                         }
                     val insertedBookmarks = dao
                         .insertBookmarksIgnoringExisting(bookmarkRows)
                         .count { it >= 0 }
-                    val insertedAnnotations = dao
-                        .insertAnnotationsIgnoringExisting(annotationRows)
-                        .count { it >= 0 }
+                    val books = annotationRows.mapTo(mutableSetOf()) { it.bookId }
+                    val notes = if (books.isEmpty()) emptyList() else dao.allAnnotations()
+                    val ids = notes.mapTo(mutableSetOf()) { it.id }
+                    val atSelection = notes.filter { it.bookId in books }.associateBy {
+                        com.jerreader.android.reader.annotationKey(it.bookId, it.locatorJson, it.selectedText)
+                    }.toMutableMap()
+                    var insertedAnnotations = 0
+                    for (row in annotationRows) {
+                        val local = atSelection[row.annotationKey]
+                        if (local == null) {
+                            val note = if (row.id in ids) row.copy(id = java.util.UUID.randomUUID().toString()) else row
+                            if (dao.insertAnnotationsIgnoringExisting(listOf(note)).single() < 0) continue
+                            ids.add(note.id)
+                            atSelection[row.annotationKey] = note
+                        } else {
+                            val dated = minOf(row.updatedAtEpochMillis, local.updatedAtEpochMillis) > 0
+                            if (row.noteText.isBlank()) continue
+                            val saved = when {
+                                local.noteText.isBlank() || (dated && row.updatedAtEpochMillis > local.updatedAtEpochMillis) ->
+                                    local.copy(noteText = row.noteText, updatedAtEpochMillis = row.updatedAtEpochMillis)
+                                !dated || row.updatedAtEpochMillis == local.updatedAtEpochMillis -> {
+                                    // Unknown order: preserve both versions, without repeating either on replay.
+                                    val a = "\n\n${local.noteText}\n\n"
+                                    val b = "\n\n${row.noteText}\n\n"
+                                    if (b in a) continue
+                                    local.copy(noteText = if (a in b) row.noteText else local.noteText + "\n\n" + row.noteText)
+                                }
+                                else -> continue
+                            }
+                            dao.updateAnnotation(local.id, saved.noteText, local.color, saved.updatedAtEpochMillis)
+                            atSelection[row.annotationKey] = saved
+                        }
+                        insertedAnnotations++
+                    }
                     bookmarks = insertedBookmarks
                     annotations = insertedAnnotations
                     skipped += (bookmarkRows.size - insertedBookmarks) +
@@ -865,10 +902,18 @@ class LibraryBackupService(
                         return data
                     }
                     val ledger = database.sessionDao()
+                    val parts = lookupParts(ledger.lookupReceipts())
                     val wordRows = payload.optJSONArray("words")
                         .toObjectList()
-                        .map(::wordEntity)
-                        .map { row ->
+                        .map { json ->
+                            val row = wordEntity(json)
+                            val incoming = row.confirmedParts(json.optJSONObject("lookupParts")?.let { obj ->
+                                obj.keys().asSequence().associateWith { obj.optInt(it) }
+                            })
+                            suspend fun remember(source: String, count: Int) {
+                                ledger.remember(com.jerreader.android.data.LearningReceipt(
+                                    "lookup:" + row.lookupKey + ":" + source, count))
+                            }
                             val existing = dao.word(row.lookupKey)
                             val data = review("word|" + row.lookupKey, existing?.reviewJson, row.reviewJson)
                             if (existing != null) {
@@ -876,9 +921,16 @@ class LibraryBackupService(
                                 // Android has no lookup UUID. A matching key and valid start identify a snapshot.
                                 if (row.createdAtEpochMillis == existing.createdAtEpochMillis && row.lookupCount > 0 &&
                                     row.createdAtEpochMillis in 1..row.lastLookedUpAtEpochMillis) {
+                                    val local = existing.confirmedParts(parts[row.lookupKey])
+                                    val base = com.jerreader.shared.learning.LearningSessionRules.restored(
+                                        existing.lookupCount - local.values.sum(), row.lookupCount - incoming.values.sum(),
+                                        0, false, sameHistory = true)
+                                    val combined = (local.keys + incoming.keys).sumOf { source ->
+                                        maxOf(local[source] ?: 0, incoming[source] ?: 0).toLong()
+                                    }
+                                    for ((source, count) in incoming) if (count > (local[source] ?: 0)) remember(source, count)
                                     merged = merged.copy(
-                                        lookupCount = com.jerreader.shared.learning.LearningSessionRules.restored(
-                                            existing.lookupCount, row.lookupCount, 0, false, sameHistory = true),
+                                        lookupCount = (base + combined).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
                                         lastLookedUpAtEpochMillis = maxOf(existing.lastLookedUpAtEpochMillis, row.lastLookedUpAtEpochMillis))
                                 } else if (existing.isInHistory && row.isInHistory && row.lookupCount > 0) {
                                     val key = "lookup:" + row.lookupKey + ":" + row.createdAtEpochMillis
@@ -889,18 +941,28 @@ class LibraryBackupService(
                                         existing.createdAtEpochMillis <= existing.lastLookedUpAtEpochMillis &&
                                         (row.lastLookedUpAtEpochMillis < existing.createdAtEpochMillis ||
                                             row.createdAtEpochMillis > existing.lastLookedUpAtEpochMillis)
-                                    val count = com.jerreader.shared.learning.LearningSessionRules.restored(
-                                        existing.lookupCount, row.lookupCount, applied, independent)
+                                    // A re-exported aggregate is not a single period's next snapshot.
+                                    val count = if (independent || incoming.isEmpty())
+                                        com.jerreader.shared.learning.LearningSessionRules.restored(
+                                            existing.lookupCount, row.lookupCount, applied, independent) else existing.lookupCount
                                     if (count > existing.lookupCount) {
                                         merged = merged.copy(lookupCount = count,
                                             createdAtEpochMillis = minOf(existing.createdAtEpochMillis, row.createdAtEpochMillis),
                                             lastLookedUpAtEpochMillis = maxOf(existing.lastLookedUpAtEpochMillis, row.lastLookedUpAtEpochMillis))
-                                        ledger.remember(com.jerreader.android.data.LearningReceipt(key, row.lookupCount))
+                                        if (row.createdAtEpochMillis < existing.createdAtEpochMillis) {
+                                            // The earliest start becomes the new base. Keep the former base as a source.
+                                            val local = existing.confirmedParts(parts[row.lookupKey])
+                                            remember(existing.createdAtEpochMillis.toString(), existing.lookupCount - local.values.sum())
+                                        }
+                                        remember(row.createdAtEpochMillis.toString(), row.lookupCount - incoming.values.sum())
+                                        for ((source, value) in incoming) remember(source, value)
                                     } else if (row.lookupCount > maxOf(applied, prior?.pending ?: 0)) {
                                         ledger.remember(com.jerreader.android.data.LearningReceipt(key, applied, row.lookupCount))
                                     }
                                 }
                                 if (merged != existing) dao.upsertWord(merged)
+                            } else {
+                                for ((source, value) in incoming) remember(source, value)
                             }
                             row.copy(sourceBookId = mapped(row.sourceBookId), reviewJson = data)
                         }
@@ -978,7 +1040,12 @@ class LibraryBackupService(
                                 insertedEncounters++
                                 ledger.remember(com.jerreader.android.data.LearningReceipt(key, count))
                             }
-                        } else if (existing.id != incoming.id && count > (prior?.applied ?: 0)) {
+                        } else if (existing.id == incoming.id) {
+                            val latest = existing.copy(seenCount = maxOf(existing.seenCount, count),
+                                firstSeenAtEpochMillis = minOf(existing.firstSeenAtEpochMillis, incoming.firstSeenAtEpochMillis),
+                                lastSeenAtEpochMillis = maxOf(existing.lastSeenAtEpochMillis, incoming.lastSeenAtEpochMillis))
+                            if (latest != existing) dao.upsertEncounter(latest)
+                        } else if (count > (prior?.applied ?: 0)) {
                             // Old aggregates lack event IDs. Only count provably separate intervals.
                             val independent = incoming.firstSeenAtEpochMillis in 1..incoming.lastSeenAtEpochMillis &&
                                 existing.firstSeenAtEpochMillis in 1..existing.lastSeenAtEpochMillis &&
@@ -1087,7 +1154,10 @@ class LibraryBackupService(
                         ReadingDay(maxOf(current[day]?.seconds ?: 0.0, saved[day]?.seconds ?: 0.0),
                             maxOf(current[day]?.queries ?: 0, saved[day]?.queries ?: 0))
                     }
-                    val total = maxOf(book.totalReadingSeconds, item.optDouble("totalReadingSeconds", 0.0)
+                    val daily = merged.values.fold(0.0) { sum, day ->
+                        (sum + day.seconds).takeIf { it.isFinite() } ?: sum
+                    }
+                    val total = maxOf(book.totalReadingSeconds, daily, item.optDouble("totalReadingSeconds", 0.0)
                         .takeIf { it.isFinite() } ?: 0.0)
                     val opened = item.optLong("lastOpenedAtEpochMillis").takeIf { it > 0 }
                     val newer = (opened ?: 0) > (book.lastOpenedAtEpochMillis ?: 0)
@@ -1453,6 +1523,20 @@ private fun annotationEntity(json: JSONObject) = ReadingAnnotationEntity(
     updatedAtEpochMillis = json.optLong("updatedAtEpochMillis"),
     geometryJson = json.optStringOrNull("geometryJson")
 )
+
+// Receipts for other periods are optional in backups. Keep the earliest period implicit.
+private fun lookupParts(rows: List<com.jerreader.android.data.LearningReceipt>) =
+    rows.groupBy { it.key.removePrefix("lookup:").substringBeforeLast(':') }
+        .mapValues { (_, values) -> values.associate { it.key.substringAfterLast(':') to it.applied } }
+
+private fun WordLookupEntity.confirmedParts(parts: Map<String, Int>?): Map<String, Int> {
+    val confirmed = parts.orEmpty().filterKeys {
+        val start = it.toLongOrNull()
+        start != null && start.toString() == it && start > createdAtEpochMillis && start <= lastLookedUpAtEpochMillis
+    }
+    return if (confirmed.values.all { it > 0 } && confirmed.values.sumOf { it.toLong() } < lookupCount)
+        confirmed else emptyMap()
+}
 
 private fun wordJson(record: WordLookupEntity) = JSONObject()
     .put("lookupKey", record.lookupKey)

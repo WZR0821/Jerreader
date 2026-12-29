@@ -69,7 +69,7 @@ object LearningSessionRules {
 
     fun restored(local: Int, incoming: Int, already: Int, independent: Boolean, sameHistory: Boolean = false): Int {
         if (sameHistory) return maxOf(local, incoming)
-        if (!independent || incoming <= already || already < 0) return local
+        if ((!independent && already == 0) || incoming <= already || already < 0) return local
         val sum = local.toLong() + incoming - already
         return if (sum > Int.MAX_VALUE) local else sum.toInt()
     }
