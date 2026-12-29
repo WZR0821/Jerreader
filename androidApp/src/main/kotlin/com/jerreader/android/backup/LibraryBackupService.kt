@@ -874,8 +874,9 @@ class LibraryBackupService(
                                 local.noteText.isBlank() ->
                                     local.copy(noteText = row.noteText, updatedAtEpochMillis = row.updatedAtEpochMillis)
                                 local.id != row.id || divider in local.noteText || divider in row.noteText -> {
-                                    val joined = (local.noteText.split(divider) + row.noteText.split(divider))
-                                        .distinct().joinToString(divider)
+                                    val versions = local.noteText.split(divider).toMutableList()
+                                    for (text in row.noteText.split(divider)) if (text !in versions) versions.add(text)
+                                    val joined = versions.joinToString(divider)
                                     if (joined == local.noteText) continue
                                     local.copy(noteText = joined)
                                 }
@@ -955,6 +956,11 @@ class LibraryBackupService(
                                     if (total <= Int.MAX_VALUE) {
                                         val first = joined.keys.minOf { it.toLong() }
                                         remember(prefix, first.toString(), joined, archive)
+                                        // Retain the receipt of an imported period even when it becomes the earliest.
+                                        // confirmedParts excludes this implicit primary from exported contributions.
+                                        if (first < existing.createdAtEpochMillis) {
+                                            ledger.remember(LearningReceipt("$prefix:$first", joined.getValue(first.toString())))
+                                        }
                                         if (archive.keys.any { it in joined }) merged = merged.copy(
                                             lookupCount = total.toInt(), createdAtEpochMillis = first,
                                             lastLookedUpAtEpochMillis = maxOf(existing.lastLookedUpAtEpochMillis, row.lastLookedUpAtEpochMillis))
