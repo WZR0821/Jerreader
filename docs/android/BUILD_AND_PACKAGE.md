@@ -34,7 +34,7 @@ JERREADER_ANDROID_PACKAGE_VARIANT=release scripts/safe_android_build.sh
 
 该选项只接受 `debug` / `release`，仅用于 Android 构建；Release 的 lint 和打包仍在同一单 worker 调用内运行。密钥配置保持在被忽略的本地文件中，不写入报告、仓库或安装包。是否实际可安装以 APK 签名校验结果为准。设置 `JERREADER_ANDROID_RELEASE_SMOKE=1` 后执行安全设备验收，会在原有 Debug 仪器化测试完成后，在同一临时设备中额外安装 Release 并检查离线启动与书架界面；不会触碰真实设备数据。
 
-最终交付在设备阶段通过后，再运行 `scripts/package_release_apk.py --build-log <本次成功构建目录> --device-log <本次成功设备目录> --previous-apk <上一签名兼容的APK>`。脚本拒绝重复 DEX 类型、测试夹具、缺失本轮功能标记或签名身份改变的包，生成带时间戳的 Release APK、SHA-256 与 validation.json。不能仅凭 Gradle 成功或安装成功交付。1.7.1（70）的回归与正式包状态见 [1.7.1 维护记录](../RELEASE_1.7.1_2026-11-18.md)，1.7.0（69）的见 [1.7.0 维护记录](../RELEASE_1.7.0_2026-11-17.md)，1.4.1（60）的回归、图集与正式包见 [1.4.1 维护记录](../HOTFIX_1.4.1_2026-10-17.md)。完整设备集现为 51 项（39 项回归＋12 项界面；2.0.2 加了 PDF 点句与选区跟随的 `ReaderPdfTapTranslationTest`），正式包必须与设备实际安装和启动的候选摘要一致。
+最终交付在设备阶段通过后，再运行 `scripts/package_release_apk.py --build-log <本次成功构建目录> --device-log <本次成功设备目录> --previous-apk <上一签名兼容的APK>`。脚本拒绝重复 DEX 类型、测试夹具、缺失本轮功能标记或签名身份改变的包，生成带时间戳的 Release APK、SHA-256 与 validation.json。不能仅凭 Gradle 成功或安装成功交付。1.7.1（70）的回归与正式包状态见 [1.7.1 维护记录](../releases/RELEASE_1.7.1_2026-11-18.md)，1.7.0（69）的见 [1.7.0 维护记录](../releases/RELEASE_1.7.0_2026-11-17.md)，1.4.1（60）的回归、图集与正式包见 [1.4.1 维护记录](../releases/HOTFIX_1.4.1_2026-10-17.md)。完整设备集现为 51 项（39 项回归＋12 项界面；2.0.2 加了 PDF 点句与选区跟随的 `ReaderPdfTapTranslationTest`），正式包必须与设备实际安装和启动的候选摘要一致。
 
 
 ## 历史 M4 点按查词阶段可安装 APK
@@ -77,7 +77,7 @@ JERREADER_SIMULATOR_DESTINATION='platform=Android,serial=emulator-5580,avd=<已�
 scripts/safe_android_build.sh test
 ```
 
-当前设备套件覆盖导入与只读打开、本机词典/句段服务、学习列表、备份合并和 UI。它同时断言源 EPUB 与 App 内副本的 SHA-256、修改时间不变；服务适配器使用 Mock/Stub，不访问外网。仅复验 UI 可设置 `JERREADER_ANDROID_VALIDATION_SCOPE=ui`；只复验注音选区可设置 `ruby`；2.7.0 起，只复验学习数据（Room 9→10 迁移、备份往返）可设置 `data`，只复验 PDF 竖排识字评测可设置 `pdf`。只跑回归（不跑界面组）可设置 `regression`：2.7.0 起 `full` 带 Release 冒烟约要 31 分钟，超过设备阶段 30 分钟的期限（期限不放宽），正式验收拆成 `regression`、`ui`（带 `JERREADER_ANDROID_RELEASE_SMOKE=1`，作为打包脚本的设备日志）和 `ruby`（带真书）三次。用真书检查注音选区的做法见 `docs/DEVELOPMENT_MAINTENANCE_GUIDE.md` §8.3。历史 M1/M2/M4 夹具保留源码，但未进入当前选择的测试不能借历史记录声明当次通过。实际覆盖以设备日志为准。
+当前设备套件覆盖导入与只读打开、本机词典/句段服务、学习列表、备份合并和 UI。它同时断言源 EPUB 与 App 内副本的 SHA-256、修改时间不变；服务适配器使用 Mock/Stub，不访问外网。仅复验 UI 可设置 `JERREADER_ANDROID_VALIDATION_SCOPE=ui`；只复验注音选区可设置 `ruby`；2.7.0 起，只复验学习数据（Room 9→10 迁移、备份往返）可设置 `data`，只复验 PDF 竖排识字评测可设置 `pdf`。只跑回归（不跑界面组）可设置 `regression`：2.7.0 起 `full` 带 Release 冒烟约要 31 分钟，超过设备阶段 30 分钟的期限（期限不放宽），正式验收拆成 `regression`、`ui`（带 `JERREADER_ANDROID_RELEASE_SMOKE=1`，作为打包脚本的设备日志）和 `ruby`（带真书）三次。用真书检查注音选区的做法见 `docs/archive/DEVELOPMENT_MAINTENANCE_GUIDE.md` §8.3。历史 M1/M2/M4 夹具保留源码，但未进入当前选择的测试不能借历史记录声明当次通过。实际覆盖以设备日志为准。
 
 ## iOS 交付边界
 
@@ -95,4 +95,4 @@ scripts/safe_android_build.sh
 
 默认每个等待点最多 1 小时，可设置 `JERREADER_QUEUE_TIMEOUT_SECONDS`（1–43200 秒）。未知状态的外部 daemon 不会被当作空闲，也不会被自动关闭。Java 使用本机 JDK 17；测试使用 Mock，不依赖真实服务。
 
-其他平台的构建命令与 CI 需独立配置资源监测；这里的 macOS 监测入口不能当作 Linux 健康检查。实际构建失败后先检查日志，不循环重试。历史维护验证记录见 [维护记录](../MAINTENANCE_2026-09-07.md)。
+其他平台的构建命令与 CI 需独立配置资源监测；这里的 macOS 监测入口不能当作 Linux 健康检查。实际构建失败后先检查日志，不循环重试。历史维护验证记录见 [维护记录](../archive/MAINTENANCE_2026-09-07.md)。

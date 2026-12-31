@@ -135,7 +135,7 @@ scripts/safe_xcodebuild.sh ui-test
 
 `JerreaderSelectionUITests/testIPadShellUsesWholePortraitAndLandscapeWindow` 只在 iPad 上运行，在 iPhone 上会跳过；要单独以 iPad 模拟器为 destination，用上面的筛选跑这一项。2026-11-16 之前 UI 测试目标只设了 iPhone（`TARGETED_DEVICE_FAMILY = 1`），运行器在 iPad 上走 iPhone 兼容模式，读到的设备类型是 iPhone，这一项在 iPad 上也会跳过；现已改成与 App 相同的 `"1,2"`。
 
-Android 设备验收同样通过共享入口 `scripts/safe_android_build.sh test`。默认执行已审核的 51 项离线设备与 UI 用例（39 项功能回归、12 项界面用例，含 9 项备份、千条列表详情/筛选回归与翻译卡片几何场景；2026-11-16 补入了此前写好却没列进运行清单的 5 个回归类和 6 项界面用例）；只复验界面时可设置 `JERREADER_ANDROID_VALIDATION_SCOPE=ui`，执行固定的 12 个界面用例，不接受任意命令或测试类。只复验注音选区时可设置 `JERREADER_ANDROID_VALIDATION_SCOPE=ruby`，只跑 `ReaderRubySelectionTest`。另把 `JERREADER_ANDROID_REAL_RUBY_EPUB` 设为仓库外的真书路径时（只在 `full` / `ruby` 范围有效），入口把书推进本次临时设备，单独运行 `ReaderRealRubyBookTest`，跑完删除，见 `docs/DEVELOPMENT_MAINTENANCE_GUIDE.md` §8.3。先完成 APK 与测试 APK 编译，再显式指定单一 AVD。入口在持锁、资源稳定后启动只读临时设备，使用 2 个虚拟核心、请求 2 GiB 内存、当前 SDK 支持的 `swiftshader` 软件渲染，无窗口、无快照，关闭本轮不需要的 guest Vulkan。SDK 可能提高镜像最低内存，设备记录同时保存请求值与 guest 实际 MemTotal，不能将请求值当作硬限制。
+Android 设备验收同样通过共享入口 `scripts/safe_android_build.sh test`。默认执行已审核的 51 项离线设备与 UI 用例（39 项功能回归、12 项界面用例，含 9 项备份、千条列表详情/筛选回归与翻译卡片几何场景；2026-11-16 补入了此前写好却没列进运行清单的 5 个回归类和 6 项界面用例）；只复验界面时可设置 `JERREADER_ANDROID_VALIDATION_SCOPE=ui`，执行固定的 12 个界面用例，不接受任意命令或测试类。只复验注音选区时可设置 `JERREADER_ANDROID_VALIDATION_SCOPE=ruby`，只跑 `ReaderRubySelectionTest`。另把 `JERREADER_ANDROID_REAL_RUBY_EPUB` 设为仓库外的真书路径时（只在 `full` / `ruby` 范围有效），入口把书推进本次临时设备，单独运行 `ReaderRealRubyBookTest`，跑完删除，见 `docs/archive/DEVELOPMENT_MAINTENANCE_GUIDE.md` §8.3。先完成 APK 与测试 APK 编译，再显式指定单一 AVD。入口在持锁、资源稳定后启动只读临时设备，使用 2 个虚拟核心、请求 2 GiB 内存、当前 SDK 支持的 `swiftshader` 软件渲染，无窗口、无快照，关闭本轮不需要的 guest Vulkan。SDK 可能提高镜像最低内存，设备记录同时保存请求值与 guest 实际 MemTotal，不能将请求值当作硬限制。
 
 临时设备开机完成后先等待资源稳定、核验开机窗口及 events，再切换飞行模式、关闭 Wi-Fi 和安装 APK。测试前再次等待稳定并确认系统设置；诊断缺失、超时、开机 events 中有 ANR 或存在无响应窗口时不启动测试。这一流程兼容缺少 telephony 服务的 AOSP 镜像。命令依据 [AOSP ConnectivityService](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/heads/main/service/src/com/android/server/ConnectivityService.java)。仅在本次拥有的只读覆盖层中卸载预装的 Jerreader 与 androidTest 两个包，再装预编译 APK，避免原 AVD 预装更高版本或不同调试证书导致安装失败；其他包及原 AVD 数据保留。
 
@@ -300,7 +300,7 @@ python3 -B -m unittest discover -s scripts -p 'test_*validation*.py'
 
 `safe_android_build.sh` 同时生成 Debug 应用和 androidTest APK。显式获得 Android 模拟器授权后，`safe_android_build.sh test` 使用上述预编译 APK，不调用第二次 Gradle。设置 `JERREADER_ALLOW_SIMULATOR=1` 以及唯一目标 `JERREADER_SIMULATOR_DESTINATION=platform=Android,serial=emulator-5580,avd=<AVD名称>`，并配置 `ANDROID_HOME`。
 
-内部 `android_device_validation.py` 只能由共享监督器调用。模拟器以只读、无窗口、单台方式运行，继承受监督进程组；测试禁用网络，结果必须达到审核范围的用例数且无失败、跳过或漏跑。结束时只清理本次拥有的设备。开始前仍等待更严格的模拟器资源稳定条件；实际设备执行与中止记录见 [本轮验收记录](VALIDATION_2026-10-07.md)。
+内部 `android_device_validation.py` 只能由共享监督器调用。模拟器以只读、无窗口、单台方式运行，继承受监督进程组；测试禁用网络，结果必须达到审核范围的用例数且无失败、跳过或漏跑。结束时只清理本次拥有的设备。开始前仍等待更严格的模拟器资源稳定条件；实际设备执行与中止记录见 [本轮验收记录](archive/VALIDATION_2026-10-07.md)。
 
 ### 2026-10-12 本轮授权例外
 
